@@ -7,7 +7,7 @@ public sealed record EmployeeResponse(
     string FirstName,
     string LastName,
     string? MiddleName,
-    string? Email,
+    string? WorkEmail,
     string? ContactNumber,
     Guid DepartmentId,
     Guid? PositionId,

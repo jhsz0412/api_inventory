@@ -7,5 +7,5 @@ public sealed record UpdateEmployeeRequest(
     Guid DepartmentId,
     Guid? PositionId,
     string? MiddleName,
-    string? Email,
+    string? WorkEmail,
     string? ContactNumber);

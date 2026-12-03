@@ -57,7 +57,7 @@ public static class OrganizationSeeder
                 lastName: "Administrator",
                 departmentId: department.Id,
                 positionId: position.Id,
-                email: "administrator@inventory.local");
+                workEmail: "administrator@inventory.local");
 
             db.Employees.Add(employee);
             await db.SaveChangesAsync(cancellationToken);
@@ -97,7 +97,7 @@ public static class OrganizationSeeder
                 lastName: "Approver",
                 departmentId: department.Id,
                 positionId: approverPosition.Id,
-                email: "requisition.approver@inventory.local");
+                workEmail: "requisition.approver@inventory.local");
 
             db.Employees.Add(approverEmployee);
             await db.SaveChangesAsync(cancellationToken);
