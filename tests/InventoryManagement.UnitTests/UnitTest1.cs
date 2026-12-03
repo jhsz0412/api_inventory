@@ -1,6 +1,7 @@
 ﻿
 using Approvals.Domain.Entities;
 using Approvals.Domain.Enums;
+using Approvals.Domain.Exceptions;
 
 namespace InventoryManagement.UnitTests;
 
@@ -60,7 +61,7 @@ public class RequisitionApprovalTests
             [(assignedApproverId, 1)]);
 
         // Act and assert
-        Assert.Throws<InvalidOperationException>(
+        Assert.Throws<ApprovalAuthorizationException>(
             () => approval.ApproveCurrentStep(otherEmployeeId));
     }
 
@@ -88,5 +89,65 @@ public class RequisitionApprovalTests
         Assert.Equal(
             "Please revise the request.",
             approval.Steps.Single().Comments);
+    }
+
+    [Fact]
+    public void RejectCurrentStep_WrongApprover_ThrowsAuthorizationException()
+    {
+        // Arrange
+        var assignedApproverId = Guid.NewGuid();
+        var otherEmployeeId = Guid.NewGuid();
+
+        var approval = new RequisitionApproval(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            [(assignedApproverId, 1)]);
+
+        // Act and assert
+        Assert.Throws<ApprovalAuthorizationException>(
+            () => approval.RejectCurrentStep(otherEmployeeId));
+    }
+
+    [Fact]
+    public void ApproveCurrentStep_AfterCompletion_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        var approverId = Guid.NewGuid();
+
+        var approval = new RequisitionApproval(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            [(approverId, 1)]);
+
+        approval.ApproveCurrentStep(approverId);
+
+        // Act and assert: a completed approval must not accept more decisions
+        Assert.Throws<InvalidOperationException>(
+            () => approval.ApproveCurrentStep(approverId));
+    }
+
+    [Fact]
+    public void Constructor_DuplicateApprover_ThrowsArgumentException()
+    {
+        // Arrange
+        var approverId = Guid.NewGuid();
+
+        // Act and assert
+        Assert.Throws<ArgumentException>(
+            () => new RequisitionApproval(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                [(approverId, 1), (approverId, 2)]));
+    }
+
+    [Fact]
+    public void Constructor_NonConsecutiveSequence_ThrowsArgumentException()
+    {
+        // Act and assert
+        Assert.Throws<ArgumentException>(
+            () => new RequisitionApproval(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                [(Guid.NewGuid(), 1), (Guid.NewGuid(), 3)]));
     }
 }

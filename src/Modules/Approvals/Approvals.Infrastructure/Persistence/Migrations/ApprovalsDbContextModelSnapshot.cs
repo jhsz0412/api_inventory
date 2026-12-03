@@ -179,6 +179,12 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RequisitionApprovalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<int>("SequenceOrder")
                         .HasColumnType("int");
 

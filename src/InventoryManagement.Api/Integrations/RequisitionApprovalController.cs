@@ -1,11 +1,16 @@
-﻿
-using Approvals.Application.DTOs.Approvals;
+﻿using Approvals.Application.DTOs.Approvals;
+using Approvals.Application.Exceptions;
+using Approvals.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
 namespace InventoryManagement.Api.Integrations;
 
+/// <summary>
+/// The single official entry point for requisition approval decisions.
+/// Every action goes through RequisitionApprovalCoordinator so the
+/// requisition status and the approval process stay consistent.
+/// </summary>
 [ApiController]
 [Route("api/requisitions")]
 [Authorize]
@@ -34,6 +39,10 @@ public sealed class RequisitionApprovalController(
         {
             return NotFound(new { message = exception.Message });
         }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
         catch (InvalidOperationException exception)
         {
             return BadRequest(new { message = exception.Message });
@@ -57,11 +66,21 @@ public sealed class RequisitionApprovalController(
             var result = await coordinator.ApproveAsync(
                 id, actorId.Value, request, cancellationToken);
 
-            return Ok(result);
+            return result is null ? NotFound() : Ok(result);
+        }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (KeyNotFoundException exception)
         {
             return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
         }
         catch (InvalidOperationException exception)
         {
@@ -88,9 +107,19 @@ public sealed class RequisitionApprovalController(
 
             return result is null ? NotFound() : Ok(result);
         }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException exception)
         {
             return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
         }
         catch (InvalidOperationException exception)
         {

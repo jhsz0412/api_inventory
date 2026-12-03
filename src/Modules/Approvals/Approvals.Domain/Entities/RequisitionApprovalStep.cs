@@ -12,6 +12,12 @@ public sealed class RequisitionApprovalStep
     public DateTime? ActedAtUtc { get; private set; }
     public string? Comments { get; private set; }
 
+    /// <summary>
+    /// Optimistic concurrency token. Prevents two simultaneous decisions on the
+    /// same step from both being saved (for example, a double-clicked approve).
+    /// </summary>
+    public byte[] RowVersion { get; private set; } = [];
+
     private RequisitionApprovalStep()
     {
     }

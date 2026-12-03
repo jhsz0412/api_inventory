@@ -26,9 +26,11 @@ public sealed class RequisitionApprovalService
         var existing = await _repository.GetApprovalByRequisitionIdAsync(
             requisitionId, cancellationToken);
 
+        // Starting is idempotent: a retry after a partial failure (for example,
+        // the requisition was saved as Submitted but the approval insert failed)
+        // must return the existing process instead of creating a second one.
         if (existing is not null)
-            throw new InvalidOperationException(
-                "Approval has already been started for this requisition.");
+            return Map(existing);
 
         var workflow = await _repository.GetActiveWorkflowByDepartmentAsync(
             departmentId, cancellationToken);

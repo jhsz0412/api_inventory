@@ -1,4 +1,5 @@
 ﻿using Approvals.Domain.Enums;
+using Approvals.Domain.Exceptions;
 
 namespace Approvals.Domain.Entities;
 
@@ -11,6 +12,11 @@ public sealed class RequisitionApproval
     public bool IsRejected { get; private set; }
     public DateTime StartedAtUtc { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
+
+    /// <summary>
+    /// True while the approval still has a pending step that can be decided.
+    /// </summary>
+    public bool IsActive => !IsCompleted && !IsRejected;
 
     private readonly List<RequisitionApprovalStep> _steps = [];
 
@@ -99,7 +105,7 @@ public sealed class RequisitionApproval
         var step = GetCurrentStep();
 
         if (step.ApproverEmployeeId != employeeId)
-            throw new InvalidOperationException(
+            throw new ApprovalAuthorizationException(
                 "Only the currently assigned approver can approve this step.");
 
         step.Approve(comments);
@@ -118,7 +124,7 @@ public sealed class RequisitionApproval
         var step = GetCurrentStep();
 
         if (step.ApproverEmployeeId != employeeId)
-            throw new InvalidOperationException(
+            throw new ApprovalAuthorizationException(
                 "Only the currently assigned approver can reject this step.");
 
         step.Reject(comments);

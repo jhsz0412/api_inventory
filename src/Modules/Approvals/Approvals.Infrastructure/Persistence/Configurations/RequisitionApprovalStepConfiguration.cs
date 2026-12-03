@@ -19,6 +19,9 @@ public sealed class RequisitionApprovalStepConfiguration
         builder.Property(x => x.ActedAtUtc);
         builder.Property(x => x.Comments).HasMaxLength(2000);
 
+        builder.Property(x => x.RowVersion)
+            .IsRowVersion();
+
         builder.HasIndex(x => new
         {
             x.RequisitionApprovalId,

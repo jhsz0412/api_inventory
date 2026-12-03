@@ -1,6 +1,8 @@
-﻿using Approvals.Application.Interfaces;
+﻿using Approvals.Application.Exceptions;
+using Approvals.Application.Interfaces;
 using Approvals.Domain.Entities;
 using Approvals.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Approvals.Infrastructure.Persistence.Repositories;
@@ -42,11 +44,14 @@ public sealed class ApprovalsRepository : IApprovalsRepository
             Guid departmentId,
             CancellationToken cancellationToken = default)
     {
+        // Order deterministically so that, even if more than one active
+        // workflow exists because of bad data, the same one is always chosen.
         return await _context.DepartmentApprovalWorkflows
             .Include(x => x.Steps)
-            .FirstOrDefaultAsync(
-                x => x.DepartmentId == departmentId && x.IsActive,
-                cancellationToken);
+            .Where(x => x.DepartmentId == departmentId && x.IsActive)
+            .OrderBy(x => x.CreatedAtUtc)
+            .ThenBy(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<RequisitionApproval?> GetApprovalByRequisitionIdAsync(
@@ -89,6 +94,31 @@ public sealed class ApprovalsRepository : IApprovalsRepository
     public async Task SaveChangesAsync(
         CancellationToken cancellationToken = default)
     {
-        await _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException exception)
+        {
+            throw new ApprovalConflictException(
+                "The approval was changed by another request. " +
+                "Reload the requisition and try again.",
+                exception);
+        }
+        catch (DbUpdateException exception)
+            when (IsUniqueConstraintViolation(exception))
+        {
+            throw new ApprovalConflictException(
+                "The approval data was already created or changed by another " +
+                "request. Reload the requisition and try again.",
+                exception);
+        }
+    }
+
+    private static bool IsUniqueConstraintViolation(
+        DbUpdateException exception)
+    {
+        return exception.InnerException is SqlException sqlException &&
+            (sqlException.Number == 2601 || sqlException.Number == 2627);
     }
 }
