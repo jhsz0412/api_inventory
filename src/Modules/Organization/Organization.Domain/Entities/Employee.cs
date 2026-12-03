@@ -9,7 +9,7 @@ public sealed class Employee
     public string FirstName { get; private set; } = string.Empty;
     public string LastName { get; private set; } = string.Empty;
     public string? MiddleName { get; private set; }
-    public string? Email { get; private set; }
+    public string? WorkEmail { get; private set; }
     public string? ContactNumber { get; private set; }
 
     public Guid DepartmentId { get; private set; }
@@ -27,7 +27,7 @@ public sealed class Employee
         Guid departmentId,
         Guid? positionId = null,
         string? middleName = null,
-        string? email = null,
+        string? workEmail = null,
         string? contactNumber = null)
     {
         if (string.IsNullOrWhiteSpace(employeeNumber))
@@ -51,7 +51,7 @@ public sealed class Employee
         FirstName = firstName.Trim();
         LastName = lastName.Trim();
         MiddleName = NormalizeOptional(middleName);
-        Email = NormalizeOptional(email);
+        WorkEmail = NormalizeOptional(workEmail);
         ContactNumber = NormalizeOptional(contactNumber);
 
         DepartmentId = departmentId;
@@ -67,7 +67,7 @@ public sealed class Employee
         Guid departmentId,
         Guid? positionId,
         string? middleName,
-        string? email,
+        string? workEmail,
         string? contactNumber)
     {
         if (string.IsNullOrWhiteSpace(firstName))
@@ -85,7 +85,7 @@ public sealed class Employee
         FirstName = firstName.Trim();
         LastName = lastName.Trim();
         MiddleName = NormalizeOptional(middleName);
-        Email = NormalizeOptional(email);
+        WorkEmail = NormalizeOptional(workEmail);
         ContactNumber = NormalizeOptional(contactNumber);
 
         DepartmentId = departmentId;

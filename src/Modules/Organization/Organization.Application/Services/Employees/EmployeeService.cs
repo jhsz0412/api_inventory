@@ -58,7 +58,7 @@ public sealed class EmployeeService(
             request.DepartmentId,
             request.PositionId,
             request.MiddleName,
-            request.Email,
+            request.WorkEmail,
             request.ContactNumber);
 
         await employeeRepository.AddAsync(
@@ -92,7 +92,7 @@ public sealed class EmployeeService(
             request.DepartmentId,
             request.PositionId,
             request.MiddleName,
-            request.Email,
+            request.WorkEmail,
             request.ContactNumber);
 
         await employeeRepository.SaveChangesAsync(
@@ -161,7 +161,7 @@ public sealed class EmployeeService(
             employee.FirstName,
             employee.LastName,
             employee.MiddleName,
-            employee.Email,
+            employee.WorkEmail,
             employee.ContactNumber,
             employee.DepartmentId,
             employee.PositionId,

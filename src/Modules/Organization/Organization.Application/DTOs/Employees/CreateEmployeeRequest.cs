@@ -8,5 +8,5 @@ public sealed record CreateEmployeeRequest(
     Guid DepartmentId,
     Guid? PositionId,
     string? MiddleName,
-    string? Email,
+    string? WorkEmail,
     string? ContactNumber);

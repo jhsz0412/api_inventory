@@ -32,7 +32,7 @@ public sealed class EmployeeConfiguration
         builder.Property(e => e.MiddleName)
             .HasMaxLength(100);
 
-        builder.Property(e => e.Email)
+        builder.Property(e => e.WorkEmail)
             .HasMaxLength(256);
 
         builder.Property(e => e.ContactNumber)
