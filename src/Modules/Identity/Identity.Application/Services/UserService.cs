@@ -13,20 +13,35 @@ public sealed class UserService(
     IRolePermissionRepository rolePermissionRepository)
     : IUserService
 {
+    public async Task<IReadOnlyCollection<UserResponse>> GetAllAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var users = await userRepository.GetAllAsync(cancellationToken);
+
+        return users.Select(MapToResponse).ToArray();
+    }
+
+    public async Task<UserResponse?> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            return null;
+
+        var user = await userRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        return user is null ? null : MapToResponse(user);
+    }
+
     public async Task<UserResponse> CreateAsync(
         CreateUserRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (request.EmployeeId == Guid.Empty)
-            throw new ArgumentException("Employee is required.");
-
-        if (string.IsNullOrWhiteSpace(request.UserName))
-            throw new ArgumentException("Username is required.");
-
-        if (string.IsNullOrWhiteSpace(request.Email))
-            throw new ArgumentException("Email is required.");
+        ValidateIdentityFields(
+            request.EmployeeId, request.UserName, request.Email);
 
         if (string.IsNullOrWhiteSpace(request.Password))
             throw new ArgumentException("Password is required.");
@@ -69,15 +84,83 @@ public sealed class UserService(
         await userRepository.AddAsync(user, cancellationToken);
         await userRepository.SaveChangesAsync(cancellationToken);
 
-        return new UserResponse
+        return MapToResponse(user);
+    }
+
+    public async Task<UserResponse?> UpdateAsync(
+        Guid id,
+        UpdateUserRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
+            return null;
+
+        ValidateIdentityFields(
+            request.EmployeeId, request.UserName, request.Email);
+
+        var user = await userRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (user is null)
+            return null;
+
+        var userName = request.UserName.Trim();
+        var email = request.Email.Trim().ToLowerInvariant();
+
+        if (request.EmployeeId != user.EmployeeId &&
+            !await employeeAccountLookup.IsActiveEmployeeAsync(
+                request.EmployeeId, cancellationToken))
         {
-            Id = user.Id,
-            EmployeeId = user.EmployeeId,
-            UserName = user.UserName,
-            Email = user.Email,
-            IsActive = user.IsActive,
-            CreatedUtc = user.CreatedUtc
-        };
+            throw new ArgumentException(
+                "The employee does not exist or is inactive.");
+        }
+
+        if (await userRepository.UserNameExistsForOtherUserAsync(
+                userName, id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The username is already in use.");
+        }
+
+        if (await userRepository.EmailExistsForOtherUserAsync(
+                email, id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The email is already in use.");
+        }
+
+        user.EmployeeId = request.EmployeeId;
+        user.UserName = userName;
+        user.Email = email;
+        user.UpdatedUtc = DateTimeOffset.UtcNow;
+
+        await userRepository.SaveChangesAsync(cancellationToken);
+
+        return MapToResponse(user);
+    }
+
+    public async Task<bool> SetStatusAsync(
+        Guid id,
+        bool isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            return false;
+
+        var user = await userRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (user is null)
+            return false;
+
+        user.IsActive = isActive;
+        user.UpdatedUtc = DateTimeOffset.UtcNow;
+
+        await userRepository.SaveChangesAsync(cancellationToken);
+
+        return true;
     }
 
     public async Task<LoginResponse> LoginAsync(
@@ -146,6 +229,34 @@ public sealed class UserService(
             AccessToken = accessToken.AccessToken,
             TokenType = "Bearer",
             ExpiresAtUtc = accessToken.ExpiresAtUtc
+        };
+    }
+
+    private static void ValidateIdentityFields(
+        Guid employeeId,
+        string userName,
+        string email)
+    {
+        if (employeeId == Guid.Empty)
+            throw new ArgumentException("Employee is required.");
+
+        if (string.IsNullOrWhiteSpace(userName))
+            throw new ArgumentException("Username is required.");
+
+        if (string.IsNullOrWhiteSpace(email))
+            throw new ArgumentException("Email is required.");
+    }
+
+    private static UserResponse MapToResponse(User user)
+    {
+        return new UserResponse
+        {
+            Id = user.Id,
+            EmployeeId = user.EmployeeId,
+            UserName = user.UserName,
+            Email = user.Email,
+            IsActive = user.IsActive,
+            CreatedUtc = user.CreatedUtc
         };
     }
 }

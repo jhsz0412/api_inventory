@@ -1,0 +1,58 @@
+using System.Reflection;
+using Identity.Presentation.Controllers;
+using Microsoft.AspNetCore.Authorization;
+
+namespace InventoryManagement.UnitTests.Identity;
+
+public class UsersControllerAuthorizationTests
+{
+    private const string ManagePolicy = "permission:identity.users.manage";
+
+    [Theory]
+    [InlineData(nameof(UsersController.GetAll))]
+    [InlineData(nameof(UsersController.GetById))]
+    [InlineData(nameof(UsersController.Create))]
+    [InlineData(nameof(UsersController.Update))]
+    [InlineData(nameof(UsersController.UpdateStatus))]
+    public void UserManagementActions_RequireManagePermissionPolicy(
+        string actionName)
+    {
+        var action = GetAction(actionName);
+        var authorize = action.GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorize);
+        Assert.Equal(ManagePolicy, authorize.Policy);
+    }
+
+    [Fact]
+    public void Login_RemainsAnonymous()
+    {
+        var action = GetAction(nameof(UsersController.Login));
+
+        Assert.NotNull(
+            action.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.Null(
+            action.GetCustomAttribute<AuthorizeAttribute>());
+    }
+
+    [Theory]
+    [InlineData(nameof(UsersController.GetCurrentUser))]
+    [InlineData(nameof(UsersController.Logout))]
+    public void ExistingAuthenticatedEndpoints_StillRequireAuthentication(
+        string actionName)
+    {
+        var action = GetAction(actionName);
+
+        Assert.NotNull(
+            action.GetCustomAttribute<AuthorizeAttribute>());
+    }
+
+    private static MethodInfo GetAction(string actionName)
+    {
+        var action = typeof(UsersController).GetMethod(actionName);
+
+        Assert.NotNull(action);
+
+        return action;
+    }
+}
