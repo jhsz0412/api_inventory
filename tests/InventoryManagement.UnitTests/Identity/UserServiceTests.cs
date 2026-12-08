@@ -457,6 +457,196 @@ public class UserServiceTests
     }
 
     [Fact]
+    public async Task ChangePasswordAsync_ValidRequest_UpdatesHashAndRotatesSecurityStamp()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+        var previousSecurityStamp = user.SecurityStamp;
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "SuperSecret123!",
+            NewPassword = "BrandNewPass456!"
+        };
+
+        // Act
+        await service.ChangePasswordAsync(user.Id, request);
+
+        // Assert
+        Assert.Equal("hash:BrandNewPass456!", user.PasswordHash);
+        Assert.NotEqual(previousSecurityStamp, user.SecurityStamp);
+        Assert.NotNull(user.UpdatedUtc);
+        Assert.Equal(1, repository.SaveChangesCount);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_WrongCurrentPassword_ThrowsArgumentException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "WrongPassword123!",
+            NewPassword = "BrandNewPass456!"
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => service.ChangePasswordAsync(user.Id, request));
+
+        Assert.Equal(
+            "The current password is incorrect.", exception.Message);
+        Assert.Equal("hash:SuperSecret123!", user.PasswordHash);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_NewPasswordMatchesCurrent_ThrowsArgumentException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "SuperSecret123!",
+            NewPassword = "SuperSecret123!"
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => service.ChangePasswordAsync(user.Id, request));
+
+        Assert.Equal(
+            "The new password must be different from the current password.",
+            exception.Message);
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_InactiveUser_ThrowsUnauthorizedAccessException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "inactive.user", "inactive.user@example.com");
+        user.IsActive = false;
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "SuperSecret123!",
+            NewPassword = "BrandNewPass456!"
+        };
+
+        // Act and assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => service.ChangePasswordAsync(user.Id, request));
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_UnknownUser_ThrowsKeyNotFoundException()
+    {
+        // Arrange
+        var service = CreateService(
+            out _, out _, out _);
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "SuperSecret123!",
+            NewPassword = "BrandNewPass456!"
+        };
+
+        // Act and assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.ChangePasswordAsync(Guid.NewGuid(), request));
+    }
+
+    [Fact]
+    public async Task ChangePasswordAsync_TooShortNewPassword_ThrowsArgumentException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+
+        var request = new ChangePasswordRequest
+        {
+            CurrentPassword = "SuperSecret123!",
+            NewPassword = "short"
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => service.ChangePasswordAsync(user.Id, request));
+
+        Assert.Equal(
+            "Password must contain between 12 and 128 characters.",
+            exception.Message);
+    }
+
+    [Fact]
+    public async Task LoginAsync_AfterPasswordChange_RejectsOldPasswordAndAcceptsNew()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+
+        await service.ChangePasswordAsync(
+            user.Id,
+            new ChangePasswordRequest
+            {
+                CurrentPassword = "SuperSecret123!",
+                NewPassword = "BrandNewPass456!"
+            });
+
+        // Act and assert: the old password no longer works
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => service.LoginAsync(new LoginRequest
+            {
+                UserNameOrEmail = "active.user",
+                Password = "SuperSecret123!"
+            }));
+
+        // The new password works
+        var response = await service.LoginAsync(new LoginRequest
+        {
+            UserNameOrEmail = "active.user",
+            Password = "BrandNewPass456!"
+        });
+
+        Assert.Equal("test-token", response.AccessToken);
+    }
+
+    [Fact]
     public async Task LoginAsync_DeactivatedUser_ThrowsUnauthorizedAccessException()
     {
         // Arrange

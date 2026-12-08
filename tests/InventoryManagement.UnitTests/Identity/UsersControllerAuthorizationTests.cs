@@ -25,6 +25,17 @@ public class UsersControllerAuthorizationTests
     }
 
     [Fact]
+    public void ChangePassword_RequiresAuthenticationWithoutManagementPolicy()
+    {
+        var action = GetAction(nameof(UsersController.ChangePassword));
+        var authorize = action.GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorize);
+        Assert.Null(authorize.Policy);
+        Assert.Null(action.GetCustomAttribute<AllowAnonymousAttribute>());
+    }
+
+    [Fact]
     public void Login_RemainsAnonymous()
     {
         var action = GetAction(nameof(UsersController.Login));

@@ -25,6 +25,11 @@ public interface IUserService
         bool isActive,
         CancellationToken cancellationToken = default);
 
+    Task ChangePasswordAsync(
+        Guid userId,
+        ChangePasswordRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<LoginResponse> LoginAsync(
         LoginRequest request,
         CancellationToken cancellationToken = default);

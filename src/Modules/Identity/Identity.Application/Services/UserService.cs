@@ -43,8 +43,7 @@ public sealed class UserService(
         ValidateIdentityFields(
             request.EmployeeId, request.UserName, request.Email);
 
-        if (string.IsNullOrWhiteSpace(request.Password))
-            throw new ArgumentException("Password is required.");
+        ValidatePassword(request.Password);
 
         var userName = request.UserName.Trim();
         var email = request.Email.Trim().ToLowerInvariant();
@@ -163,6 +162,50 @@ public sealed class UserService(
         return true;
     }
 
+    public async Task ChangePasswordAsync(
+        Guid userId,
+        ChangePasswordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (userId == Guid.Empty)
+            throw new ArgumentException(
+                "User ID cannot be empty.", nameof(userId));
+
+        if (string.IsNullOrWhiteSpace(request.CurrentPassword))
+            throw new ArgumentException("Current password is required.");
+
+        ValidatePassword(request.NewPassword);
+
+        var user = await userRepository.FindByIdAsync(
+            userId, cancellationToken);
+
+        if (user is null)
+            throw new KeyNotFoundException("The user no longer exists.");
+
+        if (!user.IsActive)
+            throw new UnauthorizedAccessException("The account is inactive.");
+
+        if (!passwordHashingService.VerifyPassword(
+                user.PasswordHash, request.CurrentPassword))
+        {
+            throw new ArgumentException("The current password is incorrect.");
+        }
+
+        if (passwordHashingService.VerifyPassword(
+                user.PasswordHash, request.NewPassword))
+        {
+            throw new ArgumentException(
+                "The new password must be different from the current password.");
+        }
+
+        user.ChangePassword(
+            passwordHashingService.HashPassword(request.NewPassword));
+
+        await userRepository.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<LoginResponse> LoginAsync(
     LoginRequest request,
     CancellationToken cancellationToken = default)
@@ -245,6 +288,16 @@ public sealed class UserService(
 
         if (string.IsNullOrWhiteSpace(email))
             throw new ArgumentException("Email is required.");
+    }
+
+    private static void ValidatePassword(string password)
+    {
+        if (string.IsNullOrWhiteSpace(password))
+            throw new ArgumentException("Password is required.");
+
+        if (password.Length < 12 || password.Length > 128)
+            throw new ArgumentException(
+                "Password must contain between 12 and 128 characters.");
     }
 
     private static UserResponse MapToResponse(User user)

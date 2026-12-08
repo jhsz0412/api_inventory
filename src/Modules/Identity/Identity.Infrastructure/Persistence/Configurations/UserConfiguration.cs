@@ -24,6 +24,11 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
             .HasMaxLength(512)
             .IsRequired();
 
+        builder.Property(x => x.SecurityStamp)
+            .HasMaxLength(64)
+            .IsRequired()
+            .HasDefaultValueSql("CONVERT(nvarchar(64), NEWID())");
+
         builder.HasIndex(x => x.UserName).IsUnique();
         builder.HasIndex(x => x.Email).IsUnique();
 
