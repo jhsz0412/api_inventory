@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.DTOs.Roles;
+﻿using Identity.Application.DTOs.Roles;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -14,25 +13,8 @@ public sealed class RoleService(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var name = request.Name.Trim();
-
-        if (name.Length < 2 || name.Length > 100)
-        {
-            throw new ArgumentException(
-                "Role name must contain between 2 and 100 characters.",
-                nameof(request));
-        }
-
-        var description = string.IsNullOrWhiteSpace(request.Description)
-            ? null
-            : request.Description.Trim();
-
-        if (description?.Length > 500)
-        {
-            throw new ArgumentException(
-                "Role description cannot exceed 500 characters.",
-                nameof(request));
-        }
+        var name = ValidateName(request.Name);
+        var description = ValidateDescription(request.Description);
 
         if (await roleRepository.ExistsByNameAsync(
                 name, cancellationToken))
@@ -76,6 +58,97 @@ public sealed class RoleService(
             id, cancellationToken);
 
         return role is null ? null : MapToResponse(role);
+    }
+
+    public async Task<RoleResponse?> UpdateAsync(
+        Guid id,
+        UpdateRoleRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
+            return null;
+
+        var name = ValidateName(request.Name);
+        var description = ValidateDescription(request.Description);
+
+        var role = await roleRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (role is null)
+            return null;
+
+        if (await roleRepository.ExistsByNameForOtherRoleAsync(
+                name, id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A role named '{name}' already exists.");
+        }
+
+        role.Name = name;
+        role.Description = description;
+
+        await roleRepository.SaveChangesAsync(cancellationToken);
+
+        return MapToResponse(role);
+    }
+
+    public async Task<bool> DeleteAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            return false;
+
+        var role = await roleRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (role is null)
+            return false;
+
+        if (await roleRepository.IsAssignedToUsersAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The role cannot be deleted because it is assigned to " +
+                "one or more users.");
+        }
+
+        await roleRepository.RemoveAsync(role, cancellationToken);
+        await roleRepository.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+
+    private static string ValidateName(string name)
+    {
+        var trimmed = name.Trim();
+
+        if (trimmed.Length < 2 || trimmed.Length > 100)
+        {
+            throw new ArgumentException(
+                "Role name must contain between 2 and 100 characters.",
+                nameof(name));
+        }
+
+        return trimmed;
+    }
+
+    private static string? ValidateDescription(string? description)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(description)
+            ? null
+            : description.Trim();
+
+        if (trimmed?.Length > 500)
+        {
+            throw new ArgumentException(
+                "Role description cannot exceed 500 characters.",
+                nameof(description));
+        }
+
+        return trimmed;
     }
 
     private static RoleResponse MapToResponse(Role role)
