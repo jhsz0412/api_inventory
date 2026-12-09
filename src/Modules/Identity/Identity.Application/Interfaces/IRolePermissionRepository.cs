@@ -1,5 +1,4 @@
-﻿
-using Identity.Domain.Entities;
+﻿using Identity.Domain.Entities;
 
 namespace Identity.Application.Interfaces;
 
@@ -20,6 +19,11 @@ public interface IRolePermissionRepository
 
     Task AddAsync(
         RolePermission rolePermission,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> RemoveAsync(
+        Guid roleId,
+        Guid permissionId,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyCollection<Permission>> GetPermissionsForRoleAsync(
