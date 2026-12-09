@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.Interfaces;
+﻿using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,26 +25,88 @@ public sealed class RolePermissionRepository(
             cancellationToken);
     }
 
-    public Task<bool> AssignmentExistsAsync(
-        Guid roleId,
-        Guid permissionId,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<Guid>>
+        GetExistingPermissionIdsAsync(
+            IReadOnlyCollection<Guid> permissionIds,
+            CancellationToken cancellationToken = default)
     {
-        return dbContext.RolePermissions.AnyAsync(
-            assignment =>
-                assignment.RoleId == roleId &&
-                assignment.PermissionId == permissionId,
-            cancellationToken);
+        ArgumentNullException.ThrowIfNull(permissionIds);
+
+        if (permissionIds.Count == 0)
+        {
+            return Array.Empty<Guid>();
+        }
+
+        return await dbContext.Permissions
+            .AsNoTracking()
+            .Where(permission => permissionIds.Contains(permission.Id))
+            .Select(permission => permission.Id)
+            .ToListAsync(cancellationToken);
     }
 
-    public async Task AddAsync(
-        RolePermission rolePermission,
+    public async Task<IReadOnlyCollection<Guid>>
+        GetAssignedPermissionIdsAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+    {
+        return await dbContext.RolePermissions
+            .AsNoTracking()
+            .Where(assignment => assignment.RoleId == roleId)
+            .Select(assignment => assignment.PermissionId)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task AddRangeAsync(
+        IReadOnlyCollection<RolePermission> rolePermissions,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(rolePermission);
+        ArgumentNullException.ThrowIfNull(rolePermissions);
 
-        await dbContext.RolePermissions.AddAsync(
-            rolePermission, cancellationToken);
+        if (rolePermissions.Count == 0)
+        {
+            return;
+        }
+
+        await dbContext.RolePermissions.AddRangeAsync(
+            rolePermissions, cancellationToken);
+    }
+
+    public async Task RemoveRangeAsync(
+        Guid roleId,
+        IReadOnlyCollection<Guid> permissionIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(permissionIds);
+
+        if (permissionIds.Count == 0)
+        {
+            return;
+        }
+
+        var assignments = await dbContext.RolePermissions
+            .Where(assignment =>
+                assignment.RoleId == roleId &&
+                permissionIds.Contains(assignment.PermissionId))
+            .ToListAsync(cancellationToken);
+
+        if (assignments.Count > 0)
+        {
+            dbContext.RolePermissions.RemoveRange(assignments);
+        }
+    }
+
+    public async Task RemoveAllForRoleAsync(
+        Guid roleId,
+        CancellationToken cancellationToken = default)
+    {
+        var assignments = await dbContext.RolePermissions
+            .Where(assignment => assignment.RoleId == roleId)
+            .ToListAsync(cancellationToken);
+
+        if (assignments.Count > 0)
+        {
+            dbContext.RolePermissions.RemoveRange(assignments);
+        }
     }
 
     public async Task<bool> RemoveAsync(
@@ -81,10 +142,48 @@ public sealed class RolePermissionRepository(
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<Role>>
+        GetRolesForPermissionAsync(
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+    {
+        return await dbContext.RolePermissions
+            .AsNoTracking()
+            .Where(assignment =>
+                assignment.PermissionId == permissionId)
+            .Select(assignment => assignment.Role)
+            .OrderBy(role => role.Name)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        await using var transaction =
+            await dbContext.Database.BeginTransactionAsync(
+                cancellationToken);
+
+        try
+        {
+            var result = await operation(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return result;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
     public async Task SaveChangesAsync(
         CancellationToken cancellationToken = default)
     {
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 }
-
