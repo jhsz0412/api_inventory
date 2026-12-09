@@ -976,6 +976,14 @@ public class UserServiceTests
             return Task.CompletedTask;
         }
 
+        public Task<bool> RemoveAsync(
+            Guid roleId,
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(false);
+        }
+
         public Task<IReadOnlyCollection<Permission>>
             GetPermissionsForRoleAsync(
                 Guid roleId,
