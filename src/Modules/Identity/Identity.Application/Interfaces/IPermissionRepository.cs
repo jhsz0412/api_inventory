@@ -1,5 +1,4 @@
-﻿
-using Identity.Domain.Entities;
+﻿using Identity.Domain.Entities;
 
 namespace Identity.Application.Interfaces;
 
@@ -7,6 +6,11 @@ public interface IPermissionRepository
 {
     Task<bool> ExistsByCodeAsync(
         string code,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> ExistsByCodeForOtherPermissionAsync(
+        string code,
+        Guid permissionId,
         CancellationToken cancellationToken = default);
 
     Task AddAsync(
@@ -18,6 +22,18 @@ public interface IPermissionRepository
 
     Task<Permission?> GetByIdAsync(
         Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<Permission?> FindByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> IsAssignedToRolesAsync(
+        Guid permissionId,
+        CancellationToken cancellationToken = default);
+
+    Task RemoveAsync(
+        Permission permission,
         CancellationToken cancellationToken = default);
 
     Task SaveChangesAsync(

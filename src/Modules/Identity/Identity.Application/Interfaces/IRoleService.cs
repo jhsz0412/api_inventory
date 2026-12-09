@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.DTOs.Roles;
+﻿using Identity.Application.DTOs.Roles;
 
 namespace Identity.Application.Interfaces;
 
@@ -13,6 +12,15 @@ public interface IRoleService
         CancellationToken cancellationToken = default);
 
     Task<RoleResponse?> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<RoleResponse?> UpdateAsync(
+        Guid id,
+        UpdateRoleRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> DeleteAsync(
         Guid id,
         CancellationToken cancellationToken = default);
 }

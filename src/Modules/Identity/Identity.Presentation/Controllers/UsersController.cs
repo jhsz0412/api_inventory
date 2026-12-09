@@ -14,6 +14,30 @@ public sealed class UsersController(
     IRevokedTokenRepository revokedTokenRepository) : ControllerBase
 {
     [Authorize(Policy = "permission:identity.users.manage")]
+    [HttpGet]
+    [ProducesResponseType(
+        typeof(IReadOnlyCollection<UserResponse>),
+        StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyCollection<UserResponse>>> GetAll(
+        CancellationToken cancellationToken)
+    {
+        var users = await userService.GetAllAsync(cancellationToken);
+        return Ok(users);
+    }
+
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(UserResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<UserResponse>> GetById(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var user = await userService.GetByIdAsync(id, cancellationToken);
+        return user is null ? NotFound() : Ok(user);
+    }
+
+    [Authorize(Policy = "permission:identity.users.manage")]
     [HttpPost]
     [ProducesResponseType(typeof(UserResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -34,6 +58,85 @@ public sealed class UsersController(
         catch (InvalidOperationException exception)
         {
             return Conflict(new { message = exception.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(typeof(UserResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<UserResponse>> Update(
+        Guid id,
+        [FromBody] UpdateUserRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var user = await userService.UpdateAsync(
+                id, request, cancellationToken);
+
+            return user is null ? NotFound() : Ok(user);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [HttpPatch("{id:guid}/status")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateStatus(
+        Guid id,
+        [FromBody] UpdateUserStatusRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await userService.SetStatusAsync(
+            id, request.IsActive, cancellationToken);
+
+        return updated ? NoContent() : NotFound();
+    }
+
+    [Authorize]
+    [HttpPost("/api/identity/me/change-password")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ChangePassword(
+        [FromBody] ChangePasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub");
+
+        if (!Guid.TryParse(userIdClaim, out var userId))
+            return Unauthorized();
+
+        try
+        {
+            await userService.ChangePasswordAsync(
+                userId, request, cancellationToken);
+
+            return NoContent();
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return Unauthorized(new { message = exception.Message });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
         }
     }
 

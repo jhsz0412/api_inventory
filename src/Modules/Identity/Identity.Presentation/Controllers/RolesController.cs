@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.DTOs.Roles;
+﻿using Identity.Application.DTOs.Roles;
 using Identity.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -64,5 +63,55 @@ public sealed class RolesController(
         var role = await roleService.GetByIdAsync(id, cancellationToken);
 
         return role is null ? NotFound() : Ok(role);
+    }
+
+    [Authorize(Policy = "permission:identity.roles.manage")]
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(typeof(RoleResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<RoleResponse>> Update(
+        Guid id,
+        [FromBody] UpdateRoleRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var role = await roleService.UpdateAsync(
+                id, request, cancellationToken);
+
+            return role is null ? NotFound() : Ok(role);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:identity.roles.manage")]
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await roleService.DeleteAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 }

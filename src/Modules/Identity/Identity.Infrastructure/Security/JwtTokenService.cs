@@ -91,6 +91,7 @@ public sealed class JwtTokenService(
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new("sstamp", user.SecurityStamp),
             new("employeeId", user.EmployeeId.ToString()),
             new(ClaimTypes.Name, user.UserName),
             new(ClaimTypes.Email, user.Email)

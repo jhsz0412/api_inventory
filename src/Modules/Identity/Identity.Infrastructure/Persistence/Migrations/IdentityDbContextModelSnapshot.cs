@@ -149,6 +149,13 @@ namespace Identity.Infrastructure.Persistence.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");
 
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasDefaultValueSql("CONVERT(nvarchar(64), NEWID())");
+
                     b.Property<DateTimeOffset?>("UpdatedUtc")
                         .HasColumnType("datetimeoffset");
 

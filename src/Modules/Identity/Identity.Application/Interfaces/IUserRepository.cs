@@ -12,6 +12,16 @@ public interface IUserRepository
         string email,
         CancellationToken cancellationToken = default);
 
+    Task<bool> UserNameExistsForOtherUserAsync(
+        string userName,
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> EmailExistsForOtherUserAsync(
+        string email,
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(
         User user,
         CancellationToken cancellationToken = default);
@@ -27,4 +37,6 @@ public interface IUserRepository
         Guid userId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<User>> GetAllAsync(
+        CancellationToken cancellationToken = default);
 }

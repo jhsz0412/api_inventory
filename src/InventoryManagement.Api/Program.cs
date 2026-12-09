@@ -172,6 +172,20 @@ builder.Services
                     return;
                 }
 
+                var securityStamp =
+                    context.Principal?.FindFirst("sstamp")?.Value;
+
+                if (string.IsNullOrWhiteSpace(securityStamp) ||
+                    !string.Equals(
+                        securityStamp,
+                        user.SecurityStamp,
+                        StringComparison.Ordinal))
+                {
+                    context.Fail(
+                        "The access token is no longer valid. Please sign in again.");
+                    return;
+                }
+
                 var tokenId =
                     context.Principal?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value
                     ?? context.Principal?.FindFirst("jti")?.Value;

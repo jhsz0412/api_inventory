@@ -48,6 +48,26 @@ public sealed class RolePermissionRepository(
             rolePermission, cancellationToken);
     }
 
+    public async Task<bool> RemoveAsync(
+        Guid roleId,
+        Guid permissionId,
+        CancellationToken cancellationToken = default)
+    {
+        var assignment = await dbContext.RolePermissions
+            .FirstOrDefaultAsync(
+                item =>
+                    item.RoleId == roleId &&
+                    item.PermissionId == permissionId,
+                cancellationToken);
+
+        if (assignment is null)
+            return false;
+
+        dbContext.RolePermissions.Remove(assignment);
+
+        return true;
+    }
+
     public async Task<IReadOnlyCollection<Permission>>
         GetPermissionsForRoleAsync(
             Guid roleId,

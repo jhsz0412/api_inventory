@@ -28,6 +28,30 @@ public sealed class UserRepository(
                 cancellationToken);
     }
 
+    public Task<bool> UserNameExistsForOtherUserAsync(
+        string userName,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Users
+            .AnyAsync(
+                user => user.UserName == userName &&
+                        user.Id != userId,
+                cancellationToken);
+    }
+
+    public Task<bool> EmailExistsForOtherUserAsync(
+        string email,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Users
+            .AnyAsync(
+                user => user.Email == email &&
+                        user.Id != userId,
+                cancellationToken);
+    }
+
     public async Task AddAsync(
         User user,
         CancellationToken cancellationToken = default)
@@ -52,6 +76,7 @@ public sealed class UserRepository(
                     user.Email == userNameOrEmail,
             cancellationToken);
     }
+
     public Task<User?> FindByIdAsync(
         Guid userId,
         CancellationToken cancellationToken = default)
@@ -61,4 +86,12 @@ public sealed class UserRepository(
             cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<User>> GetAllAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Users
+            .AsNoTracking()
+            .OrderBy(user => user.UserName)
+            .ToListAsync(cancellationToken);
+    }
 }

@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.Interfaces;
+﻿using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +14,16 @@ public sealed class RoleRepository(
     {
         return dbContext.Roles.AnyAsync(
             role => role.Name == name,
+            cancellationToken);
+    }
+
+    public Task<bool> ExistsByNameForOtherRoleAsync(
+        string name,
+        Guid roleId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Roles.AnyAsync(
+            role => role.Id != roleId && role.Name == name,
             cancellationToken);
     }
 
@@ -45,6 +54,36 @@ public sealed class RoleRepository(
             .FirstOrDefaultAsync(
                 role => role.Id == id,
                 cancellationToken);
+    }
+
+    public Task<Role?> FindByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Roles
+            .FirstOrDefaultAsync(
+                role => role.Id == id,
+                cancellationToken);
+    }
+
+    public Task<bool> IsAssignedToUsersAsync(
+        Guid roleId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.UserRoles.AnyAsync(
+            assignment => assignment.RoleId == roleId,
+            cancellationToken);
+    }
+
+    public Task RemoveAsync(
+        Role role,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+
+        dbContext.Roles.Remove(role);
+
+        return Task.CompletedTask;
     }
 
     public async Task SaveChangesAsync(

@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.DTOs.Permissions;
+﻿using Identity.Application.DTOs.Permissions;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -14,40 +13,9 @@ public sealed class PermissionService(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var code = request.Code.Trim().ToLowerInvariant();
-        var name = request.Name.Trim();
-
-        if (code.Length < 3 || code.Length > 150)
-        {
-            throw new ArgumentException(
-                "Permission code must contain between 3 and 150 characters.",
-                nameof(request));
-        }
-
-        if (name.Length < 2 || name.Length > 150)
-        {
-            throw new ArgumentException(
-                "Permission name must contain between 2 and 150 characters.",
-                nameof(request));
-        }
-
-        if (code.Any(char.IsWhiteSpace))
-        {
-            throw new ArgumentException(
-                "Permission code cannot contain whitespace.",
-                nameof(request));
-        }
-
-        var description = string.IsNullOrWhiteSpace(request.Description)
-            ? null
-            : request.Description.Trim();
-
-        if (description?.Length > 500)
-        {
-            throw new ArgumentException(
-                "Permission description cannot exceed 500 characters.",
-                nameof(request));
-        }
+        var code = ValidateCode(request.Code);
+        var name = ValidateName(request.Name);
+        var description = ValidateDescription(request.Description);
 
         if (await permissionRepository.ExistsByCodeAsync(
                 code, cancellationToken))
@@ -95,6 +63,122 @@ public sealed class PermissionService(
             id, cancellationToken);
 
         return permission is null ? null : MapToResponse(permission);
+    }
+
+    public async Task<PermissionResponse?> UpdateAsync(
+        Guid id,
+        UpdatePermissionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
+            return null;
+
+        var code = ValidateCode(request.Code);
+        var name = ValidateName(request.Name);
+        var description = ValidateDescription(request.Description);
+
+        var permission = await permissionRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (permission is null)
+            return null;
+
+        if (await permissionRepository.ExistsByCodeForOtherPermissionAsync(
+                code, id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A permission with code '{code}' already exists.");
+        }
+
+        permission.Code = code;
+        permission.Name = name;
+        permission.Description = description;
+
+        await permissionRepository.SaveChangesAsync(cancellationToken);
+
+        return MapToResponse(permission);
+    }
+
+    public async Task<bool> DeleteAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            return false;
+
+        var permission = await permissionRepository.FindByIdAsync(
+            id, cancellationToken);
+
+        if (permission is null)
+            return false;
+
+        if (await permissionRepository.IsAssignedToRolesAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The permission cannot be deleted because it is assigned " +
+                "to one or more roles.");
+        }
+
+        await permissionRepository.RemoveAsync(
+            permission, cancellationToken);
+
+        await permissionRepository.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+
+    private static string ValidateCode(string code)
+    {
+        var normalized = code.Trim().ToLowerInvariant();
+
+        if (normalized.Length < 3 || normalized.Length > 150)
+        {
+            throw new ArgumentException(
+                "Permission code must contain between 3 and 150 characters.",
+                nameof(code));
+        }
+
+        if (normalized.Any(char.IsWhiteSpace))
+        {
+            throw new ArgumentException(
+                "Permission code cannot contain whitespace.",
+                nameof(code));
+        }
+
+        return normalized;
+    }
+
+    private static string ValidateName(string name)
+    {
+        var trimmed = name.Trim();
+
+        if (trimmed.Length < 2 || trimmed.Length > 150)
+        {
+            throw new ArgumentException(
+                "Permission name must contain between 2 and 150 characters.",
+                nameof(name));
+        }
+
+        return trimmed;
+    }
+
+    private static string? ValidateDescription(string? description)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(description)
+            ? null
+            : description.Trim();
+
+        if (trimmed?.Length > 500)
+        {
+            throw new ArgumentException(
+                "Permission description cannot exceed 500 characters.",
+                nameof(description));
+        }
+
+        return trimmed;
     }
 
     private static PermissionResponse MapToResponse(Permission permission)
