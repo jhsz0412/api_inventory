@@ -1,5 +1,4 @@
-﻿
-using Identity.Application.Interfaces;
+﻿using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +13,18 @@ public sealed class PermissionRepository(
     {
         return dbContext.Permissions.AnyAsync(
             permission => permission.Code == code,
+            cancellationToken);
+    }
+
+    public Task<bool> ExistsByCodeForOtherPermissionAsync(
+        string code,
+        Guid permissionId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Permissions.AnyAsync(
+            permission =>
+                permission.Id != permissionId &&
+                permission.Code == code,
             cancellationToken);
     }
 
@@ -45,6 +56,36 @@ public sealed class PermissionRepository(
             .FirstOrDefaultAsync(
                 permission => permission.Id == id,
                 cancellationToken);
+    }
+
+    public Task<Permission?> FindByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Permissions
+            .FirstOrDefaultAsync(
+                permission => permission.Id == id,
+                cancellationToken);
+    }
+
+    public Task<bool> IsAssignedToRolesAsync(
+        Guid permissionId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.RolePermissions.AnyAsync(
+            assignment => assignment.PermissionId == permissionId,
+            cancellationToken);
+    }
+
+    public Task RemoveAsync(
+        Permission permission,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(permission);
+
+        dbContext.Permissions.Remove(permission);
+
+        return Task.CompletedTask;
     }
 
     public async Task SaveChangesAsync(

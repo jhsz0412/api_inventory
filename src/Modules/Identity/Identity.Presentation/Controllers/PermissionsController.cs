@@ -9,27 +9,27 @@ namespace Identity.Presentation.Controllers;
 [ApiController]
 [Route("api/identity/permissions")]
 public sealed class PermissionsController(
-IPermissionService permissionService) : ControllerBase
+    IPermissionService permissionService) : ControllerBase
 {
     [Authorize(Policy = "permission:identity.permissions.manage")]
     [HttpPost]
     [ProducesResponseType(
-    typeof(PermissionResponse), StatusCodes.Status201Created)]
+        typeof(PermissionResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<PermissionResponse>> Create(
-    [FromBody] CreatePermissionRequest request,
-    CancellationToken cancellationToken)
+        [FromBody] CreatePermissionRequest request,
+        CancellationToken cancellationToken)
     {
         try
         {
             var permission = await permissionService.CreateAsync(
-            request, cancellationToken);
+                request, cancellationToken);
 
             return CreatedAtAction(
-            nameof(GetById),
-            new { id = permission.Id },
-            permission);
+                nameof(GetById),
+                new { id = permission.Id },
+                permission);
         }
         catch (ArgumentException exception)
         {
@@ -70,4 +70,54 @@ IPermissionService permissionService) : ControllerBase
         return permission is null ? NotFound() : Ok(permission);
     }
 
+    [Authorize(Policy = "permission:identity.permissions.manage")]
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(
+        typeof(PermissionResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PermissionResponse>> Update(
+        Guid id,
+        [FromBody] UpdatePermissionRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var permission = await permissionService.UpdateAsync(
+                id, request, cancellationToken);
+
+            return permission is null ? NotFound() : Ok(permission);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:identity.permissions.manage")]
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await permissionService.DeleteAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
 }
