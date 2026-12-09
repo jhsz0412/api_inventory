@@ -7,7 +7,80 @@ namespace InventoryManagement.UnitTests.Identity;
 public class RolePermissionServiceTests
 {
     [Fact]
-    public async Task AssignPermissionAsync_ValidAssignment_AddsAndReturnsPermissions()
+    public async Task AssignPermissionsAsync_MultiplePermissions_AddsAllAndReturnsThem()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.AddRange([read, update]);
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var permissions = await service.AssignPermissionsAsync(
+            role.Id, [read.Id, update.Id]);
+
+        // Assert
+        Assert.Equal(2, repository.Assignments.Count);
+        Assert.Equal(
+            ["inventory.items.read", "inventory.items.update"],
+            permissions.Select(permission => permission.Code).ToArray());
+        Assert.Equal(1, repository.SaveChangesCount);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(1, repository.CommitCount);
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_AlreadyAssignedPermission_IsNotDuplicated()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.AddRange([read, update]);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = read.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var permissions = await service.AssignPermissionsAsync(
+            role.Id, [read.Id, update.Id]);
+
+        // Assert
+        Assert.Equal(2, repository.Assignments.Count);
+        Assert.Equal(
+            ["inventory.items.read", "inventory.items.update"],
+            permissions.Select(permission => permission.Code).ToArray());
+        Assert.Equal(1, repository.SaveChangesCount);
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_DuplicateIdsInRequest_AssignsPermissionOnce()
     {
         // Arrange
         var repository = new FakeRolePermissionRepository();
@@ -23,20 +96,15 @@ public class RolePermissionServiceTests
         var service = new RolePermissionService(repository);
 
         // Act
-        var permissions = await service.AssignPermissionAsync(
-            role.Id, permission.Id);
+        await service.AssignPermissionsAsync(
+            role.Id, [permission.Id, permission.Id]);
 
         // Assert
-        var assignment = Assert.Single(repository.Assignments);
-        Assert.Equal(role.Id, assignment.RoleId);
-        Assert.Equal(permission.Id, assignment.PermissionId);
-        Assert.Single(permissions);
-        Assert.Equal("inventory.items.read", permissions.Single().Code);
-        Assert.Equal(1, repository.SaveChangesCount);
+        Assert.Single(repository.Assignments);
     }
 
     [Fact]
-    public async Task AssignPermissionAsync_DuplicateAssignment_ThrowsInvalidOperationException()
+    public async Task AssignPermissionsAsync_EmptyList_PreservesAssignments()
     {
         // Arrange
         var repository = new FakeRolePermissionRepository();
@@ -56,13 +124,18 @@ public class RolePermissionServiceTests
 
         var service = new RolePermissionService(repository);
 
-        // Act and assert
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => service.AssignPermissionAsync(role.Id, permission.Id));
+        // Act
+        var permissions = await service.AssignPermissionsAsync(role.Id, []);
+
+        // Assert
+        Assert.Single(permissions);
+        Assert.Single(repository.Assignments);
+        Assert.Equal(0, repository.SaveChangesCount);
+        Assert.Equal(0, repository.TransactionCount);
     }
 
     [Fact]
-    public async Task AssignPermissionAsync_UnknownRole_ThrowsKeyNotFoundException()
+    public async Task AssignPermissionsAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
         var service = new RolePermissionService(
@@ -70,12 +143,37 @@ public class RolePermissionServiceTests
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.AssignPermissionAsync(
-                Guid.NewGuid(), Guid.NewGuid()));
+            () => service.AssignPermissionsAsync(
+                Guid.NewGuid(), [Guid.NewGuid()]));
     }
 
     [Fact]
-    public async Task AssignPermissionAsync_UnknownPermission_ThrowsKeyNotFoundException()
+    public async Task AssignPermissionsAsync_UnknownPermission_ThrowsKeyNotFoundException()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var permission = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(permission);
+
+        var service = new RolePermissionService(repository);
+
+        // Act and assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.AssignPermissionsAsync(
+                role.Id, [permission.Id, Guid.NewGuid()]));
+
+        Assert.Empty(repository.Assignments);
+        Assert.Equal(0, repository.TransactionCount);
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_EmptyPermissionId_ThrowsArgumentException()
     {
         // Arrange
         var repository = new FakeRolePermissionRepository();
@@ -85,9 +183,72 @@ public class RolePermissionServiceTests
         var service = new RolePermissionService(repository);
 
         // Act and assert
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.AssignPermissionAsync(
-                role.Id, Guid.NewGuid()));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.AssignPermissionsAsync(
+                role.Id, [Guid.Empty]));
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_SaveFailure_RollsBackAssignments()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository
+        {
+            FailOnSave = true
+        };
+        var role = new Role { Name = "Inventory Manager" };
+        var permission = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(permission);
+
+        var service = new RolePermissionService(repository);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.AssignPermissionsAsync(
+                role.Id, [permission.Id]));
+
+        Assert.Empty(repository.Assignments);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(0, repository.CommitCount);
+        Assert.Equal(1, repository.RollbackCount);
+    }
+
+    [Fact]
+    public async Task RoleOperations_EmptyRoleId_ThrowArgumentException()
+    {
+        // Arrange
+        var service = new RolePermissionService(
+            new FakeRolePermissionRepository());
+
+        // Act and assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.AssignPermissionsAsync(Guid.Empty, []));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.ReplacePermissionsAsync(Guid.Empty, []));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.RemoveAllPermissionsAsync(Guid.Empty));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.RemovePermissionAsync(
+                Guid.Empty, Guid.NewGuid()));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.GetPermissionsAsync(Guid.Empty));
+    }
+
+    [Fact]
+    public async Task GetRolesForPermissionAsync_EmptyPermissionId_ThrowsArgumentException()
+    {
+        // Arrange
+        var service = new RolePermissionService(
+            new FakeRolePermissionRepository());
+
+        // Act and assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.GetRolesForPermissionAsync(Guid.Empty));
     }
 
     [Fact]
@@ -145,6 +306,188 @@ public class RolePermissionServiceTests
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
             () => service.GetPermissionsAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task GetRolesForPermissionAsync_ReturnsAssignedRoles()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var manager = new Role { Name = "Inventory Manager" };
+        var approver = new Role { Name = "Approver" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        repository.Roles.AddRange([manager, approver]);
+        repository.Permissions.AddRange([read, update]);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = manager.Id,
+            PermissionId = read.Id
+        });
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = approver.Id,
+            PermissionId = read.Id
+        });
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = approver.Id,
+            PermissionId = update.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var roles = await service.GetRolesForPermissionAsync(read.Id);
+
+        // Assert
+        Assert.Equal(
+            ["Approver", "Inventory Manager"],
+            roles.Select(role => role.Name).ToArray());
+    }
+
+    [Fact]
+    public async Task GetRolesForPermissionAsync_UnknownPermission_ThrowsKeyNotFoundException()
+    {
+        // Arrange
+        var service = new RolePermissionService(
+            new FakeRolePermissionRepository());
+
+        // Act and assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.GetRolesForPermissionAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task ReplacePermissionsAsync_SynchronizesAssignments()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        var delete = new Permission
+        {
+            Code = "inventory.items.delete",
+            Name = "Delete Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.AddRange([read, update, delete]);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = read.Id
+        });
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = update.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var permissions = await service.ReplacePermissionsAsync(
+            role.Id, [update.Id, delete.Id]);
+
+        // Assert
+        Assert.Equal(
+            ["inventory.items.delete", "inventory.items.update"],
+            permissions.Select(permission => permission.Code).ToArray());
+        Assert.Equal(
+            new[] { update.Id, delete.Id }.OrderBy(id => id),
+            repository.Assignments
+                .Select(assignment => assignment.PermissionId)
+                .OrderBy(id => id));
+        Assert.Equal(1, repository.SaveChangesCount);
+        Assert.Equal(1, repository.TransactionCount);
+    }
+
+    [Fact]
+    public async Task ReplacePermissionsAsync_EmptyList_RemovesAllAssignments()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.AddRange([read, update]);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = read.Id
+        });
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = update.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var permissions = await service.ReplacePermissionsAsync(role.Id, []);
+
+        // Assert
+        Assert.Empty(permissions);
+        Assert.Empty(repository.Assignments);
+        Assert.Equal(2, repository.Permissions.Count);
+    }
+
+    [Fact]
+    public async Task ReplacePermissionsAsync_UnknownPermission_ThrowsAndKeepsAssignments()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(read);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = read.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act and assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.ReplacePermissionsAsync(
+                role.Id, [Guid.NewGuid()]));
+
+        var assignment = Assert.Single(repository.Assignments);
+        Assert.Equal(read.Id, assignment.PermissionId);
+        Assert.Equal(0, repository.TransactionCount);
     }
 
     [Fact]
@@ -243,6 +586,63 @@ public class RolePermissionServiceTests
                 role.Id, permission.Id));
     }
 
+    [Fact]
+    public async Task RemoveAllPermissionsAsync_RemovesAssignmentsOnly()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var role = new Role { Name = "Inventory Manager" };
+        var read = new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        };
+        var update = new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.AddRange([read, update]);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = read.Id
+        });
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = update.Id
+        });
+
+        var service = new RolePermissionService(repository);
+
+        // Act
+        var permissions =
+            await service.RemoveAllPermissionsAsync(role.Id);
+
+        // Assert
+        Assert.Empty(permissions);
+        Assert.Empty(repository.Assignments);
+        Assert.Single(repository.Roles);
+        Assert.Equal(2, repository.Permissions.Count);
+        Assert.Equal(1, repository.SaveChangesCount);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(1, repository.CommitCount);
+    }
+
+    [Fact]
+    public async Task RemoveAllPermissionsAsync_UnknownRole_ThrowsKeyNotFoundException()
+    {
+        // Arrange
+        var service = new RolePermissionService(
+            new FakeRolePermissionRepository());
+
+        // Act and assert
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.RemoveAllPermissionsAsync(Guid.NewGuid()));
+    }
+
     private sealed class FakeRolePermissionRepository
         : IRolePermissionRepository
     {
@@ -253,6 +653,14 @@ public class RolePermissionServiceTests
         public List<RolePermission> Assignments { get; } = [];
 
         public int SaveChangesCount { get; private set; }
+
+        public int TransactionCount { get; private set; }
+
+        public int CommitCount { get; private set; }
+
+        public int RollbackCount { get; private set; }
+
+        public bool FailOnSave { get; init; }
 
         public Task<bool> RoleExistsAsync(
             Guid roleId,
@@ -270,22 +678,60 @@ public class RolePermissionServiceTests
                 Permissions.Any(permission => permission.Id == permissionId));
         }
 
-        public Task<bool> AssignmentExistsAsync(
-            Guid roleId,
-            Guid permissionId,
-            CancellationToken cancellationToken = default)
+        public Task<IReadOnlyCollection<Guid>>
+            GetExistingPermissionIdsAsync(
+                IReadOnlyCollection<Guid> permissionIds,
+                CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(
-                Assignments.Any(assignment =>
-                    assignment.RoleId == roleId &&
-                    assignment.PermissionId == permissionId));
+            IReadOnlyCollection<Guid> existingIds = permissionIds
+                .Where(permissionId =>
+                    Permissions.Any(permission =>
+                        permission.Id == permissionId))
+                .ToArray();
+
+            return Task.FromResult(existingIds);
         }
 
-        public Task AddAsync(
-            RolePermission rolePermission,
+        public Task<IReadOnlyCollection<Guid>>
+            GetAssignedPermissionIdsAsync(
+                Guid roleId,
+                CancellationToken cancellationToken = default)
+        {
+            IReadOnlyCollection<Guid> assignedIds = Assignments
+                .Where(assignment => assignment.RoleId == roleId)
+                .Select(assignment => assignment.PermissionId)
+                .ToArray();
+
+            return Task.FromResult(assignedIds);
+        }
+
+        public Task AddRangeAsync(
+            IReadOnlyCollection<RolePermission> rolePermissions,
             CancellationToken cancellationToken = default)
         {
-            Assignments.Add(rolePermission);
+            Assignments.AddRange(rolePermissions);
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveRangeAsync(
+            Guid roleId,
+            IReadOnlyCollection<Guid> permissionIds,
+            CancellationToken cancellationToken = default)
+        {
+            Assignments.RemoveAll(assignment =>
+                assignment.RoleId == roleId &&
+                permissionIds.Contains(assignment.PermissionId));
+
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAllForRoleAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            Assignments.RemoveAll(
+                assignment => assignment.RoleId == roleId);
+
             return Task.CompletedTask;
         }
 
@@ -321,10 +767,66 @@ public class RolePermissionServiceTests
             return Task.FromResult(permissions);
         }
 
+        public Task<IReadOnlyCollection<Role>>
+            GetRolesForPermissionAsync(
+                Guid permissionId,
+                CancellationToken cancellationToken = default)
+        {
+            IReadOnlyCollection<Role> roles = Assignments
+                .Where(assignment =>
+                    assignment.PermissionId == permissionId)
+                .Select(assignment => Roles.Single(
+                    role => role.Id == assignment.RoleId))
+                .OrderBy(role => role.Name)
+                .ToArray();
+
+            return Task.FromResult(roles);
+        }
+
+        public async Task<T> ExecuteInTransactionAsync<T>(
+            Func<CancellationToken, Task<T>> operation,
+            CancellationToken cancellationToken = default)
+        {
+            TransactionCount++;
+
+            var assignmentSnapshot = Assignments
+                .Select(assignment => new RolePermission
+                {
+                    RoleId = assignment.RoleId,
+                    PermissionId = assignment.PermissionId,
+                    AssignedUtc = assignment.AssignedUtc
+                })
+                .ToList();
+
+            try
+            {
+                var result = await operation(cancellationToken);
+
+                CommitCount++;
+
+                return result;
+            }
+            catch
+            {
+                Assignments.Clear();
+                Assignments.AddRange(assignmentSnapshot);
+                RollbackCount++;
+
+                throw;
+            }
+        }
+
         public Task SaveChangesAsync(
             CancellationToken cancellationToken = default)
         {
+            if (FailOnSave)
+            {
+                throw new InvalidOperationException(
+                    "Simulated save failure.");
+            }
+
             SaveChangesCount++;
+
             return Task.CompletedTask;
         }
     }

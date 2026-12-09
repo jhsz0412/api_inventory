@@ -1,5 +1,5 @@
-﻿
-using Identity.Application.DTOs.Permissions;
+﻿using Identity.Application.DTOs.Permissions;
+using Identity.Application.DTOs.Roles;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -10,55 +10,112 @@ public sealed class RolePermissionService(
     : IRolePermissionService
 {
     public async Task<IReadOnlyCollection<PermissionResponse>>
-        AssignPermissionAsync(
+        AssignPermissionsAsync(
             Guid roleId,
-            Guid permissionId,
+            IReadOnlyCollection<Guid> permissionIds,
             CancellationToken cancellationToken = default)
     {
-        if (roleId == Guid.Empty)
+        EnsureRoleId(roleId);
+
+        var normalizedIds = NormalizePermissionIds(permissionIds);
+
+        await EnsureRoleExistsAsync(roleId, cancellationToken);
+
+        if (normalizedIds.Length == 0)
         {
-            throw new ArgumentException(
-                "Role ID cannot be empty.", nameof(roleId));
+            return await GetPermissionsAsync(roleId, cancellationToken);
         }
 
-        if (permissionId == Guid.Empty)
+        await EnsurePermissionsExistAsync(
+            normalizedIds, cancellationToken);
+
+        await rolePermissionRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                var assignedIds =
+                    await rolePermissionRepository
+                        .GetAssignedPermissionIdsAsync(
+                            roleId, transactionToken);
+
+                var newIds = normalizedIds
+                    .Except(assignedIds)
+                    .ToArray();
+
+                if (newIds.Length > 0)
+                {
+                    await rolePermissionRepository.AddRangeAsync(
+                        CreateAssignments(roleId, newIds),
+                        transactionToken);
+
+                    await rolePermissionRepository.SaveChangesAsync(
+                        transactionToken);
+                }
+
+                return true;
+            },
+            cancellationToken);
+
+        return await GetPermissionsAsync(roleId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<PermissionResponse>>
+        ReplacePermissionsAsync(
+            Guid roleId,
+            IReadOnlyCollection<Guid> permissionIds,
+            CancellationToken cancellationToken = default)
+    {
+        EnsureRoleId(roleId);
+
+        var normalizedIds = NormalizePermissionIds(permissionIds);
+
+        await EnsureRoleExistsAsync(roleId, cancellationToken);
+
+        if (normalizedIds.Length > 0)
         {
-            throw new ArgumentException(
-                "Permission ID cannot be empty.", nameof(permissionId));
+            await EnsurePermissionsExistAsync(
+                normalizedIds, cancellationToken);
         }
 
-        if (!await rolePermissionRepository.RoleExistsAsync(
-                roleId, cancellationToken))
-        {
-            throw new KeyNotFoundException(
-                $"Role '{roleId}' was not found.");
-        }
+        await rolePermissionRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                var assignedIds =
+                    await rolePermissionRepository
+                        .GetAssignedPermissionIdsAsync(
+                            roleId, transactionToken);
 
-        if (!await rolePermissionRepository.PermissionExistsAsync(
-                permissionId, cancellationToken))
-        {
-            throw new KeyNotFoundException(
-                $"Permission '{permissionId}' was not found.");
-        }
+                var permissionIdsToAdd = normalizedIds
+                    .Except(assignedIds)
+                    .ToArray();
 
-        if (await rolePermissionRepository.AssignmentExistsAsync(
-                roleId, permissionId, cancellationToken))
-        {
-            throw new InvalidOperationException(
-                "This permission is already assigned to the role.");
-        }
+                var permissionIdsToRemove = assignedIds
+                    .Except(normalizedIds)
+                    .ToArray();
 
-        var assignment = new RolePermission
-        {
-            RoleId = roleId,
-            PermissionId = permissionId,
-            AssignedUtc = DateTimeOffset.UtcNow
-        };
+                if (permissionIdsToRemove.Length > 0)
+                {
+                    await rolePermissionRepository.RemoveRangeAsync(
+                        roleId,
+                        permissionIdsToRemove,
+                        transactionToken);
+                }
 
-        await rolePermissionRepository.AddAsync(
-            assignment, cancellationToken);
+                if (permissionIdsToAdd.Length > 0)
+                {
+                    await rolePermissionRepository.AddRangeAsync(
+                        CreateAssignments(roleId, permissionIdsToAdd),
+                        transactionToken);
+                }
 
-        await rolePermissionRepository.SaveChangesAsync(
+                if (permissionIdsToRemove.Length > 0 ||
+                    permissionIdsToAdd.Length > 0)
+                {
+                    await rolePermissionRepository.SaveChangesAsync(
+                        transactionToken);
+                }
+
+                return true;
+            },
             cancellationToken);
 
         return await GetPermissionsAsync(roleId, cancellationToken);
@@ -70,11 +127,7 @@ public sealed class RolePermissionService(
             Guid permissionId,
             CancellationToken cancellationToken = default)
     {
-        if (roleId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Role ID cannot be empty.", nameof(roleId));
-        }
+        EnsureRoleId(roleId);
 
         if (permissionId == Guid.Empty)
         {
@@ -82,12 +135,7 @@ public sealed class RolePermissionService(
                 "Permission ID cannot be empty.", nameof(permissionId));
         }
 
-        if (!await rolePermissionRepository.RoleExistsAsync(
-                roleId, cancellationToken))
-        {
-            throw new KeyNotFoundException(
-                $"Role '{roleId}' was not found.");
-        }
+        await EnsureRoleExistsAsync(roleId, cancellationToken);
 
         if (!await rolePermissionRepository.PermissionExistsAsync(
                 permissionId, cancellationToken))
@@ -110,35 +158,166 @@ public sealed class RolePermissionService(
     }
 
     public async Task<IReadOnlyCollection<PermissionResponse>>
+        RemoveAllPermissionsAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+    {
+        EnsureRoleId(roleId);
+
+        await EnsureRoleExistsAsync(roleId, cancellationToken);
+
+        await rolePermissionRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                await rolePermissionRepository.RemoveAllForRoleAsync(
+                    roleId, transactionToken);
+
+                await rolePermissionRepository.SaveChangesAsync(
+                    transactionToken);
+
+                return true;
+            },
+            cancellationToken);
+
+        return await GetPermissionsAsync(roleId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<PermissionResponse>>
         GetPermissionsAsync(
             Guid roleId,
             CancellationToken cancellationToken = default)
+    {
+        EnsureRoleId(roleId);
+
+        await EnsureRoleExistsAsync(roleId, cancellationToken);
+
+        var permissions =
+            await rolePermissionRepository.GetPermissionsForRoleAsync(
+                roleId, cancellationToken);
+
+        return permissions.Select(MapToResponse).ToArray();
+    }
+
+    public async Task<IReadOnlyCollection<RoleResponse>>
+        GetRolesForPermissionAsync(
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+    {
+        if (permissionId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Permission ID cannot be empty.", nameof(permissionId));
+        }
+
+        if (!await rolePermissionRepository.PermissionExistsAsync(
+                permissionId, cancellationToken))
+        {
+            throw new KeyNotFoundException(
+                $"Permission '{permissionId}' was not found.");
+        }
+
+        var roles =
+            await rolePermissionRepository.GetRolesForPermissionAsync(
+                permissionId, cancellationToken);
+
+        return roles.Select(MapToResponse).ToArray();
+    }
+
+    private static RolePermission[] CreateAssignments(
+        Guid roleId,
+        IReadOnlyCollection<Guid> permissionIds)
+    {
+        var assignedUtc = DateTimeOffset.UtcNow;
+
+        return permissionIds.Select(permissionId => new RolePermission
+        {
+            RoleId = roleId,
+            PermissionId = permissionId,
+            AssignedUtc = assignedUtc
+        }).ToArray();
+    }
+
+    private static void EnsureRoleId(Guid roleId)
     {
         if (roleId == Guid.Empty)
         {
             throw new ArgumentException(
                 "Role ID cannot be empty.", nameof(roleId));
         }
+    }
 
+    private static Guid[] NormalizePermissionIds(
+        IReadOnlyCollection<Guid> permissionIds)
+    {
+        ArgumentNullException.ThrowIfNull(permissionIds);
+
+        if (permissionIds.Any(permissionId => permissionId == Guid.Empty))
+        {
+            throw new ArgumentException(
+                "Permission IDs cannot contain an empty value.",
+                nameof(permissionIds));
+        }
+
+        return permissionIds.Distinct().ToArray();
+    }
+
+    private async Task EnsureRoleExistsAsync(
+        Guid roleId,
+        CancellationToken cancellationToken)
+    {
         if (!await rolePermissionRepository.RoleExistsAsync(
                 roleId, cancellationToken))
         {
             throw new KeyNotFoundException(
                 $"Role '{roleId}' was not found.");
         }
+    }
 
-        var permissions =
-            await rolePermissionRepository.GetPermissionsForRoleAsync(
-                roleId, cancellationToken);
+    private async Task EnsurePermissionsExistAsync(
+        IReadOnlyCollection<Guid> permissionIds,
+        CancellationToken cancellationToken)
+    {
+        var existingIds =
+            await rolePermissionRepository.GetExistingPermissionIdsAsync(
+                permissionIds, cancellationToken);
 
-        return permissions.Select(permission => new PermissionResponse
+        var existingIdSet = existingIds.ToHashSet();
+
+        var missingIds = permissionIds
+            .Where(permissionId => !existingIdSet.Contains(permissionId))
+            .OrderBy(permissionId => permissionId)
+            .ToArray();
+
+        if (missingIds.Length > 0)
+        {
+            throw new KeyNotFoundException(
+                "One or more permissions were not found: " +
+                string.Join(", ", missingIds.Select(id => $"'{id}'")) +
+                ".");
+        }
+    }
+
+    private static PermissionResponse MapToResponse(
+        Permission permission)
+    {
+        return new PermissionResponse
         {
             Id = permission.Id,
             Code = permission.Code,
             Name = permission.Name,
             Description = permission.Description,
             CreatedUtc = permission.CreatedUtc
-        }).ToArray();
+        };
+    }
+
+    private static RoleResponse MapToResponse(Role role)
+    {
+        return new RoleResponse
+        {
+            Id = role.Id,
+            Name = role.Name,
+            Description = role.Description,
+            CreatedUtc = role.CreatedUtc
+        };
     }
 }
-

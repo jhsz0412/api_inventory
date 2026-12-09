@@ -28,13 +28,27 @@ public class PermissionsControllerAuthorizationTests
 
     [Theory]
     [InlineData(nameof(RolePermissionsController.Assign))]
+    [InlineData(nameof(RolePermissionsController.Replace))]
     [InlineData(nameof(RolePermissionsController.GetPermissions))]
     [InlineData(nameof(RolePermissionsController.Remove))]
+    [InlineData(nameof(RolePermissionsController.RemoveAll))]
     public void RolePermissionActions_RequireManagePermissionPolicy(
         string actionName)
     {
         var action = GetAction(
             typeof(RolePermissionsController), actionName);
+        var authorize = action.GetCustomAttribute<AuthorizeAttribute>();
+
+        Assert.NotNull(authorize);
+        Assert.Equal(ManagePolicy, authorize.Policy);
+    }
+
+    [Fact]
+    public void PermissionRolesAction_RequiresManagePermissionPolicy()
+    {
+        var action = GetAction(
+            typeof(PermissionRolesController),
+            nameof(PermissionRolesController.GetRoles));
         var authorize = action.GetCustomAttribute<AuthorizeAttribute>();
 
         Assert.NotNull(authorize);
