@@ -19,19 +19,18 @@ public sealed class RolePermissionsController(
         StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<IReadOnlyCollection<PermissionResponse>>>
         Assign(
             Guid roleId,
-            [FromBody] AssignPermissionToRoleRequest request,
+            [FromBody] AssignPermissionsToRoleRequest request,
             CancellationToken cancellationToken)
     {
         try
         {
             var permissions =
-                await rolePermissionService.AssignPermissionAsync(
+                await rolePermissionService.AssignPermissionsAsync(
                     roleId,
-                    request.PermissionId,
+                    request.PermissionIds,
                     cancellationToken);
 
             return Ok(permissions);
@@ -44,9 +43,38 @@ public sealed class RolePermissionsController(
         {
             return NotFound(new { message = exception.Message });
         }
-        catch (InvalidOperationException exception)
+    }
+
+    [Authorize(Policy = "permission:identity.permissions.manage")]
+    [HttpPut]
+    [ProducesResponseType(
+        typeof(IReadOnlyCollection<PermissionResponse>),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyCollection<PermissionResponse>>>
+        Replace(
+            Guid roleId,
+            [FromBody] ReplaceRolePermissionsRequest request,
+            CancellationToken cancellationToken)
+    {
+        try
         {
-            return Conflict(new { message = exception.Message });
+            var permissions =
+                await rolePermissionService.ReplacePermissionsAsync(
+                    roleId,
+                    request.PermissionIds,
+                    cancellationToken);
+
+            return Ok(permissions);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
         }
     }
 
@@ -55,6 +83,7 @@ public sealed class RolePermissionsController(
     [ProducesResponseType(
         typeof(IReadOnlyCollection<PermissionResponse>),
         StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IReadOnlyCollection<PermissionResponse>>>
         GetPermissions(
@@ -65,6 +94,36 @@ public sealed class RolePermissionsController(
         {
             var permissions =
                 await rolePermissionService.GetPermissionsAsync(
+                    roleId, cancellationToken);
+
+            return Ok(permissions);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:identity.permissions.manage")]
+    [HttpDelete]
+    [ProducesResponseType(
+        typeof(IReadOnlyCollection<PermissionResponse>),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyCollection<PermissionResponse>>>
+        RemoveAll(
+            Guid roleId,
+            CancellationToken cancellationToken)
+    {
+        try
+        {
+            var permissions =
+                await rolePermissionService.RemoveAllPermissionsAsync(
                     roleId, cancellationToken);
 
             return Ok(permissions);
