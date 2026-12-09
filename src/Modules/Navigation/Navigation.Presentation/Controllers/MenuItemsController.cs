@@ -36,6 +36,17 @@ public sealed class MenuItemsController(
         return Ok(menuItems);
     }
 
+    [HttpGet("catalog")]
+    [Authorize(Policy = "permission:navigation.menus.read")]
+    public async Task<ActionResult<IReadOnlyList<MenuItemResponse>>> GetCatalog(
+        CancellationToken cancellationToken)
+    {
+        var menuItems = await menuItemService.GetAllAsync(
+            cancellationToken);
+
+        return Ok(menuItems);
+    }
+
     [HttpGet("{id:guid}")]
     [Authorize(Policy = "permission:navigation.menus.read")]
     public async Task<ActionResult<MenuItemResponse>> GetById(

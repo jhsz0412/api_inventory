@@ -68,7 +68,6 @@ public sealed class MenuItemService(
         var menuItems = await repository.GetAllAsync(cancellationToken);
 
         return menuItems
-            .Where(menuItem => menuItem.IsActive)
             .Select(MapToResponse)
             .ToList();
     }

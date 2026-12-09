@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using Navigation.Application.DTOs;
 using Navigation.Application.Interfaces;
+using Navigation.Domain.Entities;
 using Navigation.Infrastructure.Persistence;
 using Organization.Infrastructure.Persistence;
 
@@ -51,7 +52,7 @@ public sealed class GroupMenuVisibilityService(
             return [];
         }
 
-        // Retrieve ALL menu items, including active and inactive items.
+        // Load the whole catalog so ancestors can be resolved.
         var allMenus = await navigationDbContext.MenuItems
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -59,26 +60,30 @@ public sealed class GroupMenuVisibilityService(
         var menusById = allMenus.ToDictionary(menu => menu.Id);
         var visibleMenuIds = new HashSet<Guid>();
 
-        // Include assigned menus and their ancestors,
-        // regardless of their IsActive value.
         foreach (var menuId in assignedMenuIds)
         {
-            if (!menusById.TryGetValue(menuId, out var currentMenu))
+            if (!menusById.TryGetValue(menuId, out var assignedMenu))
             {
                 continue;
             }
 
+            var branch = new List<MenuItem>();
             var visited = new HashSet<Guid>();
+            var currentMenu = assignedMenu;
+            var isBranchVisible = true;
 
+            // Walk from the assigned menu to the root. The assigned menu and
+            // every ancestor must be active; otherwise the branch is hidden so
+            // an inactive parent never leaves an orphaned child in navigation.
             while (true)
             {
-                if (!visited.Add(currentMenu.Id))
+                if (!visited.Add(currentMenu.Id) || !currentMenu.IsActive)
                 {
-                    // Prevent an infinite loop if invalid hierarchy data exists.
+                    isBranchVisible = false;
                     break;
                 }
 
-                visibleMenuIds.Add(currentMenu.Id);
+                branch.Add(currentMenu);
 
                 if (currentMenu.ParentMenuItemId is not Guid parentId)
                 {
@@ -87,10 +92,21 @@ public sealed class GroupMenuVisibilityService(
 
                 if (!menusById.TryGetValue(parentId, out var parentMenu))
                 {
+                    isBranchVisible = false;
                     break;
                 }
 
                 currentMenu = parentMenu;
+            }
+
+            if (!isBranchVisible)
+            {
+                continue;
+            }
+
+            foreach (var menu in branch)
+            {
+                visibleMenuIds.Add(menu.Id);
             }
         }
 
