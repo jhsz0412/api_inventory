@@ -923,8 +923,54 @@ public class UserServiceTests
             return Task.FromResult(false);
         }
 
+        public Task<IReadOnlyCollection<Guid>>
+            GetExistingRoleIdsAsync(
+                IReadOnlyCollection<Guid> roleIds,
+                CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<IReadOnlyCollection<Guid>>([]);
+        }
+
+        public Task<IReadOnlyCollection<Guid>>
+            GetAssignedRoleIdsAsync(
+                Guid userId,
+                CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<IReadOnlyCollection<Guid>>([]);
+        }
+
         public Task AddAsync(
             UserRole userRole,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task AddRangeAsync(
+            IReadOnlyCollection<UserRole> userRoles,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> RemoveAsync(
+            Guid userId,
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        public Task RemoveRangeAsync(
+            Guid userId,
+            IReadOnlyCollection<Guid> roleIds,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAllForUserAsync(
+            Guid userId,
             CancellationToken cancellationToken = default)
         {
             return Task.CompletedTask;
@@ -935,6 +981,20 @@ public class UserServiceTests
             CancellationToken cancellationToken = default)
         {
             return Task.FromResult<IReadOnlyCollection<Role>>([]);
+        }
+
+        public Task<IReadOnlyCollection<User>> GetUsersForRoleAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<IReadOnlyCollection<User>>([]);
+        }
+
+        public Task<T> ExecuteInTransactionAsync<T>(
+            Func<CancellationToken, Task<T>> operation,
+            CancellationToken cancellationToken = default)
+        {
+            return operation(cancellationToken);
         }
 
         public Task SaveChangesAsync(
