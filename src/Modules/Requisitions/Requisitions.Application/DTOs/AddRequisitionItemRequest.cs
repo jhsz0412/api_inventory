@@ -1,6 +1,7 @@
 ﻿namespace Requisitions.Application.DTOs;
 
 public sealed record AddRequisitionItemRequest(
+    Guid PPMPItemId,
     Guid InventoryItemId,
-    int QuantityRequested,
+    decimal QuantityRequested,
     string? Notes);

@@ -103,6 +103,11 @@ public sealed class Requisition
             throw new InvalidOperationException(
                 "This inventory item is already included in the requisition.");
 
+        if (_items.Any(existing =>
+                existing.PPMPItemId == item.PPMPItemId))
+            throw new InvalidOperationException(
+                "This PPMP item is already included in the requisition.");
+
         _items.Add(item);
     }
 
@@ -174,6 +179,9 @@ public sealed class Requisition
         if (Status != RequisitionStatus.FulfillmentInProgress)
             throw new InvalidOperationException(
                 "Only requisitions in progress can be marked fulfilled.");
+
+        foreach (var item in _items)
+            item.MarkFulfilled();
 
         Status = RequisitionStatus.Fulfilled;
     }

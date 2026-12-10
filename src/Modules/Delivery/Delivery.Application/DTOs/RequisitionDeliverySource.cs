@@ -8,4 +8,4 @@ public sealed record RequisitionDeliverySource(
 
 public sealed record RequisitionDeliveryItemSource(
     Guid InventoryItemId,
-    int QuantityRequested);
+    decimal QuantityRequested);

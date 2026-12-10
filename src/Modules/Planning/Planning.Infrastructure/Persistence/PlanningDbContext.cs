@@ -1,8 +1,5 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Planning.Domain.Entities;
-using Planning.Infrastructure.Persistence.Configurations;
-using System.Reflection.Emit;
 
 namespace Planning.Infrastructure.Persistence;
 
@@ -11,6 +8,13 @@ public sealed class PlanningDbContext(
     : DbContext(options)
 {
     public DbSet<FiscalYear> FiscalYears => Set<FiscalYear>();
+
+    public DbSet<Ppmp> Ppmps => Set<Ppmp>();
+
+    public DbSet<PpmpItem> PpmpItems => Set<PpmpItem>();
+
+    public DbSet<PpmpApprovalHistory> PpmpApprovalHistories =>
+        Set<PpmpApprovalHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Planning.Application.Contracts;
 using Planning.Application.Services.FiscalYears;
+using Planning.Application.Services.Ppmps;
 using Planning.Infrastructure.Persistence;
 using Planning.Infrastructure.Repositories;
 
@@ -23,7 +24,10 @@ public static class DependencyInjection
             options.UseSqlServer(connectionString));
 
         services.AddScoped<IFiscalYearRepository, FiscalYearRepository>();
+        services.AddScoped<IPpmpRepository, PpmpRepository>();
+
         services.AddScoped<IFiscalYearService, FiscalYearService>();
+        services.AddScoped<IPpmpService, PpmpService>();
 
         return services;
     }

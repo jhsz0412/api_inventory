@@ -22,7 +22,7 @@ public sealed class RequisitionReport
 
     public Guid InventoryItemId { get; private set; }
 
-    public int QuantityRequested { get; private set; }
+    public decimal QuantityRequested { get; private set; }
 
     public string? ItemNotes { get; private set; }
 
@@ -37,7 +37,7 @@ public sealed class RequisitionReport
         string status,
         Guid requisitionItemId,
         Guid inventoryItemId,
-        int quantityRequested,
+        decimal quantityRequested,
         string? itemNotes)
     {
         RequisitionId = requisitionId;

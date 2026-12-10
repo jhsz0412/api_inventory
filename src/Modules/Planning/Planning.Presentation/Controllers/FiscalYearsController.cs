@@ -101,6 +101,15 @@ public sealed class FiscalYearsController(
         return activated ? NoContent() : NotFound();
     }
 
+    [HttpPost("{id:guid}/open")]
+    [Authorize(Policy = "permission:planning.fiscal-years.update")]
+    public Task<IActionResult> Open(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        return Activate(id, cancellationToken);
+    }
+
     [HttpPatch("{id:guid}/deactivate")]
     [Authorize(Policy = "permission:planning.fiscal-years.update")]
     public async Task<IActionResult> Deactivate(
@@ -111,5 +120,33 @@ public sealed class FiscalYearsController(
             id, cancellationToken);
 
         return deactivated ? NoContent() : NotFound();
+    }
+
+    [HttpPost("{id:guid}/close")]
+    [Authorize(Policy = "permission:planning.fiscal-years.update")]
+    public Task<IActionResult> Close(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        return Deactivate(id, cancellationToken);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "permission:planning.fiscal-years.delete")]
+    public async Task<IActionResult> Delete(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await fiscalYearService.DeleteAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
     }
 }

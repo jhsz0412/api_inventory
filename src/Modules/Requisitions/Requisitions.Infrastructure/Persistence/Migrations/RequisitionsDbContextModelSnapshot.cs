@@ -75,6 +75,14 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("EstimatedUnitCost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<decimal>("FulfilledQuantity")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<Guid>("InventoryItemId")
                         .HasColumnType("uniqueidentifier");
 
@@ -82,19 +90,32 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
-                    b.Property<int>("QuantityRequested")
-                        .HasColumnType("int");
+                    b.Property<Guid>("PPMPItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("QuantityRequested")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
 
                     b.Property<Guid>("RequisitionId")
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PPMPItemId");
+
                     b.HasIndex("RequisitionId", "InventoryItemId")
+                        .IsUnique();
+
+                    b.HasIndex("RequisitionId", "PPMPItemId")
                         .IsUnique();
 
                     b.ToTable("RequisitionItems", null, t =>
                         {
+                            t.HasCheckConstraint("CK_RequisitionItems_EstimatedUnitCost", "[EstimatedUnitCost] >= 0");
+
+                            t.HasCheckConstraint("CK_RequisitionItems_FulfilledQuantity", "[FulfilledQuantity] >= 0");
+
                             t.HasCheckConstraint("CK_RequisitionItems_QuantityRequested", "[QuantityRequested] > 0");
                         });
                 });

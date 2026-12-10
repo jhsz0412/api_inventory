@@ -1,16 +1,19 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 using Requisitions.Domain.Entities;
 using Requisitions.Domain.Enums;
 using Requisitions.Infrastructure.Persistence;
 using System.Data;
-using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
+using System.Data.Common;
 
 namespace Requisitions.Infrastructure.Persistence.Repositories;
 
 public sealed class RequisitionRepository : IRequisitionRepository
 {
+    private const int AppLockTimeoutMilliseconds = 15000;
+
     private readonly RequisitionsDbContext _context;
 
     public RequisitionRepository(RequisitionsDbContext context)
@@ -114,7 +117,116 @@ public sealed class RequisitionRepository : IRequisitionRepository
             return nextNumber;
         }
 
+    public async Task<IReadOnlyCollection<RequisitionPpmpUsage>> GetPpmpItemUsageAsync(
+        IReadOnlyCollection<Guid> ppmpItemIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (ppmpItemIds.Count == 0)
+            return [];
 
+        var ids = ppmpItemIds.Distinct().ToArray();
+
+        var rows = await (
+            from item in _context.RequisitionItems.AsNoTracking()
+            join requisition in _context.Requisitions.AsNoTracking()
+                on item.RequisitionId equals requisition.Id
+            where ids.Contains(item.PPMPItemId)
+                  && (requisition.Status == RequisitionStatus.Submitted
+                      || requisition.Status == RequisitionStatus.Approved
+                      || requisition.Status == RequisitionStatus.FulfillmentInProgress
+                      || requisition.Status == RequisitionStatus.Fulfilled)
+            select new
+            {
+                item.PPMPItemId,
+                item.QuantityRequested,
+                item.FulfilledQuantity,
+                item.EstimatedUnitCost,
+                requisition.Status
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .GroupBy(row => row.PPMPItemId)
+            .Select(group =>
+            {
+                decimal reservedQuantity = 0m;
+                decimal fulfilledQuantity = 0m;
+                decimal reservedBudget = 0m;
+                decimal fulfilledBudget = 0m;
+
+                foreach (var row in group)
+                {
+                    var fulfilled = row.Status == RequisitionStatus.Fulfilled
+                        ? (row.FulfilledQuantity > 0m
+                            ? row.FulfilledQuantity
+                            : row.QuantityRequested)
+                        : row.FulfilledQuantity;
+
+                    var outstanding = Math.Max(
+                        0m, row.QuantityRequested - fulfilled);
+
+                    fulfilledQuantity += fulfilled;
+                    fulfilledBudget += fulfilled * row.EstimatedUnitCost;
+
+                    if (row.Status != RequisitionStatus.Fulfilled)
+                    {
+                        reservedQuantity += outstanding;
+                        reservedBudget += outstanding * row.EstimatedUnitCost;
+                    }
+                }
+
+                return new RequisitionPpmpUsage(
+                    group.Key,
+                    reservedQuantity,
+                    fulfilledQuantity,
+                    reservedBudget,
+                    fulfilledBudget);
+            })
+            .ToArray();
+    }
+
+    public async Task<T> ExecuteWithPpmpAllocationLocksAsync<T>(
+        IReadOnlyCollection<Guid> ppmpItemIds,
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+
+        var ids = ppmpItemIds
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .OrderBy(id => id)
+            .ToArray();
+
+        if (ids.Length == 0)
+            return await operation(cancellationToken);
+
+        await using var transaction = await _context.Database
+            .BeginTransactionAsync(
+                IsolationLevel.Serializable,
+                cancellationToken);
+
+        try
+        {
+            foreach (var ppmpItemId in ids)
+            {
+                await AcquireApplicationLockAsync(
+                    $"ppmp-item:{ppmpItemId:N}",
+                    cancellationToken);
+            }
+
+            var result = await operation(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return result;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
 
     public async Task SaveChangesAsync(
         CancellationToken cancellationToken = default)
@@ -132,5 +244,49 @@ public sealed class RequisitionRepository : IRequisitionRepository
         }
     }
 
+    private async Task AcquireApplicationLockAsync(
+        string resource,
+        CancellationToken cancellationToken)
+    {
+        var connection = _context.Database.GetDbConnection();
 
+        if (connection.State != ConnectionState.Open)
+            await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "sp_getapplock";
+        command.CommandType = CommandType.StoredProcedure;
+        command.Transaction = _context.Database.CurrentTransaction
+            ?.GetDbTransaction();
+
+        AddParameter(command, "@Resource", resource);
+        AddParameter(command, "@LockMode", "Exclusive");
+        AddParameter(command, "@LockOwner", "Transaction");
+        AddParameter(command, "@LockTimeout", AppLockTimeoutMilliseconds);
+
+        var returnValue = command.CreateParameter();
+        returnValue.ParameterName = "@Result";
+        returnValue.DbType = DbType.Int32;
+        returnValue.Direction = ParameterDirection.ReturnValue;
+        command.Parameters.Add(returnValue);
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        var result = returnValue.Value is int value ? value : -999;
+
+        if (result < 0)
+            throw new InvalidOperationException(
+                "The PPMP allocation is busy. Please retry the request.");
+    }
+
+    private static void AddParameter(
+        DbCommand command,
+        string name,
+        object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
+    }
 }

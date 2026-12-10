@@ -195,6 +195,22 @@ builder.Services.AddScoped<
     RequisitionInventoryService>();
 
 builder.Services.AddScoped<
+    IRequisitionPpmpService,
+    RequisitionPpmpService>();
+
+builder.Services.AddScoped<
+    Planning.Application.Contracts.IPlanningDepartmentLookup,
+    PlanningDepartmentLookup>();
+
+builder.Services.AddScoped<
+    Planning.Application.Contracts.IPlanningInventoryLookup,
+    PlanningInventoryLookup>();
+
+builder.Services.AddScoped<
+    Planning.Application.Contracts.IPpmpUsageProvider,
+    PpmpUsageProvider>();
+
+builder.Services.AddScoped<
     Inventory.Application.Interfaces.IInventoryItemUsageLookup,
     RequisitionItemUsageLookup>();
 

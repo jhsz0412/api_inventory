@@ -6,9 +6,20 @@ public sealed class RequisitionItem
 
     public Guid RequisitionId { get; private set; }
 
+    public Guid PPMPItemId { get; private set; }
+
     public Guid InventoryItemId { get; private set; }
 
-    public int QuantityRequested { get; private set; }
+    public decimal QuantityRequested { get; private set; }
+
+    public decimal FulfilledQuantity { get; private set; }
+
+    /// <summary>
+    /// Unit cost captured from the approved PPMP when the item was requested.
+    /// Keeping the snapshot preserves historical budget utilization if the
+    /// PPMP is later revised and reapproved.
+    /// </summary>
+    public decimal EstimatedUnitCost { get; private set; }
 
     public string? Notes { get; private set; }
 
@@ -18,22 +29,31 @@ public sealed class RequisitionItem
 
     public RequisitionItem(
         Guid requisitionId,
+        Guid ppmpItemId,
         Guid inventoryItemId,
-        int quantityRequested,
+        decimal quantityRequested,
+        decimal estimatedUnitCost,
         string? notes = null)
     {
         if (requisitionId == Guid.Empty)
             throw new ArgumentException(
                 "Requisition is required.", nameof(requisitionId));
 
+        if (ppmpItemId == Guid.Empty)
+            throw new ArgumentException(
+                "A PPMP item is required for every requisition item.",
+                nameof(ppmpItemId));
+
         if (inventoryItemId == Guid.Empty)
             throw new ArgumentException(
                 "Inventory item is required.", nameof(inventoryItemId));
 
-        if (quantityRequested <= 0)
+        ValidateQuantity(quantityRequested);
+
+        if (estimatedUnitCost < 0)
             throw new ArgumentOutOfRangeException(
-                nameof(quantityRequested),
-                "Requested quantity must be greater than zero.");
+                nameof(estimatedUnitCost),
+                "Estimated unit cost cannot be negative.");
 
         if (notes?.Trim().Length > 500)
             throw new ArgumentException(
@@ -42,19 +62,36 @@ public sealed class RequisitionItem
 
         Id = Guid.NewGuid();
         RequisitionId = requisitionId;
+        PPMPItemId = ppmpItemId;
         InventoryItemId = inventoryItemId;
         QuantityRequested = quantityRequested;
+        EstimatedUnitCost = estimatedUnitCost;
         Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
     }
 
-    public void ChangeQuantity(int quantityRequested)
+    public void ChangeQuantity(decimal quantityRequested)
     {
-        if (quantityRequested <= 0)
+        ValidateQuantity(quantityRequested);
+        QuantityRequested = quantityRequested;
+    }
+
+    public void ChangeAmounts(
+        decimal quantityRequested,
+        decimal estimatedUnitCost)
+    {
+        ValidateQuantity(quantityRequested);
+
+        if (estimatedUnitCost < 0)
             throw new ArgumentOutOfRangeException(
-                nameof(quantityRequested),
-                "Requested quantity must be greater than zero.");
+                nameof(estimatedUnitCost),
+                "Estimated unit cost cannot be negative.");
+
+        if (FulfilledQuantity > quantityRequested)
+            throw new InvalidOperationException(
+                "Requested quantity cannot be lower than the fulfilled quantity.");
 
         QuantityRequested = quantityRequested;
+        EstimatedUnitCost = estimatedUnitCost;
     }
 
     public void UpdateNotes(string? notes)
@@ -65,5 +102,18 @@ public sealed class RequisitionItem
                 nameof(notes));
 
         Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+    }
+
+    public void MarkFulfilled()
+    {
+        FulfilledQuantity = QuantityRequested;
+    }
+
+    private static void ValidateQuantity(decimal quantityRequested)
+    {
+        if (quantityRequested <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(quantityRequested),
+                "Requested quantity must be greater than zero.");
     }
 }

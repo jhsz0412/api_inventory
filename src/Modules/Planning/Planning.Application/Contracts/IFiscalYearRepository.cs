@@ -1,5 +1,4 @@
-﻿
-using Planning.Domain.Entities;
+﻿using Planning.Domain.Entities;
 
 namespace Planning.Application.Contracts;
 
@@ -17,15 +16,26 @@ public interface IFiscalYearRepository
         Guid? excludeId = null,
         CancellationToken cancellationToken = default);
 
+    Task<bool> ExistsByCodeAsync(
+        string code,
+        Guid? excludeId = null,
+        CancellationToken cancellationToken = default);
+
     Task<bool> HasOverlapAsync(
         DateOnly startDate,
         DateOnly endDate,
         Guid? excludeId = null,
         CancellationToken cancellationToken = default);
 
+    Task<bool> HasPpmpsAsync(
+        Guid fiscalYearId,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(
         FiscalYear fiscalYear,
         CancellationToken cancellationToken = default);
+
+    void Remove(FiscalYear fiscalYear);
 
     Task SaveChangesAsync(
         CancellationToken cancellationToken = default);

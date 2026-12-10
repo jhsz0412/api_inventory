@@ -13,6 +13,9 @@ public sealed record RequisitionResponse(
 
 public sealed record RequisitionItemResponse(
     Guid Id,
+    Guid PPMPItemId,
     Guid InventoryItemId,
-    int QuantityRequested,
+    decimal QuantityRequested,
+    decimal FulfilledQuantity,
+    decimal EstimatedUnitCost,
     string? Notes);
