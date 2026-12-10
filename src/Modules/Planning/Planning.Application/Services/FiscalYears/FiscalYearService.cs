@@ -26,13 +26,24 @@ public sealed class FiscalYearService(
         CreateFiscalYearRequest request,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
         ValidateDateRange(request.StartDate, request.EndDate);
+
+        var code = NormalizeCode(request);
+
+        if (await repository.ExistsByCodeAsync(
+                code, cancellationToken: cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A fiscal year with code '{code}' already exists.");
+        }
 
         if (await repository.ExistsByNameAsync(
                 request.Name, cancellationToken: cancellationToken))
         {
             throw new InvalidOperationException(
-                $"A fiscal year named '{request.Name}' already exists.");
+                $"A fiscal year named '{request.Name.Trim()}' already exists.");
         }
 
         if (await repository.HasOverlapAsync(
@@ -45,7 +56,7 @@ public sealed class FiscalYearService(
         }
 
         var fiscalYear = new FiscalYear(
-            request.Name, request.StartDate, request.EndDate);
+            code, request.Name, request.StartDate, request.EndDate);
 
         await repository.AddAsync(fiscalYear, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
@@ -58,18 +69,30 @@ public sealed class FiscalYearService(
         UpdateFiscalYearRequest request,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
         ValidateDateRange(request.StartDate, request.EndDate);
 
         var fiscalYear = await repository.GetByIdAsync(id, cancellationToken);
         if (fiscalYear is null)
             return null;
 
+        var code = NormalizeCode(request);
+
+        if (await repository.ExistsByCodeAsync(
+                code, excludeId: id,
+                cancellationToken: cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A fiscal year with code '{code}' already exists.");
+        }
+
         if (await repository.ExistsByNameAsync(
                 request.Name, excludeId: id,
                 cancellationToken: cancellationToken))
         {
             throw new InvalidOperationException(
-                $"A fiscal year named '{request.Name}' already exists.");
+                $"A fiscal year named '{request.Name.Trim()}' already exists.");
         }
 
         if (await repository.HasOverlapAsync(
@@ -81,7 +104,7 @@ public sealed class FiscalYearService(
         }
 
         fiscalYear.UpdateDetails(
-            request.Name, request.StartDate, request.EndDate);
+            code, request.Name, request.StartDate, request.EndDate);
 
         await repository.SaveChangesAsync(cancellationToken);
         return MapToResponse(fiscalYear);
@@ -95,7 +118,7 @@ public sealed class FiscalYearService(
         if (fiscalYear is null)
             return false;
 
-        fiscalYear.Activate();
+        fiscalYear.Open();
         await repository.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -108,17 +131,51 @@ public sealed class FiscalYearService(
         if (fiscalYear is null)
             return false;
 
-        fiscalYear.Deactivate();
+        fiscalYear.Close();
         await repository.SaveChangesAsync(cancellationToken);
         return true;
+    }
+
+    public async Task<bool> DeleteAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var fiscalYear = await repository.GetByIdAsync(id, cancellationToken);
+        if (fiscalYear is null)
+            return false;
+
+        if (await repository.HasPpmpsAsync(id, cancellationToken))
+            throw new InvalidOperationException(
+                "This fiscal year cannot be deleted because PPMP records " +
+                "already reference it.");
+
+        repository.Remove(fiscalYear);
+        await repository.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    private static string NormalizeCode(CreateFiscalYearRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Code))
+            return request.Code.Trim().ToUpperInvariant();
+
+        return $"FY-{request.StartDate.Year}";
+    }
+
+    private static string NormalizeCode(UpdateFiscalYearRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.Code))
+            return request.Code.Trim().ToUpperInvariant();
+
+        return $"FY-{request.StartDate.Year}";
     }
 
     private static void ValidateDateRange(
         DateOnly startDate, DateOnly endDate)
     {
-        if (endDate < startDate)
+        if (endDate <= startDate)
             throw new ArgumentException(
-                "Fiscal year end date cannot be earlier than its start date.");
+                "Fiscal year end date must be later than its start date.");
     }
 
     private static FiscalYearResponse MapToResponse(FiscalYear fiscalYear)
@@ -129,6 +186,9 @@ public sealed class FiscalYearService(
             fiscalYear.StartDate,
             fiscalYear.EndDate,
             fiscalYear.IsActive,
-            fiscalYear.CreatedAtUtc);
+            fiscalYear.CreatedAtUtc,
+            fiscalYear.Code,
+            fiscalYear.Status.ToString(),
+            fiscalYear.UpdatedAtUtc);
     }
 }

@@ -1,0 +1,585 @@
+using Planning.Application.Contracts;
+using Planning.Application.DTOs.Ppmps;
+using Planning.Domain.Entities;
+using Planning.Domain.Enums;
+
+namespace Planning.Application.Services.Ppmps;
+
+public sealed class PpmpService(
+    IPpmpRepository repository,
+    IFiscalYearRepository fiscalYearRepository,
+    IPlanningDepartmentLookup departmentLookup,
+    IPlanningInventoryLookup inventoryLookup,
+    IPpmpUsageProvider usageProvider) : IPpmpService
+{
+    public async Task<PpmpResponse> CreateAsync(
+        CreatePpmpRequest request,
+        Guid? actorEmployeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var fiscalYear = await fiscalYearRepository.GetByIdAsync(
+            request.FiscalYearId, cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Fiscal year '{request.FiscalYearId}' was not found.");
+
+        if (fiscalYear.Status == FiscalYearStatus.Closed)
+            throw new InvalidOperationException(
+                "A PPMP cannot be created for a closed fiscal year.");
+
+        var department = await departmentLookup.GetByIdAsync(
+            request.DepartmentId, cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Department '{request.DepartmentId}' was not found.");
+
+        if (!department.IsActive)
+            throw new InvalidOperationException(
+                "A PPMP cannot be created for an inactive department.");
+
+        if (await repository.ExistsForDepartmentAsync(
+                request.FiscalYearId,
+                request.DepartmentId,
+                cancellationToken: cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "This department already has a PPMP for the fiscal year.");
+        }
+
+        var code = NormalizeCode(request.Code);
+
+        if (await repository.ExistsByCodeAsync(
+                request.FiscalYearId, code,
+                cancellationToken: cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A PPMP with reference number '{code}' already exists " +
+                "for this fiscal year.");
+        }
+
+        var ppmp = new Ppmp(
+            request.FiscalYearId,
+            request.DepartmentId,
+            code,
+            request.Description);
+
+        ppmp.AddHistory(
+            PpmpApprovalAction.Created,
+            null,
+            ppmp.Status.ToString(),
+            actorEmployeeId);
+
+        await repository.AddAsync(ppmp, cancellationToken);
+        await repository.SaveChangesAsync(cancellationToken);
+
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<PpmpResponse>> GetAllAsync(
+        PpmpFilterRequest filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var status = ParseStatus(filter.Status);
+
+        var ppmps = await repository.GetAllAsync(
+            new PpmpFilter(filter.FiscalYearId, filter.DepartmentId, status),
+            cancellationToken);
+
+        var responses = new List<PpmpResponse>(ppmps.Count);
+
+        foreach (var ppmp in ppmps)
+            responses.Add(await MapToResponseAsync(ppmp, cancellationToken));
+
+        return responses;
+    }
+
+    public async Task<PpmpResponse?> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        return ppmp is null
+            ? null
+            : await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> UpdateAsync(
+        Guid id,
+        UpdatePpmpRequest request,
+        Guid? actorEmployeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        var code = NormalizeCode(request.Code);
+
+        if (await repository.ExistsByCodeAsync(
+                ppmp.FiscalYearId, code, id,
+                cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"A PPMP with reference number '{code}' already exists " +
+                "for this fiscal year.");
+        }
+
+        var previous = ppmp.Status.ToString();
+        ppmp.UpdateDetails(code, request.Description);
+        ppmp.AddHistory(
+            PpmpApprovalAction.Updated,
+            previous,
+            ppmp.Status.ToString(),
+            actorEmployeeId);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> SubmitAsync(
+        Guid id,
+        Guid? actorEmployeeId = null,
+        string? comments = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        await EnsureFiscalYearOpenAsync(
+            ppmp.FiscalYearId, cancellationToken);
+
+        ppmp.Submit(actorEmployeeId, comments);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> ApproveAsync(
+        Guid id,
+        Guid? actorEmployeeId = null,
+        string? comments = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        await EnsureFiscalYearOpenAsync(
+            ppmp.FiscalYearId, cancellationToken);
+
+        var usage = await usageProvider.GetUsageAsync(
+            ppmp.Items.Select(item => item.Id).ToArray(),
+            cancellationToken);
+
+        foreach (var item in ppmp.Items)
+        {
+            usage.TryGetValue(item.Id, out var committed);
+
+            var committedQuantity =
+                (committed?.ReservedQuantity ?? 0m) +
+                (committed?.FulfilledQuantity ?? 0m);
+
+            if (item.PlannedQuantity < committedQuantity)
+                throw new InvalidOperationException(
+                    $"PPMP item '{item.Id}' cannot be approved because " +
+                    $"{committedQuantity} units are already committed by " +
+                    "requisitions.");
+
+            var committedBudget =
+                (committed?.ReservedBudget ?? 0m) +
+                (committed?.FulfilledBudget ?? 0m);
+
+            if (item.EstimatedTotalCost < committedBudget)
+                throw new InvalidOperationException(
+                    $"PPMP item '{item.Id}' cannot be approved because " +
+                    $"the planned budget is lower than the committed amount " +
+                    $"of {committedBudget:0.00}.");
+        }
+
+        ppmp.Approve(actorEmployeeId, comments);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> ReturnForRevisionAsync(
+        Guid id,
+        Guid? actorEmployeeId = null,
+        string? comments = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        ppmp.ReturnForRevision(actorEmployeeId, comments);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> RejectAsync(
+        Guid id,
+        Guid? actorEmployeeId = null,
+        string? comments = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        ppmp.Reject(actorEmployeeId, comments);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> AddItemAsync(
+        Guid ppmpId,
+        AddPpmpItemRequest request,
+        Guid? actorEmployeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        EnsureEditable(ppmp);
+
+        var inventoryItem = await inventoryLookup.GetByIdAsync(
+            request.InventoryItemId, cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Inventory item '{request.InventoryItemId}' was not found.");
+
+        EnsureInventoryItemEligible(inventoryItem);
+
+        var item = new PpmpItem(
+            ppmp.Id,
+            request.InventoryItemId,
+            request.PlannedQuantity,
+            request.EstimatedUnitCost);
+
+        ppmp.AddItem(item);
+        ppmp.AddHistory(
+            PpmpApprovalAction.ItemAdded,
+            ppmp.Status.ToString(),
+            ppmp.Status.ToString(),
+            actorEmployeeId,
+            inventoryItem.ItemCode);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> UpdateItemAsync(
+        Guid ppmpId,
+        Guid ppmpItemId,
+        UpdatePpmpItemRequest request,
+        Guid? actorEmployeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        EnsureEditable(ppmp);
+
+        ppmp.ReplaceItemAmounts(
+            ppmpItemId,
+            request.PlannedQuantity,
+            request.EstimatedUnitCost);
+
+        ppmp.AddHistory(
+            PpmpApprovalAction.ItemUpdated,
+            ppmp.Status.ToString(),
+            ppmp.Status.ToString(),
+            actorEmployeeId,
+            ppmpItemId.ToString());
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> RemoveItemAsync(
+        Guid ppmpId,
+        Guid ppmpItemId,
+        Guid? actorEmployeeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        EnsureEditable(ppmp);
+
+        ppmp.RemoveItem(ppmpItemId);
+        ppmp.AddHistory(
+            PpmpApprovalAction.ItemRemoved,
+            ppmp.Status.ToString(),
+            ppmp.Status.ToString(),
+            actorEmployeeId,
+            ppmpItemId.ToString());
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpUtilizationResponse?> GetUtilizationAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        return await MapUtilizationAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpItemUtilizationResponse?> GetItemUtilizationAsync(
+        Guid ppmpId,
+        Guid ppmpItemId,
+        CancellationToken cancellationToken = default)
+    {
+        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        var item = ppmp.Items.FirstOrDefault(x => x.Id == ppmpItemId);
+        if (item is null)
+            return null;
+
+        var utilization = await MapUtilizationAsync(ppmp, cancellationToken);
+        return utilization.Items.First(x => x.PpmpItemId == ppmpItemId);
+    }
+
+    public async Task<PpmpItemAvailabilityResponse?> GetItemAvailabilityAsync(
+        Guid ppmpItemId,
+        CancellationToken cancellationToken = default)
+    {
+        var item = await repository.GetItemByIdAsync(
+            ppmpItemId, cancellationToken);
+
+        if (item is null)
+            return null;
+
+        var ppmp = await repository.GetByIdAsync(item.PpmpId, cancellationToken);
+        if (ppmp is null)
+            return null;
+
+        var fiscalYear = await fiscalYearRepository.GetByIdAsync(
+            ppmp.FiscalYearId, cancellationToken);
+
+        if (fiscalYear is null)
+            return null;
+
+        var usage = await usageProvider.GetUsageAsync(
+            [item.Id], cancellationToken);
+
+        usage.TryGetValue(item.Id, out var committed);
+
+        return new PpmpItemAvailabilityResponse(
+            item.Id,
+            ppmp.Id,
+            ppmp.FiscalYearId,
+            ppmp.DepartmentId,
+            ppmp.Status.ToString(),
+            fiscalYear.IsOpen,
+            item.InventoryItemId,
+            item.ApprovedUnitCost ?? item.EstimatedUnitCost,
+            item.ApprovedQuantity ?? 0m,
+            committed?.ReservedQuantity ?? 0m,
+            committed?.FulfilledQuantity ?? 0m,
+            item.ApprovedTotalCost ?? 0m,
+            committed?.ReservedBudget ?? 0m,
+            committed?.FulfilledBudget ?? 0m);
+    }
+
+    public async Task<bool?> IsFiscalYearOpenAsync(
+        Guid fiscalYearId,
+        CancellationToken cancellationToken = default)
+    {
+        var fiscalYear = await fiscalYearRepository.GetByIdAsync(
+            fiscalYearId, cancellationToken);
+
+        return fiscalYear?.IsOpen;
+    }
+
+    private async Task<PpmpUtilizationResponse> MapUtilizationAsync(
+        Ppmp ppmp,
+        CancellationToken cancellationToken)
+    {
+        var usage = await usageProvider.GetUsageAsync(
+            ppmp.Items.Select(item => item.Id).ToArray(),
+            cancellationToken);
+
+        var inventoryItems = await inventoryLookup.GetByIdsAsync(
+            ppmp.Items.Select(item => item.InventoryItemId).ToArray(),
+            cancellationToken);
+
+        var itemResponses = new List<PpmpItemUtilizationResponse>();
+
+        foreach (var item in ppmp.Items.OrderBy(x => x.InventoryItemId))
+        {
+            usage.TryGetValue(item.Id, out var committed);
+
+            var approvedQuantity = item.ApprovedQuantity ?? 0m;
+            var approvedBudget = item.ApprovedTotalCost ?? 0m;
+            var reservedQuantity = committed?.ReservedQuantity ?? 0m;
+            var fulfilledQuantity = committed?.FulfilledQuantity ?? 0m;
+            var reservedBudget = committed?.ReservedBudget ?? 0m;
+            var fulfilledBudget = committed?.FulfilledBudget ?? 0m;
+
+            inventoryItems.TryGetValue(item.InventoryItemId, out var master);
+
+            itemResponses.Add(new PpmpItemUtilizationResponse(
+                item.Id,
+                item.InventoryItemId,
+                master?.ItemCode,
+                master?.Name,
+                master?.UnitOfMeasureCode,
+                approvedQuantity,
+                reservedQuantity,
+                fulfilledQuantity,
+                Math.Max(0m, approvedQuantity - reservedQuantity - fulfilledQuantity),
+                item.ApprovedUnitCost ?? item.EstimatedUnitCost,
+                approvedBudget,
+                reservedBudget,
+                fulfilledBudget,
+                Math.Max(0m, approvedBudget - reservedBudget - fulfilledBudget)));
+        }
+
+        return new PpmpUtilizationResponse(
+            ppmp.Id,
+            ppmp.FiscalYearId,
+            ppmp.DepartmentId,
+            ppmp.Code,
+            ppmp.Status.ToString(),
+            itemResponses.Sum(x => x.ApprovedBudget),
+            itemResponses.Sum(x => x.ReservedBudget),
+            itemResponses.Sum(x => x.FulfilledBudget),
+            itemResponses.Sum(x => x.RemainingBudget),
+            itemResponses);
+    }
+
+    private async Task<PpmpResponse> MapToResponseAsync(
+        Ppmp ppmp,
+        CancellationToken cancellationToken)
+    {
+        var inventoryItems = await inventoryLookup.GetByIdsAsync(
+            ppmp.Items.Select(item => item.InventoryItemId).ToArray(),
+            cancellationToken);
+
+        var items = ppmp.Items
+            .OrderBy(item => item.CreatedAtUtc)
+            .Select(item =>
+            {
+                inventoryItems.TryGetValue(item.InventoryItemId, out var master);
+
+                return new PpmpItemResponse(
+                    item.Id,
+                    item.PpmpId,
+                    item.InventoryItemId,
+                    master?.ItemCode,
+                    master?.Name,
+                    master?.UnitOfMeasureCode,
+                    item.PlannedQuantity,
+                    item.EstimatedUnitCost,
+                    item.EstimatedTotalCost,
+                    item.ApprovedQuantity,
+                    item.ApprovedUnitCost,
+                    item.ApprovedTotalCost,
+                    item.CreatedAtUtc,
+                    item.UpdatedAtUtc);
+            })
+            .ToArray();
+
+        var history = ppmp.ApprovalHistory
+            .OrderBy(x => x.OccurredAtUtc)
+            .ThenBy(x => x.Id)
+            .Select(x => new PpmpApprovalHistoryResponse(
+                x.Id,
+                x.Action.ToString(),
+                x.ActorEmployeeId,
+                x.PreviousStatus,
+                x.NewStatus,
+                x.Comments,
+                x.OccurredAtUtc))
+            .ToArray();
+
+        return new PpmpResponse(
+            ppmp.Id,
+            ppmp.FiscalYearId,
+            ppmp.DepartmentId,
+            ppmp.Code,
+            ppmp.Description,
+            ppmp.Status.ToString(),
+            ppmp.TotalEstimatedBudget,
+            ppmp.SubmittedAtUtc,
+            ppmp.ApprovedAtUtc,
+            ppmp.CreatedAtUtc,
+            ppmp.UpdatedAtUtc,
+            items,
+            history);
+    }
+
+    private async Task EnsureFiscalYearOpenAsync(
+        Guid fiscalYearId,
+        CancellationToken cancellationToken)
+    {
+        var fiscalYear = await fiscalYearRepository.GetByIdAsync(
+            fiscalYearId, cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Fiscal year '{fiscalYearId}' was not found.");
+
+        if (!fiscalYear.IsOpen)
+            throw new InvalidOperationException(
+                "The fiscal year is closed. PPMP submissions and approvals " +
+                "are not allowed.");
+    }
+
+    private static void EnsureEditable(Ppmp ppmp)
+    {
+        if (!ppmp.IsEditable)
+            throw new InvalidOperationException(
+                "Only draft or returned-for-revision PPMPs can be edited. " +
+                "Return the approved PPMP for revision before changing it.");
+    }
+
+    private static void EnsureInventoryItemEligible(
+        PlanningInventoryItemInfo inventoryItem)
+    {
+        if (!inventoryItem.IsActive)
+            throw new InvalidOperationException(
+                $"Inventory item '{inventoryItem.ItemCode}' is inactive " +
+                "and cannot be planned.");
+
+        if (!inventoryItem.UnitOfMeasureIsActive)
+            throw new InvalidOperationException(
+                $"The unit of measure '{inventoryItem.UnitOfMeasureCode}' " +
+                "is inactive, so this item cannot be planned.");
+    }
+
+    private static string NormalizeCode(string code) =>
+        code?.Trim().ToUpperInvariant() ?? string.Empty;
+
+    private static string? ParseStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+            return null;
+
+        if (!Enum.TryParse<PpmpStatus>(status, ignoreCase: true, out var parsed))
+            throw new ArgumentException(
+                $"'{status}' is not a valid PPMP status.");
+
+        return parsed.ToString();
+    }
+}

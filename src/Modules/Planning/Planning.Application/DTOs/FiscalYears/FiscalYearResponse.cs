@@ -6,4 +6,7 @@ public sealed record FiscalYearResponse(
     DateOnly StartDate,
     DateOnly EndDate,
     bool IsActive,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string Code,
+    string Status,
+    DateTime UpdatedAtUtc);

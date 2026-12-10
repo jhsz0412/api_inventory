@@ -31,6 +31,16 @@ public static class IdentitySeeder
         "planning.fiscal-years.read",
         "planning.fiscal-years.create",
         "planning.fiscal-years.update",
+        "planning.fiscal-years.delete",
+
+        "planning.ppmp.read",
+        "planning.ppmp.create",
+        "planning.ppmp.update",
+        "planning.ppmp.submit",
+        "planning.ppmp.approve",
+        "planning.ppmp.return",
+        "planning.ppmp.reject",
+        "planning.ppmp.utilization.read",
 
         "requisitions.create",
         "requisitions.read",

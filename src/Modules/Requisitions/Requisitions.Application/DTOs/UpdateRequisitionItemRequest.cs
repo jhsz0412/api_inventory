@@ -1,5 +1,5 @@
 ﻿namespace Requisitions.Application.DTOs;
 
 public sealed record UpdateRequisitionItemRequest(
-    int QuantityRequested,
+    decimal QuantityRequested,
     string? Notes);

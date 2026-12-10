@@ -1,4 +1,5 @@
-﻿using Requisitions.Domain.Entities;
+﻿using Requisitions.Application.DTOs;
+using Requisitions.Domain.Entities;
 
 namespace Requisitions.Application.Interfaces;
 
@@ -22,6 +23,20 @@ public interface IRequisitionRepository
     Task<int> GetNextMonthlySequenceAsync(
         int year,
         int month,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<RequisitionPpmpUsage>> GetPpmpItemUsageAsync(
+        IReadOnlyCollection<Guid> ppmpItemIds,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs an operation inside a serializable transaction that holds a
+    /// SQL Server application lock for each PPMP item. This serializes
+    /// simultaneous requisition changes that consume the same allocation.
+    /// </summary>
+    Task<T> ExecuteWithPpmpAllocationLocksAsync<T>(
+        IReadOnlyCollection<Guid> ppmpItemIds,
+        Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default);
 
     Task SaveChangesAsync(

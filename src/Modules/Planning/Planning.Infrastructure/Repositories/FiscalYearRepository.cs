@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Planning.Application.Contracts;
 using Planning.Domain.Entities;
 using Planning.Infrastructure.Persistence;
@@ -43,6 +42,21 @@ public sealed class FiscalYearRepository(
             cancellationToken);
     }
 
+    public async Task<bool> ExistsByCodeAsync(
+        string code,
+        Guid? excludeId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedCode = code.Trim().ToUpperInvariant();
+
+        return await dbContext.FiscalYears.AnyAsync(
+            fiscalYear =>
+                fiscalYear.Code == normalizedCode &&
+                (!excludeId.HasValue ||
+                 fiscalYear.Id != excludeId.Value),
+            cancellationToken);
+    }
+
     public async Task<bool> HasOverlapAsync(
         DateOnly startDate,
         DateOnly endDate,
@@ -58,12 +72,26 @@ public sealed class FiscalYearRepository(
             cancellationToken);
     }
 
+    public Task<bool> HasPpmpsAsync(
+        Guid fiscalYearId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Ppmps.AnyAsync(
+            ppmp => ppmp.FiscalYearId == fiscalYearId,
+            cancellationToken);
+    }
+
     public async Task AddAsync(
         FiscalYear fiscalYear,
         CancellationToken cancellationToken = default)
     {
         await dbContext.FiscalYears.AddAsync(
             fiscalYear, cancellationToken);
+    }
+
+    public void Remove(FiscalYear fiscalYear)
+    {
+        dbContext.FiscalYears.Remove(fiscalYear);
     }
 
     public async Task SaveChangesAsync(
