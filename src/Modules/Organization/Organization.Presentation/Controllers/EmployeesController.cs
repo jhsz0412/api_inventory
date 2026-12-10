@@ -1,4 +1,5 @@
 ﻿
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Organization.Application.DTOs.Employees;
 using Organization.Application.Services.Employees;
@@ -10,6 +11,7 @@ namespace Organization.Presentation.Controllers;
 public sealed class EmployeesController(
     IEmployeeService employeeService) : ControllerBase
 {
+    [Authorize(Policy = "permission:employees.read")]
     [HttpGet]
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
@@ -20,6 +22,7 @@ public sealed class EmployeesController(
         return Ok(employees);
     }
 
+    [Authorize(Policy = "permission:employees.read")]
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(
         Guid id,
@@ -31,6 +34,7 @@ public sealed class EmployeesController(
         return employee is null ? NotFound() : Ok(employee);
     }
 
+    [Authorize(Policy = "permission:employees.manage")]
     [HttpPost]
     public async Task<IActionResult> Create(
         [FromBody] CreateEmployeeRequest request,
@@ -56,6 +60,7 @@ public sealed class EmployeesController(
         }
     }
 
+    [Authorize(Policy = "permission:employees.manage")]
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(
         Guid id,
@@ -79,6 +84,7 @@ public sealed class EmployeesController(
         }
     }
 
+    [Authorize(Policy = "permission:employees.manage")]
     [HttpPatch("{id:guid}/status")]
     public async Task<IActionResult> UpdateStatus(
         Guid id,

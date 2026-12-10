@@ -22,6 +22,15 @@ public interface IUserRepository
         Guid userId,
         CancellationToken cancellationToken = default);
 
+    Task<bool> EmployeeHasUserAsync(
+        Guid employeeId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> EmployeeHasUserForOtherUserAsync(
+        Guid employeeId,
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(
         User user,
         CancellationToken cancellationToken = default);

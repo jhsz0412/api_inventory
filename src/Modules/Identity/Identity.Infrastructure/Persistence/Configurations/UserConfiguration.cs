@@ -32,7 +32,8 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.HasIndex(x => x.UserName).IsUnique();
         builder.HasIndex(x => x.Email).IsUnique();
 
-        builder.HasIndex(x => x.EmployeeId);
+        // One employee can have at most one user account.
+        builder.HasIndex(x => x.EmployeeId).IsUnique();
 
         builder.Property(x => x.CreatedUtc).IsRequired();
 

@@ -8,7 +8,9 @@ namespace Organization.Application.Services.Employees;
 public sealed class EmployeeService(
     IEmployeeRepository employeeRepository,
     IDepartmentRepository departmentRepository,
-    IPositionRepository positionRepository) : IEmployeeService
+    IPositionRepository positionRepository,
+    IEmployeeUserAccountSynchronizer userAccountSynchronizer)
+    : IEmployeeService
 {
     public async Task<IReadOnlyList<EmployeeResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
@@ -112,6 +114,9 @@ public sealed class EmployeeService(
         if (employee is null)
             return false;
 
+        if (employee.IsActive == isActive)
+            return true;
+
         if (isActive)
             employee.Activate();
         else
@@ -119,6 +124,12 @@ public sealed class EmployeeService(
 
         await employeeRepository.SaveChangesAsync(
             cancellationToken);
+
+        // The employee record stays the source of truth for employment status.
+        // The linked account is preserved, but its existing sessions must stop
+        // working until the employee is active again.
+        await userAccountSynchronizer.InvalidateSessionsAsync(
+            id, cancellationToken);
 
         return true;
     }

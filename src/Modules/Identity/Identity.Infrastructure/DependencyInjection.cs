@@ -37,6 +37,7 @@ public static class DependencyInjection
         services.AddScoped<IUserRoleRepository, UserRoleRepository>();
         services.AddScoped<IUserRoleService, UserRoleService>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
+        services.AddScoped<IAccessTokenValidator, AccessTokenValidator>();
 
         return services;
 

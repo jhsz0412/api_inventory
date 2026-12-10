@@ -66,10 +66,12 @@ await using var serviceProvider = services.BuildServiceProvider();
 
 await using var scope = serviceProvider.CreateAsyncScope();
 
+// Organization is migrated before Identity so the Employees table exists
+// before the Identity migration that links Users.EmployeeId to it.
 var contexts = new DbContext[]
 {
-    scope.ServiceProvider.GetRequiredService<IdentityDbContext>(),
     scope.ServiceProvider.GetRequiredService<OrganizationDbContext>(),
+    scope.ServiceProvider.GetRequiredService<IdentityDbContext>(),
     scope.ServiceProvider.GetRequiredService<PlanningDbContext>(),
     scope.ServiceProvider.GetRequiredService<RequisitionsDbContext>(),
     scope.ServiceProvider.GetRequiredService<InventoryDbContext>(),

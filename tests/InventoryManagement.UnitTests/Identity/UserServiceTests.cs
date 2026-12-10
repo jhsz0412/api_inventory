@@ -717,6 +717,143 @@ public class UserServiceTests
             () => service.LoginAsync(request));
     }
 
+    [Fact]
+    public async Task CreateAsync_EmployeeAlreadyHasUser_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        SeedUser(repository, "existing.user", "existing@example.com");
+
+        var request = new CreateUserRequest
+        {
+            EmployeeId = ActiveEmployeeId,
+            UserName = "another.user",
+            Email = "another@example.com",
+            Password = "SuperSecret123!"
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CreateAsync(request));
+
+        Assert.Equal(
+            "The employee already has a user account.",
+            exception.Message);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_MovingToEmployeeWithExistingAccount_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "first.user", "first.user@example.com");
+        SeedUser(
+            repository,
+            "second.user",
+            "second.user@example.com",
+            OtherActiveEmployeeId);
+
+        var request = new UpdateUserRequest
+        {
+            EmployeeId = OtherActiveEmployeeId,
+            UserName = user.UserName,
+            Email = user.Email
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.UpdateAsync(user.Id, request));
+
+        Assert.Equal(
+            "The employee already has a user account.",
+            exception.Message);
+        Assert.Equal(ActiveEmployeeId, user.EmployeeId);
+    }
+
+    [Fact]
+    public async Task LoginAsync_EmployeeIsInactive_ThrowsUnauthorizedAccessException()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        SeedUser(
+            repository,
+            "inactive.employee.user",
+            "inactive.employee@example.com",
+            Guid.NewGuid());
+
+        var request = new LoginRequest
+        {
+            UserNameOrEmail = "inactive.employee.user",
+            Password = "SuperSecret123!"
+        };
+
+        // Act and assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => service.LoginAsync(request));
+    }
+
+    [Fact]
+    public async Task SetStatusAsync_DeactivationRotatesSecurityStamp()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+        var previousSecurityStamp = user.SecurityStamp;
+
+        // Act
+        await service.SetStatusAsync(user.Id, false);
+
+        // Assert
+        Assert.False(user.IsActive);
+        Assert.NotEqual(previousSecurityStamp, user.SecurityStamp);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ChangingEmployeeRotatesSecurityStamp()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _);
+
+        var user = SeedUser(
+            repository, "active.user", "active.user@example.com");
+        var previousSecurityStamp = user.SecurityStamp;
+
+        var request = new UpdateUserRequest
+        {
+            EmployeeId = OtherActiveEmployeeId,
+            UserName = user.UserName,
+            Email = user.Email
+        };
+
+        // Act
+        await service.UpdateAsync(user.Id, request);
+
+        // Assert
+        Assert.Equal(OtherActiveEmployeeId, user.EmployeeId);
+        Assert.NotEqual(previousSecurityStamp, user.SecurityStamp);
+    }
+
     private static UserService CreateService(
         out FakeUserRepository userRepository,
         out FakePasswordHashingService passwordHashingService,
@@ -739,11 +876,12 @@ public class UserServiceTests
     private static User SeedUser(
         FakeUserRepository repository,
         string userName,
-        string email)
+        string email,
+        Guid? employeeId = null)
     {
         var user = new User
         {
-            EmployeeId = ActiveEmployeeId,
+            EmployeeId = employeeId ?? ActiveEmployeeId,
             UserName = userName,
             Email = email,
             PasswordHash = "hash:SuperSecret123!",
@@ -805,6 +943,25 @@ public class UserServiceTests
                     string.Equals(
                         user.Email, email,
                         StringComparison.OrdinalIgnoreCase)));
+        }
+
+        public Task<bool> EmployeeHasUserAsync(
+            Guid employeeId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(
+                Users.Any(user => user.EmployeeId == employeeId));
+        }
+
+        public Task<bool> EmployeeHasUserForOtherUserAsync(
+            Guid employeeId,
+            Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(
+                Users.Any(user =>
+                    user.EmployeeId == employeeId &&
+                    user.Id != userId));
         }
 
         public Task AddAsync(

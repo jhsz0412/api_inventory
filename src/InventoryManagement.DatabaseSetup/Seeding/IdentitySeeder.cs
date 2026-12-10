@@ -25,6 +25,9 @@ public static class IdentitySeeder
         "departments.create",
         "departments.update",
 
+        "employees.read",
+        "employees.manage",
+
         "planning.fiscal-years.read",
         "planning.fiscal-years.create",
         "planning.fiscal-years.update",

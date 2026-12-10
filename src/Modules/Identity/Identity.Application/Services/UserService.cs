@@ -69,6 +69,13 @@ public sealed class UserService(
                 "The email is already in use.");
         }
 
+        if (await userRepository.EmployeeHasUserAsync(
+                request.EmployeeId, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The employee already has a user account.");
+        }
+
         var user = new User
         {
             EmployeeId = request.EmployeeId,
@@ -130,7 +137,15 @@ public sealed class UserService(
                 "The email is already in use.");
         }
 
-        user.EmployeeId = request.EmployeeId;
+        if (request.EmployeeId != user.EmployeeId &&
+            await userRepository.EmployeeHasUserForOtherUserAsync(
+                request.EmployeeId, id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The employee already has a user account.");
+        }
+
+        user.ChangeEmployee(request.EmployeeId);
         user.UserName = userName;
         user.Email = email;
         user.UpdatedUtc = DateTimeOffset.UtcNow;
@@ -154,8 +169,7 @@ public sealed class UserService(
         if (user is null)
             return false;
 
-        user.IsActive = isActive;
-        user.UpdatedUtc = DateTimeOffset.UtcNow;
+        user.SetActive(isActive);
 
         await userRepository.SaveChangesAsync(cancellationToken);
 
@@ -228,9 +242,12 @@ public sealed class UserService(
             !user.IsActive ||
             !passwordHashingService.VerifyPassword(
                 user.PasswordHash,
-                request.Password))
+                request.Password) ||
+            !await employeeAccountLookup.IsActiveEmployeeAsync(
+                user.EmployeeId, cancellationToken))
         {
-            throw new UnauthorizedAccessException("Invalid username/email or password.");
+            throw new UnauthorizedAccessException(
+                "Invalid username/email or password.");
         }
 
         var roles = await userRoleRepository.GetRolesForUserAsync(

@@ -158,56 +158,23 @@ builder.Services
                     return;
                 }
 
-                var userRepository = context.HttpContext.RequestServices
-                    .GetRequiredService<IUserRepository>();
-
-                var user = await userRepository.FindByIdAsync(
-                    userId,
-                    context.HttpContext.RequestAborted);
-
-
-                if (user is null || !user.IsActive)
-                {
-                    context.Fail("The account is inactive or no longer exists.");
-                    return;
-                }
-
-                var securityStamp =
-                    context.Principal?.FindFirst("sstamp")?.Value;
-
-                if (string.IsNullOrWhiteSpace(securityStamp) ||
-                    !string.Equals(
-                        securityStamp,
-                        user.SecurityStamp,
-                        StringComparison.Ordinal))
-                {
-                    context.Fail(
-                        "The access token is no longer valid. Please sign in again.");
-                    return;
-                }
-
                 var tokenId =
                     context.Principal?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value
                     ?? context.Principal?.FindFirst("jti")?.Value;
 
-                if (string.IsNullOrWhiteSpace(tokenId))
-                {
-                    context.Fail("Token ID is missing.");
-                    return;
-                }
+                var validator = context.HttpContext.RequestServices
+                    .GetRequiredService<IAccessTokenValidator>();
 
-                var revokedTokenRepository = context.HttpContext.RequestServices
-                    .GetRequiredService<IRevokedTokenRepository>();
-
-                var isRevoked = await revokedTokenRepository.IsRevokedAsync(
+                var failure = await validator.ValidateAsync(
+                    userId,
+                    context.Principal?.FindFirst("sstamp")?.Value,
                     tokenId,
                     context.HttpContext.RequestAborted);
 
-                if (isRevoked)
+                if (failure is not null)
                 {
-                    context.Fail("The access token has been revoked.");
+                    context.Fail(failure);
                 }
-
             }
         };
 
@@ -242,6 +209,10 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     IEmployeeAccountLookup,
     EmployeeAccountLookup>();
+
+builder.Services.AddScoped<
+    Organization.Application.Contracts.IEmployeeUserAccountSynchronizer,
+    EmployeeUserAccountSynchronizer>();
 
 builder.Services.AddScoped<
     RequisitionApprovalCoordinator>();

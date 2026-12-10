@@ -52,6 +52,28 @@ public sealed class UserRepository(
                 cancellationToken);
     }
 
+    public Task<bool> EmployeeHasUserAsync(
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Users
+            .AnyAsync(
+                user => user.EmployeeId == employeeId,
+                cancellationToken);
+    }
+
+    public Task<bool> EmployeeHasUserForOtherUserAsync(
+        Guid employeeId,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.Users
+            .AnyAsync(
+                user => user.EmployeeId == employeeId &&
+                        user.Id != userId,
+                cancellationToken);
+    }
+
     public async Task AddAsync(
         User user,
         CancellationToken cancellationToken = default)
