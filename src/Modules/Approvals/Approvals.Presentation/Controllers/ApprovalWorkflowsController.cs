@@ -1,9 +1,8 @@
 ﻿using Approvals.Application.DTOs.Workflows;
+using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Runtime.InteropServices;
-using System.Security.Claims;
 
 namespace Approvals.Presentation.Controllers;
 
@@ -22,11 +21,23 @@ public sealed class ApprovalWorkflowsController(
         var actorId = GetEmployeeId();
         if (actorId is null) return Unauthorized();
 
-        var result = await workflowService.CreateAsync(
-            request, actorId.Value, cancellationToken);
+        try
+        {
+            var result = await workflowService.CreateAsync(
+                request, actorId.Value, cancellationToken);
 
-        return CreatedAtAction(
-            nameof(GetById), new { id = result.Id }, result);
+            return CreatedAtAction(
+                nameof(GetById), new { id = result.Id }, result);
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (Exception exception)
+            when (exception is ArgumentException or InvalidOperationException)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]
@@ -57,8 +68,24 @@ public sealed class ApprovalWorkflowsController(
         var actorId = GetEmployeeId();
         if (actorId is null) return Unauthorized();
 
-        return Ok(await workflowService.UpdateAsync(
-            id, request, actorId.Value, cancellationToken));
+        try
+        {
+            return Ok(await workflowService.UpdateAsync(
+                id, request, actorId.Value, cancellationToken));
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (Exception exception)
+            when (exception is ArgumentException or InvalidOperationException)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpPatch("{id:guid}/status")]
@@ -71,8 +98,24 @@ public sealed class ApprovalWorkflowsController(
         var actorId = GetEmployeeId();
         if (actorId is null) return Unauthorized();
 
-        return Ok(await workflowService.SetStatusAsync(
-            id, request, actorId.Value, cancellationToken));
+        try
+        {
+            return Ok(await workflowService.SetStatusAsync(
+                id, request, actorId.Value, cancellationToken));
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (Exception exception)
+            when (exception is ArgumentException or InvalidOperationException)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     private Guid? GetEmployeeId()

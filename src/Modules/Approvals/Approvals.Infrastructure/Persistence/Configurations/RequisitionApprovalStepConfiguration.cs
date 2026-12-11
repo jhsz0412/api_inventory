@@ -27,5 +27,12 @@ public sealed class RequisitionApprovalStepConfiguration
             x.RequisitionApprovalId,
             x.SequenceOrder
         }).IsUnique();
+
+        // Supports the approval inbox query for a single approver.
+        builder.HasIndex(x => new
+        {
+            x.ApproverEmployeeId,
+            x.Status
+        });
     }
 }

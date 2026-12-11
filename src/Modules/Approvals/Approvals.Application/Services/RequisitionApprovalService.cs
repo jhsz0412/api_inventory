@@ -56,7 +56,8 @@ public sealed class RequisitionApprovalService
             requisitionId: requisitionId,
             departmentId: departmentId,
             previousStatus: "Submitted",
-            newStatus: "PendingApproval"));
+            newStatus: "PendingApproval",
+            departmentApprovalWorkflowId: workflow.Id));
 
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -145,6 +146,16 @@ public sealed class RequisitionApprovalService
             departmentId: approval.DepartmentId,
             sequenceOrder: sequenceOrder,
             previousStatus: "Pending",
+            newStatus: "Rejected",
+            comments: request.Comments));
+
+        _repository.AddAuditLog(new ApprovalAuditLog(
+            actorEmployeeId,
+            ApprovalAuditAction.ApprovalRejected,
+            requisitionApprovalId: approval.Id,
+            requisitionId: requisitionId,
+            departmentId: approval.DepartmentId,
+            previousStatus: "PendingApproval",
             newStatus: "Rejected",
             comments: request.Comments));
 

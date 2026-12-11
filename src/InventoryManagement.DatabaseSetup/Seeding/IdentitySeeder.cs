@@ -53,6 +53,7 @@ public static class IdentitySeeder
 
         "approvals.workflows.read",
         "approvals.workflows.manage",
+        "approvals.inbox.read",
 
         "inventory.categories.read",
         "inventory.categories.create",
@@ -294,7 +295,8 @@ public static class IdentitySeeder
         {
             "requisitions.read",
             "requisitions.approve",
-            "requisitions.reject"
+            "requisitions.reject",
+            "approvals.inbox.read"
         };
 
         foreach (var code in approverPermissionCodes)

@@ -23,6 +23,7 @@ using Requisitions.Presentation.Controllers;
 using System.Text;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using Approvals.Application.Contracts;
 using Approvals.Infrastructure;
 using Approvals.Presentation.Controllers;
 using Navigation.Infrastructure;
@@ -229,6 +230,14 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     Organization.Application.Contracts.IEmployeeUserAccountSynchronizer,
     EmployeeUserAccountSynchronizer>();
+
+builder.Services.AddScoped<
+    IApprovalOrganizationDirectory,
+    ApprovalOrganizationDirectory>();
+
+builder.Services.AddScoped<
+    IApprovalRequisitionLookup,
+    ApprovalRequisitionLookup>();
 
 builder.Services.AddScoped<
     RequisitionApprovalCoordinator>();

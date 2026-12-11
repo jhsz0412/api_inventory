@@ -2,12 +2,17 @@
 
 namespace Approvals.Domain.Entities;
 
+/// <summary>
+/// Append-only audit record. This entity deliberately exposes no update or
+/// delete operations; audit history must remain immutable.
+/// </summary>
 public sealed class ApprovalAuditLog
 {
     public Guid Id { get; private set; }
     public Guid? RequisitionApprovalId { get; private set; }
     public Guid? RequisitionId { get; private set; }
     public Guid? DepartmentId { get; private set; }
+    public Guid? DepartmentApprovalWorkflowId { get; private set; }
     public Guid ActorEmployeeId { get; private set; }
     public ApprovalAuditAction Action { get; private set; }
     public int? SequenceOrder { get; private set; }
@@ -29,7 +34,8 @@ public sealed class ApprovalAuditLog
         int? sequenceOrder = null,
         string? previousStatus = null,
         string? newStatus = null,
-        string? comments = null)
+        string? comments = null,
+        Guid? departmentApprovalWorkflowId = null)
     {
         if (actorEmployeeId == Guid.Empty)
             throw new ArgumentException(
@@ -55,12 +61,18 @@ public sealed class ApprovalAuditLog
             throw new ArgumentOutOfRangeException(
                 nameof(sequenceOrder));
 
+        if (departmentApprovalWorkflowId == Guid.Empty)
+            throw new ArgumentException(
+                "Workflow ID cannot be empty.",
+                nameof(departmentApprovalWorkflowId));
+
         Id = Guid.NewGuid();
         ActorEmployeeId = actorEmployeeId;
         Action = action;
         RequisitionApprovalId = requisitionApprovalId;
         RequisitionId = requisitionId;
         DepartmentId = departmentId;
+        DepartmentApprovalWorkflowId = departmentApprovalWorkflowId;
         SequenceOrder = sequenceOrder;
         PreviousStatus = Normalize(previousStatus, 100);
         NewStatus = Normalize(newStatus, 100);

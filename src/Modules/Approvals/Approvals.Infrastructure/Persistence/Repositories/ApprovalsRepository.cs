@@ -1,6 +1,8 @@
-﻿using Approvals.Application.Exceptions;
+﻿using Approvals.Application.DTOs.Approvals;
+using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Entities;
+using Approvals.Domain.Enums;
 using Approvals.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -74,6 +76,66 @@ public sealed class ApprovalsRepository : IApprovalsRepository
             .Where(x => x.RequisitionId == requisitionId)
             .OrderBy(x => x.OccurredAtUtc)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<ApprovalAuditLog>>
+        GetAuditLogsByWorkflowIdAsync(
+            Guid workflowId,
+            CancellationToken cancellationToken = default)
+    {
+        return await _context.ApprovalAuditLogs
+            .Where(x => x.DepartmentApprovalWorkflowId == workflowId)
+            .OrderBy(x => x.OccurredAtUtc)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<PendingApprovalStepPage>
+        GetPendingApprovalStepsByApproverAsync(
+            Guid approverEmployeeId,
+            Guid? departmentId,
+            int skip,
+            int take,
+            CancellationToken cancellationToken = default)
+    {
+        var query =
+            from step in _context.RequisitionApprovalSteps.AsNoTracking()
+            join approval in _context.RequisitionApprovals.AsNoTracking()
+                on step.RequisitionApprovalId equals approval.Id
+            where step.ApproverEmployeeId == approverEmployeeId
+                  && step.Status == ApprovalStepStatus.Pending
+                  && !approval.IsCompleted
+                  && !approval.IsRejected
+                  && (!departmentId.HasValue
+                      || approval.DepartmentId == departmentId.Value)
+                  // Only the earliest pending step is the current step. Later
+                  // pending steps are waiting for their turn.
+                  && !_context.RequisitionApprovalSteps.Any(earlier =>
+                      earlier.RequisitionApprovalId == step.RequisitionApprovalId
+                      && earlier.Status == ApprovalStepStatus.Pending
+                      && earlier.SequenceOrder < step.SequenceOrder)
+            select new PendingApprovalStepData(
+                approval.Id,
+                approval.RequisitionId,
+                approval.DepartmentId,
+                step.Id,
+                step.ApproverEmployeeId,
+                step.SequenceOrder,
+                _context.RequisitionApprovalSteps.Count(other =>
+                    other.RequisitionApprovalId == approval.Id),
+                approval.IsCompleted,
+                approval.IsRejected,
+                approval.StartedAtUtc);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await query
+            .OrderBy(x => x.StartedAtUtc)
+            .ThenBy(x => x.ApprovalId)
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+        return new PendingApprovalStepPage(items, totalCount);
     }
 
     public void AddWorkflow(DepartmentApprovalWorkflow workflow)

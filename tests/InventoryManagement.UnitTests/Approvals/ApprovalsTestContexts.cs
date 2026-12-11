@@ -1,0 +1,167 @@
+using Approvals.Application.Contracts;
+using Approvals.Application.DTOs.Approvals;
+using Approvals.Application.Interfaces;
+using Approvals.Domain.Entities;
+using Approvals.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace InventoryManagement.UnitTests.Approvals;
+
+internal static class ApprovalsTestContexts
+{
+    public static ApprovalsDbContext CreateDbContext()
+    {
+        var options = new DbContextOptionsBuilder<ApprovalsDbContext>()
+            .UseInMemoryDatabase($"approvals-{Guid.NewGuid():N}")
+            .Options;
+
+        return new ApprovalsDbContext(options);
+    }
+}
+
+internal sealed class FakeOrganizationDirectory : IApprovalOrganizationDirectory
+{
+    public Dictionary<Guid, ApprovalEmployeeInfo> Employees { get; } = [];
+
+    public Dictionary<Guid, ApprovalDepartmentInfo> Departments { get; } = [];
+
+    public FakeOrganizationDirectory AddDepartment(
+        Guid id,
+        string name = "Administration",
+        bool isActive = true)
+    {
+        Departments[id] = new ApprovalDepartmentInfo(id, name, isActive);
+        return this;
+    }
+
+    public FakeOrganizationDirectory AddEmployee(
+        Guid id,
+        bool isActive = true)
+    {
+        Employees[id] = new ApprovalEmployeeInfo(id, isActive);
+        return this;
+    }
+
+    public Task<ApprovalEmployeeInfo?> GetEmployeeAsync(
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            Employees.TryGetValue(employeeId, out var employee)
+                ? employee
+                : null);
+    }
+
+    public Task<ApprovalDepartmentInfo?> GetDepartmentAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            Departments.TryGetValue(departmentId, out var department)
+                ? department
+                : null);
+    }
+}
+
+/// <summary>
+/// Delegates to a real repository but lets a test replace SaveChanges. This is
+/// used to simulate a database concurrency conflict.
+/// </summary>
+internal sealed class DelegatingApprovalsRepository(
+    IApprovalsRepository inner) : IApprovalsRepository
+{
+    public Func<CancellationToken, Task>? SaveOverride { get; init; }
+
+    public Task<DepartmentApprovalWorkflow?> GetWorkflowByIdAsync(
+        Guid workflowId,
+        CancellationToken cancellationToken = default) =>
+        inner.GetWorkflowByIdAsync(workflowId, cancellationToken);
+
+    public Task<IReadOnlyCollection<DepartmentApprovalWorkflow>>
+        GetWorkflowsByDepartmentAsync(
+            Guid departmentId,
+            CancellationToken cancellationToken = default) =>
+        inner.GetWorkflowsByDepartmentAsync(departmentId, cancellationToken);
+
+    public Task<DepartmentApprovalWorkflow?> GetActiveWorkflowByDepartmentAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default) =>
+        inner.GetActiveWorkflowByDepartmentAsync(
+            departmentId, cancellationToken);
+
+    public Task<RequisitionApproval?> GetApprovalByRequisitionIdAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default) =>
+        inner.GetApprovalByRequisitionIdAsync(requisitionId, cancellationToken);
+
+    public Task<IReadOnlyCollection<ApprovalAuditLog>>
+        GetAuditLogsByRequisitionIdAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+        inner.GetAuditLogsByRequisitionIdAsync(
+            requisitionId, cancellationToken);
+
+    public Task<IReadOnlyCollection<ApprovalAuditLog>>
+        GetAuditLogsByWorkflowIdAsync(
+            Guid workflowId,
+            CancellationToken cancellationToken = default) =>
+        inner.GetAuditLogsByWorkflowIdAsync(workflowId, cancellationToken);
+
+    public Task<PendingApprovalStepPage> GetPendingApprovalStepsByApproverAsync(
+        Guid approverEmployeeId,
+        Guid? departmentId,
+        int skip,
+        int take,
+        CancellationToken cancellationToken = default) =>
+        inner.GetPendingApprovalStepsByApproverAsync(
+            approverEmployeeId, departmentId, skip, take, cancellationToken);
+
+    public void AddWorkflow(DepartmentApprovalWorkflow workflow) =>
+        inner.AddWorkflow(workflow);
+
+    public void AddApproval(RequisitionApproval approval) =>
+        inner.AddApproval(approval);
+
+    public void AddAuditLog(ApprovalAuditLog auditLog) =>
+        inner.AddAuditLog(auditLog);
+
+    public Task SaveChangesAsync(
+        CancellationToken cancellationToken = default) =>
+        SaveOverride is null
+            ? inner.SaveChangesAsync(cancellationToken)
+            : SaveOverride(cancellationToken);
+}
+
+internal sealed class FakeRequisitionLookup : IApprovalRequisitionLookup
+{
+    public Dictionary<Guid, ApprovalRequisitionInfo> Requisitions { get; } = [];
+
+    public FakeRequisitionLookup Add(
+        Guid id,
+        string number,
+        Guid departmentId,
+        Guid requestedByEmployeeId,
+        DateTime requestedAtUtc,
+        string status = "Submitted")
+    {
+        Requisitions[id] = new ApprovalRequisitionInfo(
+            id,
+            number,
+            departmentId,
+            requestedByEmployeeId,
+            requestedAtUtc,
+            status);
+
+        return this;
+    }
+
+    public Task<ApprovalRequisitionInfo?> GetAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            Requisitions.TryGetValue(requisitionId, out var requisition)
+                ? requisition
+                : null);
+    }
+}

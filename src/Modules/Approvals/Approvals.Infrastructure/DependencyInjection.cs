@@ -27,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<IApprovalWorkflowService, ApprovalWorkflowService>();
         services.AddScoped<IRequisitionApprovalService,RequisitionApprovalService>();
         services.AddScoped<IApprovalAuditService, ApprovalAuditService>();
+        services.AddScoped<IApprovalInboxService, ApprovalInboxService>();
 
         return services;
     }

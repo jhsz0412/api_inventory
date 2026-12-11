@@ -1,4 +1,5 @@
-﻿using Approvals.Domain.Entities;
+﻿using Approvals.Application.DTOs.Approvals;
+using Approvals.Domain.Entities;
 
 namespace Approvals.Application.Interfaces;
 
@@ -22,6 +23,17 @@ public interface IApprovalsRepository
 
     Task<IReadOnlyCollection<ApprovalAuditLog>> GetAuditLogsByRequisitionIdAsync(
         Guid requisitionId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<ApprovalAuditLog>> GetAuditLogsByWorkflowIdAsync(
+        Guid workflowId,
+        CancellationToken cancellationToken = default);
+
+    Task<PendingApprovalStepPage> GetPendingApprovalStepsByApproverAsync(
+        Guid approverEmployeeId,
+        Guid? departmentId,
+        int skip,
+        int take,
         CancellationToken cancellationToken = default);
 
     void AddWorkflow(DepartmentApprovalWorkflow workflow);

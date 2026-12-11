@@ -1,5 +1,6 @@
 ﻿using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
+using Approvals.Domain.Exceptions;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 
@@ -97,6 +98,8 @@ public sealed class RequisitionApprovalCoordinator(
         if (requisition is null)
             return null;
 
+        EnsureNotRequester(requisition, actorEmployeeId);
+
         var approval = await GetRequiredApprovalAsync(
             requisitionId,
             cancellationToken);
@@ -155,6 +158,8 @@ public sealed class RequisitionApprovalCoordinator(
         if (requisition is null)
             return null;
 
+        EnsureNotRequester(requisition, actorEmployeeId);
+
         var approval = await GetRequiredApprovalAsync(
             requisitionId,
             cancellationToken);
@@ -194,6 +199,19 @@ public sealed class RequisitionApprovalCoordinator(
             approval,
             requisition = updatedRequisition
         };
+    }
+
+    /// <summary>
+    /// A requester must never decide their own requisition, even when they are
+    /// assigned as an approver in the workflow.
+    /// </summary>
+    private static void EnsureNotRequester(
+        RequisitionResponse requisition,
+        Guid actorEmployeeId)
+    {
+        if (requisition.RequestedByEmployeeId == actorEmployeeId)
+            throw new ApprovalAuthorizationException(
+                "An employee cannot approve or reject their own requisition.");
     }
 
     private async Task EnsureActiveWorkflowAsync(

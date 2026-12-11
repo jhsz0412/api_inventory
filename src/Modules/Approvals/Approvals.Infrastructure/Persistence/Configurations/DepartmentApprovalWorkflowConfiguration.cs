@@ -21,7 +21,18 @@ public sealed class DepartmentApprovalWorkflowConfiguration
         builder.Property(x => x.CreatedAtUtc).IsRequired();
         builder.Property(x => x.UpdatedAtUtc).IsRequired();
 
-        builder.HasIndex(x => new { x.DepartmentId, x.IsActive });
+        // Workflow names must be unique inside a department.
+        builder.HasIndex(x => new { x.DepartmentId, x.Name })
+            .IsUnique();
+
+        // A department can have at most one active workflow. The filtered
+        // unique index makes this safe even when two requests activate
+        // different workflows at the same time.
+        builder.HasIndex(x => x.DepartmentId)
+            .IsUnique()
+            .HasFilter("[IsActive] = 1")
+            .HasDatabaseName(
+                "IX_DepartmentApprovalWorkflows_DepartmentId_Active");
 
         builder.HasMany(x => x.Steps)
             .WithOne()

@@ -6,7 +6,13 @@ public sealed class ApprovalAuditLogResponse
 {
     public Guid Id { get; init; }
 
+    public Guid? RequisitionApprovalId { get; init; }
+
     public Guid? RequisitionId { get; init; }
+
+    public Guid? DepartmentId { get; init; }
+
+    public Guid? DepartmentApprovalWorkflowId { get; init; }
 
     public Guid ActorEmployeeId { get; init; }
 

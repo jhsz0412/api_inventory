@@ -1,16 +1,22 @@
-﻿using Approvals.Application.DTOs.Workflows;
+﻿using Approvals.Application.Contracts;
+using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Entities;
+using Approvals.Domain.Enums;
 
 namespace Approvals.Application.Services;
 
 public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 {
     private readonly IApprovalsRepository _repository;
+    private readonly IApprovalOrganizationDirectory _organizationDirectory;
 
-    public ApprovalWorkflowService(IApprovalsRepository repository)
+    public ApprovalWorkflowService(
+        IApprovalsRepository repository,
+        IApprovalOrganizationDirectory organizationDirectory)
     {
         _repository = repository;
+        _organizationDirectory = organizationDirectory;
     }
 
     public async Task<ApprovalWorkflowResponse> CreateAsync(
@@ -21,6 +27,12 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         ArgumentNullException.ThrowIfNull(request);
         EnsureActor(actorEmployeeId);
         ValidateSteps(request.Steps);
+
+        await EnsureDepartmentUsableAsync(
+            request.DepartmentId, cancellationToken);
+
+        await EnsureApproversEligibleAsync(
+            request.Steps, cancellationToken);
 
         var existing = await _repository.GetWorkflowsByDepartmentAsync(
             request.DepartmentId, cancellationToken);
@@ -39,9 +51,10 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         _repository.AddWorkflow(workflow);
         _repository.AddAuditLog(new ApprovalAuditLog(
             actorEmployeeId,
-            Approvals.Domain.Enums.ApprovalAuditAction.WorkflowCreated,
+            ApprovalAuditAction.WorkflowCreated,
             departmentId: request.DepartmentId,
-            newStatus: "Created",
+            departmentApprovalWorkflowId: workflow.Id,
+            newStatus: "Inactive",
             comments: workflow.Name));
 
         await _repository.SaveChangesAsync(cancellationToken);
@@ -88,6 +101,9 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
             throw new InvalidOperationException(
                 "Deactivate the workflow before changing its approvers.");
 
+        await EnsureApproversEligibleAsync(
+            request.Steps, cancellationToken);
+
         var departmentWorkflows = await _repository.GetWorkflowsByDepartmentAsync(
             workflow.DepartmentId, cancellationToken);
 
@@ -107,10 +123,11 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         _repository.AddAuditLog(new ApprovalAuditLog(
             actorEmployeeId,
-            Approvals.Domain.Enums.ApprovalAuditAction.WorkflowUpdated,
+            ApprovalAuditAction.WorkflowUpdated,
             departmentId: workflow.DepartmentId,
-            previousStatus: "Configured",
-            newStatus: "Updated",
+            departmentApprovalWorkflowId: workflow.Id,
+            previousStatus: "Inactive",
+            newStatus: "Inactive",
             comments: workflow.Name));
 
         await _repository.SaveChangesAsync(cancellationToken);
@@ -131,35 +148,135 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
             workflowId, cancellationToken)
             ?? throw new KeyNotFoundException("Approval workflow not found.");
 
-        var previousStatus = workflow.IsActive ? "Active" : "Inactive";
+        // Nothing to do when the requested state is already in effect.
+        if (workflow.IsActive == request.IsActive)
+            return Map(workflow);
 
         if (request.IsActive)
         {
+            await EnsureStoredApproversEligibleAsync(
+                workflow, cancellationToken);
+
             var otherWorkflows = await _repository.GetWorkflowsByDepartmentAsync(
                 workflow.DepartmentId, cancellationToken);
 
-            foreach (var other in otherWorkflows.Where(
-                x => x.Id != workflow.Id && x.IsActive))
-                other.Deactivate();
+            var otherActive = otherWorkflows
+                .Where(x => x.Id != workflow.Id && x.IsActive)
+                .ToList();
+
+            if (otherActive.Count > 0)
+            {
+                // Deactivate the previous workflow first. This keeps the
+                // filtered unique index satisfied while the new workflow is
+                // activated in the following save.
+                foreach (var other in otherActive)
+                {
+                    other.Deactivate();
+
+                    _repository.AddAuditLog(new ApprovalAuditLog(
+                        actorEmployeeId,
+                        ApprovalAuditAction.WorkflowDeactivated,
+                        departmentId: other.DepartmentId,
+                        departmentApprovalWorkflowId: other.Id,
+                        previousStatus: "Active",
+                        newStatus: "Inactive",
+                        comments: other.Name));
+                }
+
+                await _repository.SaveChangesAsync(cancellationToken);
+            }
 
             workflow.Activate();
+
+            _repository.AddAuditLog(new ApprovalAuditLog(
+                actorEmployeeId,
+                ApprovalAuditAction.WorkflowActivated,
+                departmentId: workflow.DepartmentId,
+                departmentApprovalWorkflowId: workflow.Id,
+                previousStatus: "Inactive",
+                newStatus: "Active",
+                comments: workflow.Name));
         }
         else
         {
             workflow.Deactivate();
-        }
 
-        _repository.AddAuditLog(new ApprovalAuditLog(
-            actorEmployeeId,
-            Approvals.Domain.Enums.ApprovalAuditAction.WorkflowUpdated,
-            departmentId: workflow.DepartmentId,
-            previousStatus: previousStatus,
-            newStatus: workflow.IsActive ? "Active" : "Inactive",
-            comments: workflow.Name));
+            _repository.AddAuditLog(new ApprovalAuditLog(
+                actorEmployeeId,
+                ApprovalAuditAction.WorkflowDeactivated,
+                departmentId: workflow.DepartmentId,
+                departmentApprovalWorkflowId: workflow.Id,
+                previousStatus: "Active",
+                newStatus: "Inactive",
+                comments: workflow.Name));
+        }
 
         await _repository.SaveChangesAsync(cancellationToken);
 
         return Map(workflow);
+    }
+
+    private async Task EnsureDepartmentUsableAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken)
+    {
+        if (departmentId == Guid.Empty)
+            throw new ArgumentException("Department ID is required.");
+
+        var department = await _organizationDirectory.GetDepartmentAsync(
+            departmentId, cancellationToken);
+
+        if (department is null)
+            throw new ArgumentException(
+                "The selected department was not found.");
+
+        if (!department.IsActive)
+            throw new InvalidOperationException(
+                "The selected department is inactive.");
+    }
+
+    private async Task EnsureApproversEligibleAsync(
+        IReadOnlyCollection<ApprovalWorkflowStepRequest> steps,
+        CancellationToken cancellationToken)
+    {
+        foreach (var step in steps)
+        {
+            var employee = await _organizationDirectory.GetEmployeeAsync(
+                step.ApproverEmployeeId, cancellationToken);
+
+            if (employee is null)
+                throw new ArgumentException(
+                    $"Approver employee '{step.ApproverEmployeeId}' was not found.");
+
+            if (!employee.IsActive)
+                throw new InvalidOperationException(
+                    $"Approver employee '{step.ApproverEmployeeId}' is inactive " +
+                    "and cannot approve.");
+        }
+    }
+
+    /// <summary>
+    /// Revalidates the stored approvers before a workflow becomes active.
+    /// Employee eligibility can change after the workflow was configured.
+    /// </summary>
+    private async Task EnsureStoredApproversEligibleAsync(
+        DepartmentApprovalWorkflow workflow,
+        CancellationToken cancellationToken)
+    {
+        foreach (var step in workflow.Steps)
+        {
+            var employee = await _organizationDirectory.GetEmployeeAsync(
+                step.ApproverEmployeeId, cancellationToken);
+
+            if (employee is null)
+                throw new InvalidOperationException(
+                    $"Approver employee '{step.ApproverEmployeeId}' no longer exists.");
+
+            if (!employee.IsActive)
+                throw new InvalidOperationException(
+                    $"Approver employee '{step.ApproverEmployeeId}' is inactive " +
+                    "and cannot approve.");
+        }
     }
 
     private static void ValidateSteps(

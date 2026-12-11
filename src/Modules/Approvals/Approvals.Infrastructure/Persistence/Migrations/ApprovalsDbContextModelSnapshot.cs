@@ -38,6 +38,9 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
 
+                    b.Property<Guid?>("DepartmentApprovalWorkflowId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("DepartmentId")
                         .HasColumnType("uniqueidentifier");
 
@@ -64,6 +67,8 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ActorEmployeeId", "OccurredAtUtc");
+
+                    b.HasIndex("DepartmentApprovalWorkflowId", "OccurredAtUtc");
 
                     b.HasIndex("DepartmentId", "OccurredAtUtc");
 
@@ -97,7 +102,13 @@ namespace Approvals.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DepartmentId", "IsActive");
+                    b.HasIndex("DepartmentId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_DepartmentApprovalWorkflows_DepartmentId_Active")
+                        .HasFilter("[IsActive] = 1");
+
+                    b.HasIndex("DepartmentId", "Name")
+                        .IsUnique();
 
                     b.ToTable("DepartmentApprovalWorkflows", (string)null);
                 });
@@ -192,6 +203,8 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ApproverEmployeeId", "Status");
 
                     b.HasIndex("RequisitionApprovalId", "SequenceOrder")
                         .IsUnique();
