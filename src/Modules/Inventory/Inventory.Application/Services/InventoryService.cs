@@ -358,6 +358,49 @@ public sealed class InventoryService : IInventoryService
             : new InventoryStockBalance(inventoryItemId);
     }
 
+    public async Task<IReadOnlyCollection<InventoryStockBalanceSummaryResponse>>
+        GetStockBalanceSummariesAsync(
+            Guid? inventoryItemId,
+            string? status,
+            CancellationToken cancellationToken = default)
+    {
+        if (inventoryItemId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(inventoryItemId));
+        }
+
+        var normalizedStatus = NormalizeStockStatus(status);
+
+        if (inventoryItemId.HasValue)
+        {
+            var item = await _repository.GetItemByIdAsync(
+                inventoryItemId.Value,
+                cancellationToken);
+
+            if (item is null)
+            {
+                throw new KeyNotFoundException(
+                    $"Inventory item '{inventoryItemId}' was not found.");
+            }
+        }
+
+        var summaries = await _repository.GetStockBalanceSummariesAsync(
+            inventoryItemId,
+            cancellationToken);
+
+        if (normalizedStatus is null)
+            return summaries;
+
+        return summaries
+            .Where(summary => string.Equals(
+                summary.Status,
+                normalizedStatus,
+                StringComparison.Ordinal))
+            .ToArray();
+    }
+
     public async Task<InventoryStockBalance> ReceiveStockAsync(
         Guid inventoryItemId,
         decimal quantity,
@@ -2183,6 +2226,30 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 "Storage location description cannot exceed 500 characters.",
                 nameof(CreateStorageLocationRequest.Description));
         }
+    }
+
+    private static string? NormalizeStockStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+            return null;
+
+        var normalizedStatus = status
+            .Trim()
+            .Replace("-", string.Empty)
+            .Replace("_", string.Empty)
+            .Replace(" ", string.Empty)
+            .ToLowerInvariant();
+
+        return normalizedStatus switch
+        {
+            "instock" => InventoryStockStatuses.InStock,
+            "lowstock" => InventoryStockStatuses.LowStock,
+            "outofstock" => InventoryStockStatuses.OutOfStock,
+            _ => throw new ArgumentException(
+                $"Unsupported stock status '{status}'. Use InStock, " +
+                "LowStock, or OutOfStock.",
+                nameof(status))
+        };
     }
 
 

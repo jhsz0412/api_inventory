@@ -65,6 +65,12 @@ public interface IInventoryService
         Guid inventoryItemId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<InventoryStockBalanceSummaryResponse>>
+        GetStockBalanceSummariesAsync(
+            Guid? inventoryItemId,
+            string? status,
+            CancellationToken cancellationToken = default);
+
     Task<InventoryStockBalance> ReceiveStockAsync(
         Guid inventoryItemId,
         decimal quantity,

@@ -1,4 +1,5 @@
 ﻿
+using Inventory.Application.DTOs;
 using Inventory.Application.Interfaces;
 using Inventory.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -212,6 +213,37 @@ public sealed class InventoryRepository : IInventoryRepository
             .SingleOrDefaultAsync(
                 x => x.InventoryItemId == inventoryItemId,
                 cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<InventoryStockBalanceSummaryResponse>>
+        GetStockBalanceSummariesAsync(
+            Guid? inventoryItemId,
+            CancellationToken cancellationToken = default)
+    {
+        var items = _context.InventoryItems.AsNoTracking();
+
+        if (inventoryItemId.HasValue)
+        {
+            items = items.Where(item => item.Id == inventoryItemId.Value);
+        }
+
+        var query =
+            from item in items
+            join balance in _context.InventoryStockBalances.AsNoTracking()
+                on item.Id equals balance.InventoryItemId into balances
+            from balance in balances.DefaultIfEmpty()
+            select new InventoryStockBalanceSummaryResponse(
+                item.Id,
+                item.ItemCode,
+                item.Name,
+                balance == null ? 0m : balance.QuantityOnHand,
+                item.ReorderLevel,
+                item.IsActive,
+                balance == null ? (DateTime?)null : balance.LastUpdatedUtc);
+
+        return await query
+            .OrderBy(summary => summary.ItemCode)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task AddStockBalanceAsync(

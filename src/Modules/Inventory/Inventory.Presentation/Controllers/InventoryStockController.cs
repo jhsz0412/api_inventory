@@ -17,6 +17,33 @@ public sealed class InventoryStockController : ControllerBase
     }
 
     [Authorize(Policy = "permission:inventory.stock.read")]
+    [HttpGet]
+    public async Task<IActionResult> GetStockBalances(
+        [FromQuery] Guid? inventoryItemId,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var balances =
+                await _inventoryService.GetStockBalanceSummariesAsync(
+                    inventoryItemId,
+                    status,
+                    cancellationToken);
+
+            return Ok(balances);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}")]
     public async Task<IActionResult> GetStockBalance(
         Guid inventoryItemId,
@@ -52,6 +79,10 @@ public sealed class InventoryStockController : ControllerBase
         catch (ArgumentOutOfRangeException ex)
         {
             return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
         }
     }
 
