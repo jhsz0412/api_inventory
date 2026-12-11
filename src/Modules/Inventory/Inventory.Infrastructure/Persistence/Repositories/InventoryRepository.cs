@@ -227,11 +227,15 @@ public sealed class InventoryRepository : IInventoryRepository
             items = items.Where(item => item.Id == inventoryItemId.Value);
         }
 
+        // Order by the source column inside the query so EF Core can
+        // translate the ORDER BY to SQL. Ordering the projected DTO member
+        // (summary.ItemCode) is not translatable and failed at runtime.
         var query =
             from item in items
             join balance in _context.InventoryStockBalances.AsNoTracking()
                 on item.Id equals balance.InventoryItemId into balances
             from balance in balances.DefaultIfEmpty()
+            orderby item.ItemCode
             select new InventoryStockBalanceSummaryResponse(
                 item.Id,
                 item.ItemCode,
@@ -241,9 +245,7 @@ public sealed class InventoryRepository : IInventoryRepository
                 item.IsActive,
                 balance == null ? (DateTime?)null : balance.LastUpdatedUtc);
 
-        return await query
-            .OrderBy(summary => summary.ItemCode)
-            .ToListAsync(cancellationToken);
+        return await query.ToListAsync(cancellationToken);
     }
 
     public async Task AddStockBalanceAsync(

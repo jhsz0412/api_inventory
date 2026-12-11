@@ -406,6 +406,15 @@ public sealed class InventoryService : IInventoryService
         decimal quantity,
         CancellationToken cancellationToken = default)
     {
+        // Validate the quantity before any lookup so an invalid request is
+        // always reported as a bad request, not as a missing balance.
+        if (quantity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(quantity),
+                "Received quantity must be greater than zero.");
+        }
+
         var item = await _repository.GetItemByIdAsync(
             inventoryItemId,
             cancellationToken);
@@ -461,6 +470,15 @@ public sealed class InventoryService : IInventoryService
         decimal quantity,
         CancellationToken cancellationToken = default)
     {
+        // Validate the quantity before any lookup so an invalid request is
+        // always reported as a bad request, not as a missing balance.
+        if (quantity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(quantity),
+                "Issued quantity must be greater than zero.");
+        }
+
         var item = await _repository.GetItemByIdAsync(
             inventoryItemId,
             cancellationToken);

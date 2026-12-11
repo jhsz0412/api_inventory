@@ -132,6 +132,38 @@ public class InventoryStockTests
         Assert.Equal(3m, balance.QuantityOnHand);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task IssueStockAsync_NonPositiveQuantity_ThrowsArgumentOutOfRangeException(
+        decimal quantity)
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+
+        // Act and assert
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => app.Service.IssueStockAsync(app.Item.Id, quantity));
+    }
+
+    [Fact]
+    public async Task GetStockBalanceSummariesAsync_ReturnsSummariesOrderedByItemCode()
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+
+        // Act
+        var summaries = await app.Service.GetStockBalanceSummariesAsync(
+            null, null);
+
+        // Assert
+        var codes = summaries.Select(x => x.ItemCode).ToArray();
+
+        Assert.Equal(
+            codes.OrderBy(code => code, StringComparer.Ordinal),
+            codes);
+    }
+
     [Fact]
     public async Task IssueStockAsync_WithoutBalance_ThrowsInvalidOperationException()
     {
