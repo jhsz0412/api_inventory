@@ -10,7 +10,20 @@ public interface IInventoryService
         CreateInventoryCategoryRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<InventoryCategory?> GetCategoryByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<InventoryCategory>> GetCategoriesAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<InventoryCategory?> UpdateCategoryAsync(
+        Guid id,
+        UpdateInventoryCategoryRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> DeleteCategoryAsync(
+        Guid id,
         CancellationToken cancellationToken = default);
 
     Task<UnitOfMeasure> CreateUnitOfMeasureAsync(

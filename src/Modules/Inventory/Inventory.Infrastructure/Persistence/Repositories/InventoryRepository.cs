@@ -86,6 +86,27 @@ public sealed class InventoryRepository : IInventoryRepository
                 cancellationToken);
     }
 
+    public Task<bool> IsCategoryReferencedByItemsAsync(
+        Guid categoryId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.InventoryItems
+            .AnyAsync(
+                x => x.CategoryId == categoryId,
+                cancellationToken);
+    }
+
+    public Task DeleteCategoryAsync(
+        InventoryCategory category,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(category);
+
+        _context.InventoryCategories.Remove(category);
+
+        return Task.CompletedTask;
+    }
+
     public Task<bool> UnitCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default)

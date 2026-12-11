@@ -31,6 +31,14 @@ public interface IInventoryRepository
         string code,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsCategoryReferencedByItemsAsync(
+        Guid categoryId,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteCategoryAsync(
+        InventoryCategory category,
+        CancellationToken cancellationToken = default);
+
     Task<bool> UnitCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default);

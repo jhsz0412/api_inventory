@@ -28,6 +28,18 @@ public sealed class InventoryCategoriesController : ControllerBase
         return Ok(categories);
     }
 
+    [Authorize(Policy = "permission:inventory.categories.read")]
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> GetCategoryById(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var category = await _inventoryService.GetCategoryByIdAsync(
+            id, cancellationToken);
+
+        return category is null ? NotFound() : Ok(category);
+    }
+
     [Authorize(Policy = "permission:inventory.categories.create")]
     [HttpPost]
     public async Task<IActionResult> CreateCategory(
@@ -41,7 +53,7 @@ public sealed class InventoryCategoriesController : ControllerBase
                 cancellationToken);
 
             return CreatedAtAction(
-                nameof(GetCategories),
+                nameof(GetCategoryById),
                 new { id = category.Id },
                 category);
         }
@@ -55,4 +67,46 @@ public sealed class InventoryCategoriesController : ControllerBase
         }
     }
 
+    [Authorize(Policy = "permission:inventory.categories.update")]
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> UpdateCategory(
+        Guid id,
+        [FromBody] UpdateInventoryCategoryRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var category = await _inventoryService.UpdateCategoryAsync(
+                id, request, cancellationToken);
+
+            return category is null ? NotFound() : Ok(category);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [Authorize(Policy = "permission:inventory.categories.delete")]
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> DeleteCategory(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await _inventoryService.DeleteCategoryAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 }

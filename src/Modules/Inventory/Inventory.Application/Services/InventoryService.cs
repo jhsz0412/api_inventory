@@ -54,6 +54,78 @@ public sealed class InventoryService : IInventoryService
         return _repository.GetCategoriesAsync(cancellationToken);
     }
 
+    public async Task<InventoryCategory?> GetCategoryByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Category ID is required.",
+                nameof(id));
+
+        return await _repository.GetCategoryByIdAsync(
+            id, cancellationToken);
+    }
+
+    public async Task<InventoryCategory?> UpdateCategoryAsync(
+        Guid id,
+        UpdateInventoryCategoryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Category ID is required.",
+                nameof(id));
+
+        var category = await _repository.GetCategoryByIdAsync(
+            id, cancellationToken);
+
+        if (category is null)
+            return null;
+
+        category.Update(
+            request.Name,
+            request.Description);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return category;
+    }
+
+    public async Task<bool> DeleteCategoryAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Category ID is required.",
+                nameof(id));
+
+        var category = await _repository.GetCategoryByIdAsync(
+            id, cancellationToken);
+
+        if (category is null)
+            return false;
+
+        if (await _repository.IsCategoryReferencedByItemsAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "Cannot delete category because it is referenced " +
+                "by one or more inventory items. Remove or reassign those " +
+                "items first.");
+        }
+
+        await _repository.DeleteCategoryAsync(
+            category, cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+
     public async Task<UnitOfMeasure> CreateUnitOfMeasureAsync(
         CreateUnitOfMeasureRequest request,
         CancellationToken cancellationToken = default)

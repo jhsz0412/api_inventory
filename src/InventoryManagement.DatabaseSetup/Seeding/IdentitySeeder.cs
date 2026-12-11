@@ -56,6 +56,8 @@ public static class IdentitySeeder
 
         "inventory.categories.read",
         "inventory.categories.create",
+        "inventory.categories.update",
+        "inventory.categories.delete",
         "inventory.items.read",
         "inventory.items.create",
         "inventory.stock.read",
