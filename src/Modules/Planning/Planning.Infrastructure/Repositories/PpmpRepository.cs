@@ -84,6 +84,17 @@ public sealed class PpmpRepository(
             cancellationToken);
     }
 
+    public Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default)
+    {
+        return dbContext.PpmpItems
+            .AsNoTracking()
+            .AnyAsync(
+                item => item.InventoryItemId == inventoryItemId,
+                cancellationToken);
+    }
+
     public async Task AddAsync(
         Ppmp ppmp,
         CancellationToken cancellationToken = default)

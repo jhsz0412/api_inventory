@@ -24,6 +24,10 @@ public interface IDeliveryRepository
         string deliveryNumber,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(
         CancellationToken cancellationToken = default);
 }

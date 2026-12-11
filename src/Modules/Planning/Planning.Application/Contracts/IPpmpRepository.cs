@@ -33,6 +33,10 @@ public interface IPpmpRepository
         Guid? excludeId = null,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(
         Ppmp ppmp,
         CancellationToken cancellationToken = default);

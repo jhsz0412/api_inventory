@@ -318,6 +318,13 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(id));
+        }
+
         return _repository.GetItemByIdAsync(id, cancellationToken);
     }
 
@@ -366,6 +373,13 @@ public sealed class InventoryService : IInventoryService
                 "Inventory item was not found.");
         }
 
+        if (!item.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' is inactive and " +
+                "cannot receive stock.");
+        }
+
         var balance = await _repository.GetStockBalanceByItemIdAsync(
             inventoryItemId,
             cancellationToken);
@@ -412,6 +426,13 @@ public sealed class InventoryService : IInventoryService
         {
             throw new KeyNotFoundException(
                 "Inventory item was not found.");
+        }
+
+        if (!item.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' is inactive and " +
+                "cannot issue stock.");
         }
 
         var balance = await _repository.GetStockBalanceByItemIdAsync(
@@ -570,6 +591,11 @@ public sealed class InventoryService : IInventoryService
                 throw new KeyNotFoundException(
                     $"Inventory item '{request.Key}' was not found.");
 
+            if (!item.IsActive)
+                throw new InvalidOperationException(
+                    $"Inventory item '{item.ItemCode}' is inactive and " +
+                    "cannot issue stock.");
+
             var balance = await _repository.GetStockBalanceByItemIdAsync(
                 request.Key,
                 cancellationToken);
@@ -645,6 +671,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         {
             throw new KeyNotFoundException(
                 "Inventory item was not found.");
+        }
+
+        if (!item.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' is inactive and " +
+                "cannot be adjusted.");
         }
 
         var balance = await _repository.GetStockBalanceByItemIdAsync(
@@ -1498,6 +1531,11 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 throw new KeyNotFoundException(
                     $"Inventory item '{item.InventoryItemId}' was not found.");
 
+            if (!inventoryItem.IsActive)
+                throw new InvalidOperationException(
+                    $"Inventory item '{inventoryItem.ItemCode}' is inactive " +
+                    "and cannot issue stock.");
+
             var location = await _repository.GetStorageLocationByIdAsync(
                 item.StorageLocationId,
                 cancellationToken);
@@ -1565,12 +1603,33 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(id));
+        }
+
         var item = await _repository.GetItemByIdAsync(
             id,
             cancellationToken);
 
         if (item is null)
             return null;
+
+        if (request.CategoryId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Category is required.",
+                nameof(request.CategoryId));
+        }
+
+        if (request.UnitOfMeasureId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Unit of measure is required.",
+                nameof(request.UnitOfMeasureId));
+        }
 
         var category = await _repository.GetCategoryByIdAsync(
             request.CategoryId,
@@ -1582,7 +1641,9 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 $"Category '{request.CategoryId}' was not found.");
         }
 
-        if (!category.IsActive)
+        // Keep existing references valid when a category was later
+        // deactivated, but never assign an inactive category to another item.
+        if (!category.IsActive && request.CategoryId != item.CategoryId)
         {
             throw new InvalidOperationException(
                 "Cannot assign an item to an inactive category.");
@@ -1598,10 +1659,42 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 $"Unit of measure '{request.UnitOfMeasureId}' was not found.");
         }
 
-        if (!unit.IsActive)
+        if (!unit.IsActive && request.UnitOfMeasureId != item.UnitOfMeasureId)
         {
             throw new InvalidOperationException(
                 "Cannot assign an inactive unit of measure to an item.");
+        }
+
+        string? newItemCode = null;
+
+        if (request.ItemCode is not null)
+        {
+            newItemCode = request.ItemCode.Trim().ToUpperInvariant();
+
+            if (newItemCode.Length == 0)
+            {
+                throw new ArgumentException(
+                    "Item code is required.",
+                    nameof(request.ItemCode));
+            }
+
+            if (newItemCode.Length > 50)
+            {
+                throw new ArgumentException(
+                    "Item code cannot exceed 50 characters.",
+                    nameof(request.ItemCode));
+            }
+
+            if (!string.Equals(
+                    newItemCode,
+                    item.ItemCode,
+                    StringComparison.Ordinal) &&
+                await _repository.ItemCodeExistsAsync(
+                    newItemCode, cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    $"Inventory item code '{newItemCode}' already exists.");
+            }
         }
 
         item.Update(
@@ -1610,6 +1703,15 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             request.CategoryId,
             request.UnitOfMeasureId,
             request.ReorderLevel);
+
+        if (newItemCode is not null &&
+            !string.Equals(
+                newItemCode,
+                item.ItemCode,
+                StringComparison.Ordinal))
+        {
+            item.ChangeItemCode(newItemCode);
+        }
 
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -1620,6 +1722,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
     Guid id,
     CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(id));
+        }
+
         var item = await _repository.GetItemByIdAsync(
             id,
             cancellationToken);
@@ -1675,6 +1784,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(id));
+        }
+
         var item = await _repository.GetItemByIdAsync(
             id,
             cancellationToken);
@@ -1686,6 +1802,30 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         {
             throw new InvalidOperationException(
                 "The inventory item is already active.");
+        }
+
+        var category = await _repository.GetCategoryByIdAsync(
+            item.CategoryId,
+            cancellationToken);
+
+        if (category is null || !category.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Cannot restore inventory item '{item.ItemCode}' " +
+                "because its category is missing or inactive. " +
+                "Activate the category or assign an active category first.");
+        }
+
+        var unit = await _repository.GetUnitOfMeasureByIdAsync(
+            item.UnitOfMeasureId,
+            cancellationToken);
+
+        if (unit is null || !unit.IsActive)
+        {
+            throw new InvalidOperationException(
+                $"Cannot restore inventory item '{item.ItemCode}' " +
+                "because its unit of measure is missing or inactive. " +
+                "Activate the unit or assign an active unit first.");
         }
 
         item.Activate();
@@ -1700,6 +1840,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Inventory item ID is required.",
+                nameof(id));
+        }
+
         var item = await _repository.GetItemByIdAsync(
             id,
             cancellationToken);
@@ -1737,13 +1884,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 "it has stock balance records or stock transaction history.");
         }
 
-        if (await _itemUsageLookup.IsItemOnOpenRequisitionAsync(
+        if (await _itemUsageLookup.IsItemReferencedByHistoryAsync(
                 id,
                 cancellationToken))
             throw new InvalidOperationException(
                 $"Cannot permanently delete inventory item '{item.ItemCode}' " +
-                "because it is referenced by an open requisition. " +
-                "Complete, reject, or cancel the requisition first.");
+                "because it is referenced by requisition, delivery, or PPMP " +
+                "history. Deactivate the item instead to preserve those records.");
 
         await _repository.DeleteItemAsync(item, cancellationToken);
 

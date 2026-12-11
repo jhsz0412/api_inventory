@@ -31,11 +31,18 @@ public sealed class InventoryItemsController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var item = await _inventoryService.GetItemByIdAsync(
-            id,
-            cancellationToken);
+        try
+        {
+            var item = await _inventoryService.GetItemByIdAsync(
+                id,
+                cancellationToken);
 
-        return item is null ? NotFound() : Ok(item);
+            return item is null ? NotFound() : Ok(item);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [Authorize(Policy = "permission:inventory.items.create")]
@@ -60,6 +67,10 @@ public sealed class InventoryItemsController : ControllerBase
             return Conflict(new { message = ex.Message });
         }
         catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
         {
             return BadRequest(new { message = ex.Message });
         }
@@ -115,6 +126,10 @@ public sealed class InventoryItemsController : ControllerBase
         {
             return Conflict(new { message = ex.Message });
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
 
@@ -138,6 +153,10 @@ public sealed class InventoryItemsController : ControllerBase
         {
             return Conflict(new { message = ex.Message });
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
 
@@ -159,6 +178,10 @@ public sealed class InventoryItemsController : ControllerBase
         catch (InvalidOperationException ex)
         {
             return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
     }
 

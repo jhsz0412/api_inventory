@@ -6,5 +6,5 @@ public sealed record UpdateInventoryItemRequest(
     Guid CategoryId,
     Guid UnitOfMeasureId,
     string? Description,
-    decimal ReorderLevel);
-
+    decimal ReorderLevel,
+    string? ItemCode = null);

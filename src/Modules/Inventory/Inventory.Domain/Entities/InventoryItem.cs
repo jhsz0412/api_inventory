@@ -57,6 +57,11 @@ public sealed class InventoryItem
         SetReorderLevel(reorderLevel);
     }
 
+    public void ChangeItemCode(string itemCode)
+    {
+        SetItemCode(itemCode);
+    }
+
     public void Activate()
     {
         IsActive = true;

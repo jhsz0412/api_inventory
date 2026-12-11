@@ -66,6 +66,17 @@ public sealed class DeliveryRepository : IDeliveryRepository
                 cancellationToken);
     }
 
+    public Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.DeliveryItems
+            .AsNoTracking()
+            .AnyAsync(
+                item => item.InventoryItemId == inventoryItemId,
+                cancellationToken);
+    }
+
     public async Task SaveChangesAsync(
         CancellationToken cancellationToken = default)
     {

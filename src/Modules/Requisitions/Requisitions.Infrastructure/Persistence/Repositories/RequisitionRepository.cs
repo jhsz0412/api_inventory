@@ -76,6 +76,17 @@ public sealed class RequisitionRepository : IRequisitionRepository
             .AnyAsync(cancellationToken);
     }
 
+    public Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.RequisitionItems
+            .AsNoTracking()
+            .AnyAsync(
+                item => item.InventoryItemId == inventoryItemId,
+                cancellationToken);
+    }
+
     public async Task<int> GetNextMonthlySequenceAsync(
         int year,
         int month,

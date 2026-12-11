@@ -20,6 +20,10 @@ public interface IRequisitionRepository
         Guid inventoryItemId,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsInventoryItemReferencedAsync(
+        Guid inventoryItemId,
+        CancellationToken cancellationToken = default);
+
     Task<int> GetNextMonthlySequenceAsync(
         int year,
         int month,
