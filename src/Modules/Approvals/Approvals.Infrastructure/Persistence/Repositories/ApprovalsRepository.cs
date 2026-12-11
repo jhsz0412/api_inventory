@@ -113,6 +113,10 @@ public sealed class ApprovalsRepository : IApprovalsRepository
                       earlier.RequisitionApprovalId == step.RequisitionApprovalId
                       && earlier.Status == ApprovalStepStatus.Pending
                       && earlier.SequenceOrder < step.SequenceOrder)
+            // Order before projecting: the projection contains a correlated
+            // subquery, so ordering by a property of the projected record
+            // cannot be translated by the relational provider.
+            orderby approval.StartedAtUtc, approval.Id
             select new PendingApprovalStepData(
                 approval.Id,
                 approval.RequisitionId,
@@ -129,8 +133,6 @@ public sealed class ApprovalsRepository : IApprovalsRepository
         var totalCount = await query.CountAsync(cancellationToken);
 
         var items = await query
-            .OrderBy(x => x.StartedAtUtc)
-            .ThenBy(x => x.ApprovalId)
             .Skip(skip)
             .Take(take)
             .ToListAsync(cancellationToken);
