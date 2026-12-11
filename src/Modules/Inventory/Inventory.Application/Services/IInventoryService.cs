@@ -112,6 +112,10 @@ public interface IInventoryService
         bool isActive,
         CancellationToken cancellationToken = default);
 
+    Task<bool> DeleteWarehouseAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     //storage location management methods
     Task<StorageLocation> CreateStorageLocationAsync(
         CreateStorageLocationRequest request,

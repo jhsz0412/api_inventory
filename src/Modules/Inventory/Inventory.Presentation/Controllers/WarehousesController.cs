@@ -61,11 +61,18 @@ public sealed class WarehousesController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var warehouse =
-            await _inventoryService.GetWarehouseByIdAsync(
-                id, cancellationToken);
+        try
+        {
+            var warehouse =
+                await _inventoryService.GetWarehouseByIdAsync(
+                    id, cancellationToken);
 
-        return warehouse is null ? NotFound() : Ok(warehouse);
+            return warehouse is null ? NotFound() : Ok(warehouse);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpPut("{id:guid}")]
@@ -96,11 +103,41 @@ public sealed class WarehousesController : ControllerBase
         [FromBody] SetWarehouseStatusRequest request,
         CancellationToken cancellationToken)
     {
-        var warehouse =
-            await _inventoryService.SetWarehouseActiveStatusAsync(
-                id, request.IsActive, cancellationToken);
+        try
+        {
+            var warehouse =
+                await _inventoryService.SetWarehouseActiveStatusAsync(
+                    id, request.IsActive, cancellationToken);
 
-        return warehouse is null ? NotFound() : Ok(warehouse);
+            return warehouse is null ? NotFound() : Ok(warehouse);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "permission:inventory.warehouses.delete")]
+    public async Task<IActionResult> Delete(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await _inventoryService.DeleteWarehouseAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 }
 

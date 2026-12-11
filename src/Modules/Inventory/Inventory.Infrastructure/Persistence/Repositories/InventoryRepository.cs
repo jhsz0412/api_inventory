@@ -260,6 +260,7 @@ public sealed class InventoryRepository : IInventoryRepository
         CancellationToken cancellationToken = default)
     {
         return await _context.Warehouses
+            .AsNoTracking()
             .OrderBy(warehouse => warehouse.Code)
             .ToListAsync(cancellationToken);
     }
@@ -268,9 +269,11 @@ public sealed class InventoryRepository : IInventoryRepository
         string code,
         CancellationToken cancellationToken = default)
     {
+        var normalizedCode = code.Trim().ToUpperInvariant();
+
         return await _context.Warehouses
             .AnyAsync(
-                warehouse => warehouse.Code == code,
+                warehouse => warehouse.Code == normalizedCode,
                 cancellationToken);
     }
 
@@ -283,6 +286,27 @@ public sealed class InventoryRepository : IInventoryRepository
         await _context.Warehouses.AddAsync(
             warehouse,
             cancellationToken);
+    }
+
+    public Task<bool> IsWarehouseReferencedByStorageLocationsAsync(
+        Guid warehouseId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.StorageLocations
+            .AnyAsync(
+                location => location.WarehouseId == warehouseId,
+                cancellationToken);
+    }
+
+    public Task DeleteWarehouseAsync(
+        Warehouse warehouse,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(warehouse);
+
+        _context.Warehouses.Remove(warehouse);
+
+        return Task.CompletedTask;
     }
 
     // Storage location methods

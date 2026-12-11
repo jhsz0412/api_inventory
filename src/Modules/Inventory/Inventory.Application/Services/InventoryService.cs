@@ -725,87 +725,151 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
     public async Task<Warehouse> CreateWarehouseAsync(
         CreateWarehouseRequest request,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var code = request.Code?.Trim().ToUpperInvariant()
+            ?? string.Empty;
+
+        ValidateWarehouseCode(code);
+        ValidateWarehouseDetails(request.Name, request.Description);
+
+        if (await _repository.WarehouseCodeExistsAsync(
+                code, cancellationToken))
         {
-            ArgumentNullException.ThrowIfNull(request);
-
-            var code = request.Code?.Trim().ToUpperInvariant()
-                ?? string.Empty;
-
-            if (await _repository.WarehouseCodeExistsAsync(
-                    code, cancellationToken))
-            {
-                throw new InvalidOperationException(
-                    $"Warehouse code '{code}' already exists.");
-            }
-
-            var warehouse = new Warehouse(
-                code,
-                request.Name,
-                request.Description);
-
-            await _repository.AddWarehouseAsync(
-                warehouse, cancellationToken);
-
-            await _repository.SaveChangesAsync(cancellationToken);
-
-            return warehouse;
+            throw new InvalidOperationException(
+                $"Warehouse code '{code}' already exists.");
         }
 
-        public Task<IReadOnlyCollection<Warehouse>> GetWarehousesAsync(
-            CancellationToken cancellationToken = default)
+        var warehouse = new Warehouse(
+            code,
+            request.Name,
+            request.Description);
+
+        await _repository.AddWarehouseAsync(
+            warehouse, cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return warehouse;
+    }
+
+    public Task<IReadOnlyCollection<Warehouse>> GetWarehousesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return _repository.GetWarehousesAsync(cancellationToken);
+    }
+
+    public Task<Warehouse?> GetWarehouseByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
         {
-            return _repository.GetWarehousesAsync(cancellationToken);
+            throw new ArgumentException(
+                "Warehouse ID is required.",
+                nameof(id));
         }
 
-        public Task<Warehouse?> GetWarehouseByIdAsync(
-            Guid id,
-            CancellationToken cancellationToken = default)
+        return _repository.GetWarehouseByIdAsync(
+            id, cancellationToken);
+    }
+
+    public async Task<Warehouse?> UpdateWarehouseAsync(
+        Guid id,
+        UpdateWarehouseRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
         {
-            return _repository.GetWarehouseByIdAsync(
-                id, cancellationToken);
+            throw new ArgumentException(
+                "Warehouse ID is required.",
+                nameof(id));
         }
 
-        public async Task<Warehouse?> UpdateWarehouseAsync(
-            Guid id,
-            UpdateWarehouseRequest request,
-            CancellationToken cancellationToken = default)
+        var warehouse = await _repository.GetWarehouseByIdAsync(
+            id, cancellationToken);
+
+        if (warehouse is null)
+            return null;
+
+        ValidateWarehouseDetails(request.Name, request.Description);
+
+        warehouse.UpdateDetails(
+            request.Name,
+            request.Description);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return warehouse;
+    }
+
+    public async Task<Warehouse?> SetWarehouseActiveStatusAsync(
+        Guid id,
+        bool isActive,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
         {
-            ArgumentNullException.ThrowIfNull(request);
-
-            var warehouse = await _repository.GetWarehouseByIdAsync(
-                id, cancellationToken);
-
-            if (warehouse is null)
-                return null;
-
-            warehouse.UpdateDetails(
-                request.Name,
-                request.Description);
-
-            await _repository.SaveChangesAsync(cancellationToken);
-
-            return warehouse;
+            throw new ArgumentException(
+                "Warehouse ID is required.",
+                nameof(id));
         }
 
-        public async Task<Warehouse?> SetWarehouseActiveStatusAsync(
-            Guid id,
-            bool isActive,
-            CancellationToken cancellationToken = default)
+        var warehouse = await _repository.GetWarehouseByIdAsync(
+            id, cancellationToken);
+
+        if (warehouse is null)
+            return null;
+
+        if (isActive)
+            warehouse.Activate();
+        else
+            warehouse.Deactivate();
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return warehouse;
+    }
+
+    public async Task<bool> DeleteWarehouseAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
         {
-            var warehouse = await _repository.GetWarehouseByIdAsync(
-                id, cancellationToken);
+            throw new ArgumentException(
+                "Warehouse ID is required.",
+                nameof(id));
+        }
 
-            if (warehouse is null)
-                return null;
+        var warehouse = await _repository.GetWarehouseByIdAsync(
+            id, cancellationToken);
 
-            if (isActive)
-                warehouse.Activate();
-            else
-                warehouse.Deactivate();
+        if (warehouse is null)
+            return false;
 
-            await _repository.SaveChangesAsync(cancellationToken);
+        // Storage locations are the link between a warehouse and its
+        // inventory stock records, so deleting them would cascade into
+        // inventory data. Deactivation is the safe alternative.
+        if (await _repository.IsWarehouseReferencedByStorageLocationsAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete warehouse '{warehouse.Code}' because it has " +
+                "one or more storage locations. Deactivate the warehouse " +
+                "instead to preserve its storage locations and inventory " +
+                "records.");
+        }
 
-            return warehouse;
+        await _repository.DeleteWarehouseAsync(
+            warehouse, cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return true;
     }
 
     //storage location management
@@ -1897,6 +1961,51 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         await _repository.SaveChangesAsync(cancellationToken);
 
         return true;
+    }
+
+    private static void ValidateWarehouseCode(string code)
+    {
+        if (code.Length == 0)
+        {
+            throw new ArgumentException(
+                "Warehouse code is required.",
+                nameof(CreateWarehouseRequest.Code));
+        }
+
+        if (code.Length > 30)
+        {
+            throw new ArgumentException(
+                "Warehouse code cannot exceed 30 characters.",
+                nameof(CreateWarehouseRequest.Code));
+        }
+    }
+
+    private static void ValidateWarehouseDetails(
+        string name,
+        string? description)
+    {
+        var normalizedName = name?.Trim() ?? string.Empty;
+
+        if (normalizedName.Length == 0)
+        {
+            throw new ArgumentException(
+                "Warehouse name is required.",
+                nameof(CreateWarehouseRequest.Name));
+        }
+
+        if (normalizedName.Length > 150)
+        {
+            throw new ArgumentException(
+                "Warehouse name cannot exceed 150 characters.",
+                nameof(CreateWarehouseRequest.Name));
+        }
+
+        if (description?.Trim().Length > 500)
+        {
+            throw new ArgumentException(
+                "Warehouse description cannot exceed 500 characters.",
+                nameof(CreateWarehouseRequest.Description));
+        }
     }
 
 

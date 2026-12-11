@@ -115,6 +115,14 @@ public interface IInventoryRepository
     Warehouse warehouse,
     CancellationToken cancellationToken = default);
 
+    Task<bool> IsWarehouseReferencedByStorageLocationsAsync(
+        Guid warehouseId,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteWarehouseAsync(
+        Warehouse warehouse,
+        CancellationToken cancellationToken = default);
+
     //storage location methods
     Task<StorageLocation?> GetStorageLocationByIdAsync(
         Guid id,
