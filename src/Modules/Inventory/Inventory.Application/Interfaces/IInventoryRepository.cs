@@ -133,12 +133,28 @@ public interface IInventoryRepository
             Guid warehouseId,
             CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<StorageLocation>> GetStorageLocationsAsync(
+        Guid? warehouseId,
+        CancellationToken cancellationToken = default);
+
     Task<bool> StorageLocationCodeExistsAsync(
         Guid warehouseId,
         string code,
         CancellationToken cancellationToken = default);
 
     Task AddStorageLocationAsync(
+        StorageLocation location,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> HasLocationStockBalanceAsync(
+        Guid storageLocationId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> HasStockTransactionsForLocationAsync(
+        Guid storageLocationId,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteStorageLocationAsync(
         StorageLocation location,
         CancellationToken cancellationToken = default);
 

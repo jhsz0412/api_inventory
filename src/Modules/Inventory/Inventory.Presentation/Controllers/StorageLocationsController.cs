@@ -48,6 +48,30 @@ public sealed class StorageLocationsController : ControllerBase
         }
     }
 
+    [HttpGet]
+    [Authorize(Policy = "permission:inventory.storage-locations.read")]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] Guid? warehouseId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var locations =
+                await _inventoryService.GetStorageLocationsAsync(
+                    warehouseId, cancellationToken);
+
+            return Ok(locations);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpGet("warehouse/{warehouseId:guid}")]
     [Authorize(Policy = "permission:inventory.storage-locations.read")]
     public async Task<IActionResult> GetByWarehouse(
@@ -75,11 +99,18 @@ public sealed class StorageLocationsController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var location =
-            await _inventoryService.GetStorageLocationByIdAsync(
-                id, cancellationToken);
+        try
+        {
+            var location =
+                await _inventoryService.GetStorageLocationByIdAsync(
+                    id, cancellationToken);
 
-        return location is null ? NotFound() : Ok(location);
+            return location is null ? NotFound() : Ok(location);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpPut("{id:guid}")]
@@ -110,11 +141,49 @@ public sealed class StorageLocationsController : ControllerBase
         [FromBody] SetStorageLocationStatusRequest request,
         CancellationToken cancellationToken)
     {
-        var location =
-            await _inventoryService.SetStorageLocationActiveStatusAsync(
-                id, request.IsActive, cancellationToken);
+        try
+        {
+            var location =
+                await _inventoryService.SetStorageLocationActiveStatusAsync(
+                    id, request.IsActive, cancellationToken);
 
-        return location is null ? NotFound() : Ok(location);
+            return location is null ? NotFound() : Ok(location);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "permission:inventory.storage-locations.delete")]
+    public async Task<IActionResult> Delete(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await _inventoryService.DeleteStorageLocationAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 }
 

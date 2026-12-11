@@ -332,16 +332,37 @@ public sealed class InventoryRepository : IInventoryRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<StorageLocation>>
+        GetStorageLocationsAsync(
+            Guid? warehouseId,
+            CancellationToken cancellationToken = default)
+    {
+        var query = _context.StorageLocations.AsNoTracking();
+
+        if (warehouseId.HasValue)
+        {
+            query = query.Where(
+                location => location.WarehouseId == warehouseId.Value);
+        }
+
+        return await query
+            .OrderBy(location => location.WarehouseId)
+            .ThenBy(location => location.Code)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<bool> StorageLocationCodeExistsAsync(
         Guid warehouseId,
         string code,
         CancellationToken cancellationToken = default)
     {
+        var normalizedCode = code.Trim().ToUpperInvariant();
+
         return await _context.StorageLocations
             .AnyAsync(
                 location =>
                     location.WarehouseId == warehouseId &&
-                    location.Code == code,
+                    location.Code == normalizedCode,
                 cancellationToken);
     }
 
@@ -354,6 +375,38 @@ public sealed class InventoryRepository : IInventoryRepository
         await _context.StorageLocations.AddAsync(
             location,
             cancellationToken);
+    }
+
+    public Task<bool> HasLocationStockBalanceAsync(
+        Guid storageLocationId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.InventoryLocationStockBalances
+            .AnyAsync(
+                balance => balance.StorageLocationId == storageLocationId,
+                cancellationToken);
+    }
+
+    public Task<bool> HasStockTransactionsForLocationAsync(
+        Guid storageLocationId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.InventoryStockTransactions
+            .AnyAsync(
+                transaction =>
+                    transaction.StorageLocationId == storageLocationId,
+                cancellationToken);
+    }
+
+    public Task DeleteStorageLocationAsync(
+        StorageLocation location,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+
+        _context.StorageLocations.Remove(location);
+
+        return Task.CompletedTask;
     }
 
     // Location stock balance methods

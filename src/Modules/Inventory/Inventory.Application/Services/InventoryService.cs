@@ -876,51 +876,63 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
     public async Task<StorageLocation> CreateStorageLocationAsync(
         CreateStorageLocationRequest request,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.WarehouseId == Guid.Empty)
         {
-            ArgumentNullException.ThrowIfNull(request);
+            throw new ArgumentException(
+                "Warehouse is required.",
+                nameof(request.WarehouseId));
+        }
 
-            var warehouse = await _repository.GetWarehouseByIdAsync(
-                request.WarehouseId,
-                cancellationToken);
+        var code = request.Code?.Trim().ToUpperInvariant()
+            ?? string.Empty;
 
-            if (warehouse is null)
-            {
-                throw new KeyNotFoundException(
-                    $"Warehouse '{request.WarehouseId}' was not found.");
-            }
+        ValidateStorageLocationCode(code);
+        ValidateStorageLocationDetails(
+            request.Name,
+            request.Description);
 
-            if (!warehouse.IsActive)
-            {
-                throw new InvalidOperationException(
-                    "Cannot create a storage location in an inactive warehouse.");
-            }
+        var warehouse = await _repository.GetWarehouseByIdAsync(
+            request.WarehouseId,
+            cancellationToken);
 
-            var code = request.Code?.Trim().ToUpperInvariant()
-                ?? string.Empty;
+        if (warehouse is null)
+        {
+            throw new KeyNotFoundException(
+                $"Warehouse '{request.WarehouseId}' was not found.");
+        }
 
-            if (await _repository.StorageLocationCodeExistsAsync(
-                    request.WarehouseId,
-                    code,
-                    cancellationToken))
-            {
-                throw new InvalidOperationException(
-                    $"Storage location code '{code}' already exists in this warehouse.");
-            }
+        if (!warehouse.IsActive)
+        {
+            throw new InvalidOperationException(
+                "Cannot create a storage location in an inactive warehouse.");
+        }
 
-            var location = new StorageLocation(
+        if (await _repository.StorageLocationCodeExistsAsync(
                 request.WarehouseId,
                 code,
-                request.Name,
-                request.Description);
-
-            await _repository.AddStorageLocationAsync(
-                location,
-                cancellationToken);
-
-            await _repository.SaveChangesAsync(cancellationToken);
-
-            return location;
+                cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Storage location code '{code}' already exists in this warehouse.");
         }
+
+        var location = new StorageLocation(
+            request.WarehouseId,
+            code,
+            request.Name,
+            request.Description);
+
+        await _repository.AddStorageLocationAsync(
+            location,
+            cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return location;
+    }
 
     public async Task<IReadOnlyCollection<StorageLocation>>
         GetStorageLocationsByWarehouseIdAsync(
@@ -942,10 +954,47 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<StorageLocation>>
+        GetStorageLocationsAsync(
+            Guid? warehouseId,
+            CancellationToken cancellationToken = default)
+    {
+        if (warehouseId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Warehouse ID is required.",
+                nameof(warehouseId));
+        }
+
+        if (warehouseId.HasValue)
+        {
+            var warehouse = await _repository.GetWarehouseByIdAsync(
+                warehouseId.Value,
+                cancellationToken);
+
+            if (warehouse is null)
+            {
+                throw new KeyNotFoundException(
+                    $"Warehouse '{warehouseId}' was not found.");
+            }
+        }
+
+        return await _repository.GetStorageLocationsAsync(
+            warehouseId,
+            cancellationToken);
+    }
+
     public Task<StorageLocation?> GetStorageLocationByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Storage location ID is required.",
+                nameof(id));
+        }
+
         return _repository.GetStorageLocationByIdAsync(
             id, cancellationToken);
     }
@@ -957,12 +1006,23 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Storage location ID is required.",
+                nameof(id));
+        }
+
         var location = await _repository.GetStorageLocationByIdAsync(
             id,
             cancellationToken);
 
         if (location is null)
             return null;
+
+        ValidateStorageLocationDetails(
+            request.Name,
+            request.Description);
 
         location.UpdateDetails(
             request.Name,
@@ -978,6 +1038,13 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         bool isActive,
         CancellationToken cancellationToken = default)
     {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Storage location ID is required.",
+                nameof(id));
+        }
+
         var location = await _repository.GetStorageLocationByIdAsync(
             id,
             cancellationToken);
@@ -986,13 +1053,78 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             return null;
 
         if (isActive)
+        {
+            var warehouse = await _repository.GetWarehouseByIdAsync(
+                location.WarehouseId,
+                cancellationToken);
+
+            if (warehouse is null)
+            {
+                throw new KeyNotFoundException(
+                    $"Warehouse '{location.WarehouseId}' was not found.");
+            }
+
+            if (!warehouse.IsActive)
+            {
+                throw new InvalidOperationException(
+                    "Cannot activate a storage location in an inactive " +
+                    "warehouse. Activate the warehouse first.");
+            }
+
             location.Activate();
+        }
         else
+        {
             location.Deactivate();
+        }
 
         await _repository.SaveChangesAsync(cancellationToken);
 
         return location;
+    }
+
+    public async Task<bool> DeleteStorageLocationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Storage location ID is required.",
+                nameof(id));
+        }
+
+        var location = await _repository.GetStorageLocationByIdAsync(
+            id,
+            cancellationToken);
+
+        if (location is null)
+            return false;
+
+        if (await _repository.HasLocationStockBalanceAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete storage location '{location.Code}' because " +
+                "it has stock balance records. Deactivate the location " +
+                "instead to preserve its stock records.");
+        }
+
+        if (await _repository.HasStockTransactionsForLocationAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Cannot delete storage location '{location.Code}' because " +
+                "it has inventory transaction history. Deactivate the " +
+                "location instead to preserve its transaction history.");
+        }
+
+        await _repository.DeleteStorageLocationAsync(
+            location, cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return true;
     }
 
     public async Task<InventoryLocationStockBalance?>
@@ -2005,6 +2137,51 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             throw new ArgumentException(
                 "Warehouse description cannot exceed 500 characters.",
                 nameof(CreateWarehouseRequest.Description));
+        }
+    }
+
+    private static void ValidateStorageLocationCode(string code)
+    {
+        if (code.Length == 0)
+        {
+            throw new ArgumentException(
+                "Storage location code is required.",
+                nameof(CreateStorageLocationRequest.Code));
+        }
+
+        if (code.Length > 30)
+        {
+            throw new ArgumentException(
+                "Storage location code cannot exceed 30 characters.",
+                nameof(CreateStorageLocationRequest.Code));
+        }
+    }
+
+    private static void ValidateStorageLocationDetails(
+        string name,
+        string? description)
+    {
+        var normalizedName = name?.Trim() ?? string.Empty;
+
+        if (normalizedName.Length == 0)
+        {
+            throw new ArgumentException(
+                "Storage location name is required.",
+                nameof(CreateStorageLocationRequest.Name));
+        }
+
+        if (normalizedName.Length > 150)
+        {
+            throw new ArgumentException(
+                "Storage location name cannot exceed 150 characters.",
+                nameof(CreateStorageLocationRequest.Name));
+        }
+
+        if (description?.Trim().Length > 500)
+        {
+            throw new ArgumentException(
+                "Storage location description cannot exceed 500 characters.",
+                nameof(CreateStorageLocationRequest.Description));
         }
     }
 

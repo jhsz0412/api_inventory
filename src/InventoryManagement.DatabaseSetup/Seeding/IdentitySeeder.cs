@@ -72,6 +72,7 @@ public static class IdentitySeeder
         "inventory.storage-locations.read",
         "inventory.storage-locations.update",
         "inventory.storage-locations.manage",
+        "inventory.storage-locations.delete",
         "inventory.units.read",
         "inventory.units.create",
         "inventory.units.update",

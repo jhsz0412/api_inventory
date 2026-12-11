@@ -126,6 +126,10 @@ public interface IInventoryService
             Guid warehouseId,
             CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<StorageLocation>> GetStorageLocationsAsync(
+        Guid? warehouseId,
+        CancellationToken cancellationToken = default);
+
     Task<StorageLocation?> GetStorageLocationByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default);
@@ -138,6 +142,10 @@ public interface IInventoryService
     Task<StorageLocation?> SetStorageLocationActiveStatusAsync(
         Guid id,
         bool isActive,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> DeleteStorageLocationAsync(
+        Guid id,
         CancellationToken cancellationToken = default);
 
     // Location stock balance methods
