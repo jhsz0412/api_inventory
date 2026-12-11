@@ -89,11 +89,97 @@ public sealed class InventoryService : IInventoryService
         return _repository.GetUnitsOfMeasureAsync(cancellationToken);
     }
 
+    public async Task<UnitOfMeasure?> GetUnitOfMeasureByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Unit of measure ID is required.",
+                nameof(id));
+
+        return await _repository.GetUnitOfMeasureByIdAsync(
+            id, cancellationToken);
+    }
+
+    public async Task<UnitOfMeasure?> UpdateUnitOfMeasureAsync(
+        Guid id,
+        UpdateUnitOfMeasureRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Unit of measure ID is required.",
+                nameof(id));
+
+        var unit = await _repository.GetUnitOfMeasureByIdAsync(
+            id, cancellationToken);
+
+        if (unit is null)
+            return null;
+
+        var name = request.Name?.Trim() ?? string.Empty;
+
+        unit.Update(name);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return unit;
+    }
+
+    public async Task<bool> DeleteUnitOfMeasureAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException(
+                "Unit of measure ID is required.",
+                nameof(id));
+
+        var unit = await _repository.GetUnitOfMeasureByIdAsync(
+            id, cancellationToken);
+
+        if (unit is null)
+            return false;
+
+        if (await _repository.IsUnitOfMeasureReferencedByItemsAsync(
+                id, cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "Cannot delete unit of measure because it is referenced " +
+                "by one or more inventory items. Remove or reassign those " +
+                "items first.");
+        }
+
+        await _repository.DeleteUnitOfMeasureAsync(
+            unit, cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+
     public async Task<InventoryItem> CreateItemAsync(
         CreateInventoryItemRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        if (request.CategoryId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Category is required.",
+                nameof(request.CategoryId));
+        }
+
+        if (request.UnitOfMeasureId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Unit of measure is required.",
+                nameof(request.UnitOfMeasureId));
+        }
 
         var code = request.ItemCode?.Trim().ToUpperInvariant()
             ?? string.Empty;

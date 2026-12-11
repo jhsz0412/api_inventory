@@ -27,6 +27,18 @@ public sealed class UnitsOfMeasureController : ControllerBase
         return Ok(units);
     }
 
+    [HttpGet("{id:guid}")]
+    [Authorize(Policy = "permission:inventory.units.read")]
+    public async Task<IActionResult> GetUnitOfMeasureById(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var unit = await _inventoryService.GetUnitOfMeasureByIdAsync(
+            id, cancellationToken);
+
+        return unit is null ? NotFound() : Ok(unit);
+    }
+
     [HttpPost]
     [Authorize(Policy = "permission:inventory.units.create")]
     public async Task<IActionResult> CreateUnitOfMeasure(
@@ -40,9 +52,52 @@ public sealed class UnitsOfMeasureController : ControllerBase
                 cancellationToken);
 
             return CreatedAtAction(
-                nameof(GetUnitsOfMeasure),
+                nameof(GetUnitOfMeasureById),
                 new { id = unit.Id },
                 unit);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPut("{id:guid}")]
+    [Authorize(Policy = "permission:inventory.units.update")]
+    public async Task<IActionResult> UpdateUnitOfMeasure(
+        Guid id,
+        [FromBody] UpdateUnitOfMeasureRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var unit = await _inventoryService.UpdateUnitOfMeasureAsync(
+                id, request, cancellationToken);
+
+            return unit is null ? NotFound() : Ok(unit);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "permission:inventory.units.delete")]
+    public async Task<IActionResult> DeleteUnitOfMeasure(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deleted = await _inventoryService.DeleteUnitOfMeasureAsync(
+                id, cancellationToken);
+
+            return deleted ? NoContent() : NotFound();
         }
         catch (InvalidOperationException ex)
         {

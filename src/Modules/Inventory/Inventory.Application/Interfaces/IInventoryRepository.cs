@@ -35,6 +35,14 @@ public interface IInventoryRepository
         string code,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsUnitOfMeasureReferencedByItemsAsync(
+        Guid unitOfMeasureId,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteUnitOfMeasureAsync(
+        UnitOfMeasure unit,
+        CancellationToken cancellationToken = default);
+
     Task<bool> ItemCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default);

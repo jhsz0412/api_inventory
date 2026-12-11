@@ -96,6 +96,27 @@ public sealed class InventoryRepository : IInventoryRepository
                 cancellationToken);
     }
 
+    public Task<bool> IsUnitOfMeasureReferencedByItemsAsync(
+        Guid unitOfMeasureId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.InventoryItems
+            .AnyAsync(
+                x => x.UnitOfMeasureId == unitOfMeasureId,
+                cancellationToken);
+    }
+
+    public Task DeleteUnitOfMeasureAsync(
+        UnitOfMeasure unit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(unit);
+
+        _context.UnitsOfMeasure.Remove(unit);
+
+        return Task.CompletedTask;
+    }
+
     public Task<bool> ItemCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default)

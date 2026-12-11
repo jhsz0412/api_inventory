@@ -17,7 +17,20 @@ public interface IInventoryService
         CreateUnitOfMeasureRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<UnitOfMeasure?> GetUnitOfMeasureByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<UnitOfMeasure>> GetUnitsOfMeasureAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<UnitOfMeasure?> UpdateUnitOfMeasureAsync(
+        Guid id,
+        UpdateUnitOfMeasureRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> DeleteUnitOfMeasureAsync(
+        Guid id,
         CancellationToken cancellationToken = default);
 
     Task<InventoryItem> CreateItemAsync(
