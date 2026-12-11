@@ -102,6 +102,22 @@ public sealed class PpmpRepository(
         await dbContext.Ppmps.AddAsync(ppmp, cancellationToken);
     }
 
+    public async Task AddItemAsync(
+        PpmpItem item,
+        CancellationToken cancellationToken = default)
+    {
+        await dbContext.PpmpItems.AddAsync(item, cancellationToken);
+    }
+
+    public async Task AddHistoryAsync(
+        PpmpApprovalHistory history,
+        CancellationToken cancellationToken = default)
+    {
+        await dbContext.PpmpApprovalHistories.AddAsync(
+            history,
+            cancellationToken);
+    }
+
     public async Task SaveChangesAsync(
         CancellationToken cancellationToken = default)
     {

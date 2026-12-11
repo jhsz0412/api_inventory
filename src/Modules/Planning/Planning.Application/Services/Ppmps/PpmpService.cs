@@ -130,12 +130,14 @@ public sealed class PpmpService(
 
         var previous = ppmp.Status.ToString();
         ppmp.UpdateDetails(code, request.Description);
-        ppmp.AddHistory(
+
+        var history = ppmp.AddHistory(
             PpmpApprovalAction.Updated,
             previous,
             ppmp.Status.ToString(),
             actorEmployeeId);
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -153,8 +155,9 @@ public sealed class PpmpService(
         await EnsureFiscalYearOpenAsync(
             ppmp.FiscalYearId, cancellationToken);
 
-        ppmp.Submit(actorEmployeeId, comments);
+        var history = ppmp.Submit(actorEmployeeId, comments);
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -201,8 +204,9 @@ public sealed class PpmpService(
                     $"of {committedBudget:0.00}.");
         }
 
-        ppmp.Approve(actorEmployeeId, comments);
+        var history = ppmp.Approve(actorEmployeeId, comments);
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -217,8 +221,9 @@ public sealed class PpmpService(
         if (ppmp is null)
             return null;
 
-        ppmp.ReturnForRevision(actorEmployeeId, comments);
+        var history = ppmp.ReturnForRevision(actorEmployeeId, comments);
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -233,8 +238,9 @@ public sealed class PpmpService(
         if (ppmp is null)
             return null;
 
-        ppmp.Reject(actorEmployeeId, comments);
+        var history = ppmp.Reject(actorEmployeeId, comments);
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -267,13 +273,16 @@ public sealed class PpmpService(
             request.EstimatedUnitCost);
 
         ppmp.AddItem(item);
-        ppmp.AddHistory(
+
+        var history = ppmp.AddHistory(
             PpmpApprovalAction.ItemAdded,
             ppmp.Status.ToString(),
             ppmp.Status.ToString(),
             actorEmployeeId,
             inventoryItem.ItemCode);
 
+        await repository.AddItemAsync(item, cancellationToken);
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -298,13 +307,14 @@ public sealed class PpmpService(
             request.PlannedQuantity,
             request.EstimatedUnitCost);
 
-        ppmp.AddHistory(
+        var history = ppmp.AddHistory(
             PpmpApprovalAction.ItemUpdated,
             ppmp.Status.ToString(),
             ppmp.Status.ToString(),
             actorEmployeeId,
             ppmpItemId.ToString());
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }
@@ -322,13 +332,15 @@ public sealed class PpmpService(
         EnsureEditable(ppmp);
 
         ppmp.RemoveItem(ppmpItemId);
-        ppmp.AddHistory(
+
+        var history = ppmp.AddHistory(
             PpmpApprovalAction.ItemRemoved,
             ppmp.Status.ToString(),
             ppmp.Status.ToString(),
             actorEmployeeId,
             ppmpItemId.ToString());
 
+        await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
         return await MapToResponseAsync(ppmp, cancellationToken);
     }

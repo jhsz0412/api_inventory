@@ -124,7 +124,9 @@ public sealed class Ppmp
         RecalculateTotalEstimatedBudget();
     }
 
-    public void Submit(Guid? actorEmployeeId = null, string? comments = null)
+    public PpmpApprovalHistory Submit(
+        Guid? actorEmployeeId = null,
+        string? comments = null)
     {
         if (Status is not (PpmpStatus.Draft or PpmpStatus.ReturnedForRevision))
             throw new InvalidOperationException(
@@ -140,7 +142,7 @@ public sealed class Ppmp
         ApprovedAtUtc = null;
         UpdatedAtUtc = DateTime.UtcNow;
 
-        AddHistory(
+        return AddHistory(
             PpmpApprovalAction.Submitted,
             previous,
             Status.ToString(),
@@ -148,7 +150,9 @@ public sealed class Ppmp
             comments);
     }
 
-    public void Approve(Guid? actorEmployeeId, string? comments = null)
+    public PpmpApprovalHistory Approve(
+        Guid? actorEmployeeId,
+        string? comments = null)
     {
         if (Status != PpmpStatus.Submitted)
             throw new InvalidOperationException(
@@ -165,7 +169,7 @@ public sealed class Ppmp
         ApprovedAtUtc = DateTime.UtcNow;
         UpdatedAtUtc = DateTime.UtcNow;
 
-        AddHistory(
+        return AddHistory(
             PpmpApprovalAction.Approved,
             PpmpStatus.Submitted.ToString(),
             Status.ToString(),
@@ -173,7 +177,9 @@ public sealed class Ppmp
             comments);
     }
 
-    public void ReturnForRevision(Guid? actorEmployeeId, string? comments = null)
+    public PpmpApprovalHistory ReturnForRevision(
+        Guid? actorEmployeeId,
+        string? comments = null)
     {
         if (Status is not (PpmpStatus.Submitted or PpmpStatus.Approved))
             throw new InvalidOperationException(
@@ -185,7 +191,7 @@ public sealed class Ppmp
         ApprovedAtUtc = null;
         UpdatedAtUtc = DateTime.UtcNow;
 
-        AddHistory(
+        return AddHistory(
             PpmpApprovalAction.ReturnedForRevision,
             previous,
             Status.ToString(),
@@ -193,7 +199,9 @@ public sealed class Ppmp
             comments);
     }
 
-    public void Reject(Guid? actorEmployeeId, string? comments = null)
+    public PpmpApprovalHistory Reject(
+        Guid? actorEmployeeId,
+        string? comments = null)
     {
         if (Status != PpmpStatus.Submitted)
             throw new InvalidOperationException(
@@ -205,7 +213,7 @@ public sealed class Ppmp
         ApprovedAtUtc = null;
         UpdatedAtUtc = DateTime.UtcNow;
 
-        AddHistory(
+        return AddHistory(
             PpmpApprovalAction.Rejected,
             previous,
             Status.ToString(),
@@ -213,20 +221,23 @@ public sealed class Ppmp
             comments);
     }
 
-    public void AddHistory(
+    public PpmpApprovalHistory AddHistory(
         PpmpApprovalAction action,
         string? previousStatus,
         string? newStatus,
         Guid? actorEmployeeId = null,
         string? comments = null)
     {
-        _approvalHistory.Add(new PpmpApprovalHistory(
+        var history = new PpmpApprovalHistory(
             Id,
             action,
             actorEmployeeId,
             previousStatus,
             newStatus,
-            comments));
+            comments);
+
+        _approvalHistory.Add(history);
+        return history;
     }
 
     public PpmpItem GetItem(Guid ppmpItemId)

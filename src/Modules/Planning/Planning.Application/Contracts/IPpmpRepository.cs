@@ -41,6 +41,14 @@ public interface IPpmpRepository
         Ppmp ppmp,
         CancellationToken cancellationToken = default);
 
+    Task AddItemAsync(
+        PpmpItem item,
+        CancellationToken cancellationToken = default);
+
+    Task AddHistoryAsync(
+        PpmpApprovalHistory history,
+        CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(
         CancellationToken cancellationToken = default);
 }
