@@ -24,6 +24,10 @@ public interface IInventoryRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<InventoryItem?> GetItemByStockNumberAsync(
+        string stockNumber,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
         CancellationToken cancellationToken = default);
 
@@ -98,6 +102,12 @@ public interface IInventoryRepository
     GetStockTransactionsByItemIdAsync(
         Guid inventoryItemId,
         CancellationToken cancellationToken = default);
+
+
+    Task<IReadOnlyCollection<InventoryStockTransaction>>
+        GetStockTransactionsByItemIdOrderedAsync(
+            Guid inventoryItemId,
+            CancellationToken cancellationToken = default);
 
 
     Task<IReadOnlyCollection<InventoryStockTransaction>>

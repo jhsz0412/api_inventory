@@ -75,6 +75,15 @@ public interface IInventoryService
             string? status,
             CancellationToken cancellationToken = default);
 
+    Task<InventoryStockCardResponse> GetStockCardAsync(
+        Guid? inventoryItemId,
+        string? stockNumber,
+        DateTime? startDate = null,
+        DateTime? endDate = null,
+        int page = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryStockBalance> ReceiveStockAsync(
         Guid inventoryItemId,
         decimal quantity,

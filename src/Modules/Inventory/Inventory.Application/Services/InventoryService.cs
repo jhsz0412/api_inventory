@@ -7,6 +7,8 @@ namespace Inventory.Application.Services;
 
 public sealed class InventoryService : IInventoryService
 {
+    private const int MaxPageSize = 100;
+
     private readonly IInventoryRepository _repository;
     private readonly IInventoryItemUsageLookup _itemUsageLookup;
 
@@ -412,6 +414,322 @@ public sealed class InventoryService : IInventoryService
                 normalizedStatus,
                 StringComparison.Ordinal))
             .ToArray();
+    }
+
+    public async Task<InventoryStockCardResponse> GetStockCardAsync(
+        Guid? inventoryItemId,
+        string? stockNumber,
+        DateTime? startDate = null,
+        DateTime? endDate = null,
+        int page = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateStockCardRequest(
+            inventoryItemId,
+            stockNumber,
+            startDate,
+            endDate,
+            page,
+            pageSize);
+
+        var item = await ResolveStockCardItemAsync(
+            inventoryItemId,
+            stockNumber,
+            cancellationToken);
+
+        var unit = await _repository.GetUnitOfMeasureByIdAsync(
+            item.UnitOfMeasureId,
+            cancellationToken);
+
+        var itemResponse = new InventoryStockCardItemResponse(
+            item.StockNumber,
+            item.ItemCode,
+            item.Name,
+            item.Description,
+            unit?.Name,
+            item.ReorderLevel);
+
+        var transactions =
+            await _repository.GetStockTransactionsByItemIdOrderedAsync(
+                item.Id,
+                cancellationToken);
+
+        // Walk every transaction of the item in chronological order so the
+        // running balance is correct even when date filtering excludes
+        // earlier or later transactions.
+        var movements = new List<InventoryStockCardMovementResponse>();
+        decimal runningBalance = 0m;
+
+        var transferReferences = GetInternalTransferReferenceNumbers(
+            transactions);
+
+        var emittedTransferReferences = new HashSet<string>();
+
+        foreach (var transaction in transactions)
+        {
+            if (transaction.ReferenceNumber is not null &&
+                transferReferences.Contains(transaction.ReferenceNumber))
+            {
+                // Internal transfers net to zero on the item total, so
+                // they are shown as a single transfer movement and do
+                // not change the running balance.
+                if (emittedTransferReferences.Add(transaction.ReferenceNumber))
+                {
+                    if (IsTransactionInRange(transaction, startDate, endDate))
+                    {
+                        movements.Add(
+                            CreateTransferMovement(
+                                transaction,
+                                runningBalance));
+                    }
+                }
+
+                continue;
+            }
+
+            runningBalance += GetSignedDelta(transaction);
+
+            if (!IsTransactionInRange(transaction, startDate, endDate))
+            {
+                continue;
+            }
+
+            movements.Add(
+                CreateStockCardMovement(transaction, runningBalance));
+        }
+
+        var totalCount = movements.Count;
+        var skip = (page - 1) * pageSize;
+
+        return new InventoryStockCardResponse(
+            itemResponse,
+            page,
+            pageSize,
+            totalCount,
+            movements
+                .Skip(skip)
+                .Take(pageSize)
+                .ToArray());
+    }
+
+    private static void ValidateStockCardRequest(
+        Guid? inventoryItemId,
+        string? stockNumber,
+        DateTime? startDate,
+        DateTime? endDate,
+        int page,
+        int pageSize)
+    {
+        if (inventoryItemId.HasValue && stockNumber is not null)
+        {
+            throw new ArgumentException(
+                "Provide either 'stockNumber' or 'inventoryItemId', not both.");
+        }
+
+        if (!inventoryItemId.HasValue && string.IsNullOrWhiteSpace(stockNumber))
+        {
+            throw new ArgumentException(
+                "An inventory item identifier is required. " +
+                "Provide either 'stockNumber' or 'inventoryItemId'.");
+        }
+
+        if (page < 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(page),
+                "Page must be at least 1.");
+        }
+
+        if (pageSize is < 1 or > MaxPageSize)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(pageSize),
+                $"Page size must be between 1 and {MaxPageSize}.");
+        }
+
+        if (startDate.HasValue &&
+            endDate.HasValue &&
+            startDate.Value.Date > endDate.Value.Date)
+        {
+            throw new ArgumentException(
+                "startDate must be less than or equal to endDate.");
+        }
+    }
+
+    private async Task<InventoryItem> ResolveStockCardItemAsync(
+        Guid? inventoryItemId,
+        string? stockNumber,
+        CancellationToken cancellationToken)
+    {
+        if (inventoryItemId.HasValue)
+        {
+            var item = await _repository.GetItemByIdAsync(
+                inventoryItemId.Value,
+                cancellationToken);
+
+            if (item is null)
+            {
+                throw new KeyNotFoundException(
+                    $"Inventory item '{inventoryItemId}' was not found.");
+            }
+
+            return item;
+        }
+
+        var normalizedStockNumber = stockNumber!.Trim();
+
+        var itemByStockNumber = await _repository.GetItemByStockNumberAsync(
+            normalizedStockNumber,
+            cancellationToken);
+
+        if (itemByStockNumber is null)
+        {
+            throw new KeyNotFoundException(
+                $"Inventory item with stock number " +
+                $"'{normalizedStockNumber}' was not found.");
+        }
+
+        return itemByStockNumber;
+    }
+
+    private static decimal GetSignedDelta(InventoryStockTransaction transaction)
+    {
+        return transaction.TransactionType switch
+        {
+            InventoryStockTransactionType.StockIn => transaction.Quantity,
+            InventoryStockTransactionType.StockOut => -transaction.Quantity,
+            InventoryStockTransactionType.Adjustment =>
+                transaction.QuantityAfter - transaction.QuantityBefore,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(transaction),
+                $"Unsupported transaction type '{transaction.TransactionType}'.")
+        };
+    }
+
+    private static InventoryStockCardMovementResponse CreateStockCardMovement(
+        InventoryStockTransaction transaction,
+        decimal runningBalance)
+    {
+        var receiptQuantity =
+            transaction.TransactionType == InventoryStockTransactionType.StockIn
+                ? transaction.Quantity
+                : 0m;
+
+        var issuanceQuantity =
+            transaction.TransactionType == InventoryStockTransactionType.StockOut
+                ? transaction.Quantity
+                : 0m;
+
+        var adjustmentQuantity =
+            transaction.TransactionType == InventoryStockTransactionType.Adjustment
+                ? transaction.QuantityAfter - transaction.QuantityBefore
+                : 0m;
+
+        return new InventoryStockCardMovementResponse(
+            transaction.CreatedAtUtc,
+            transaction.ReferenceNumber,
+            transaction.TransactionType.ToString(),
+            null,
+            receiptQuantity,
+            issuanceQuantity,
+            adjustmentQuantity,
+            runningBalance,
+            transaction.Remarks);
+    }
+
+    private static InventoryStockCardMovementResponse CreateTransferMovement(
+        InventoryStockTransaction transaction,
+        decimal runningBalance)
+    {
+        return new InventoryStockCardMovementResponse(
+            transaction.CreatedAtUtc,
+            transaction.ReferenceNumber,
+            "Transfer",
+            null,
+            0m,
+            0m,
+            0m,
+            runningBalance,
+            null);
+    }
+
+    private static bool IsTransactionInRange(
+        InventoryStockTransaction transaction,
+        DateTime? startDate,
+        DateTime? endDate)
+    {
+        var transactionDate = transaction.CreatedAtUtc.Date;
+
+        return (!startDate.HasValue ||
+                transactionDate >= startDate.Value.Date) &&
+            (endDate is null ||
+                transactionDate <= endDate.Value.Date);
+    }
+
+    private static HashSet<string> GetInternalTransferReferenceNumbers(
+        IReadOnlyCollection<InventoryStockTransaction> transactions)
+    {
+        var byReference = new Dictionary<string, List<InventoryStockTransaction>>();
+
+        foreach (var transaction in transactions)
+        {
+            if (transaction.ReferenceNumber is null)
+            {
+                continue;
+            }
+
+            if (!byReference.TryGetValue(
+                    transaction.ReferenceNumber,
+                    out var group))
+            {
+                group = new List<InventoryStockTransaction>();
+                byReference.Add(transaction.ReferenceNumber, group);
+            }
+
+            group.Add(transaction);
+        }
+
+        var transferReferences = new HashSet<string>();
+
+        foreach (var group in byReference.Values)
+        {
+            var hasStockOut = group.Any(transaction =>
+                transaction.TransactionType ==
+                InventoryStockTransactionType.StockOut);
+
+            var hasStockIn = group.Any(transaction =>
+                transaction.TransactionType ==
+                InventoryStockTransactionType.StockIn);
+
+            if (!hasStockOut || !hasStockIn)
+            {
+                continue;
+            }
+
+            // Internal transfers are bound to source and destination
+            // storage locations, so every transaction must have a
+            // storage location and the locations must differ.
+            if (group.Any(transaction =>
+                    transaction.StorageLocationId is null))
+            {
+                continue;
+            }
+
+            var distinctLocations = group
+                .Select(transaction => transaction.StorageLocationId!.Value)
+                .Distinct()
+                .Count();
+
+            if (distinctLocations != 2)
+            {
+                continue;
+            }
+
+            transferReferences.Add(group[0].ReferenceNumber!);
+        }
+
+        return transferReferences;
     }
 
     public async Task<InventoryStockBalance> ReceiveStockAsync(

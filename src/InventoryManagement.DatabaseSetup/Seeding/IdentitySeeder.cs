@@ -71,6 +71,7 @@ public static class IdentitySeeder
         "inventory.stock.receive",
         "inventory.stock.issue",
         "inventory.stock.adjust",
+        "inventory.stock-card.read",
         "inventory.storage-locations.create",
         "inventory.storage-locations.read",
         "inventory.storage-locations.update",

@@ -68,6 +68,17 @@ public sealed class InventoryRepository : IInventoryRepository
                 cancellationToken);
     }
 
+    public async Task<InventoryItem?> GetItemByStockNumberAsync(
+        string stockNumber,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.InventoryItems
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.StockNumber == stockNumber,
+                cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<InventoryItem>>
         GetItemsAsync(
             CancellationToken cancellationToken = default)
@@ -358,6 +369,21 @@ public sealed class InventoryRepository : IInventoryRepository
             .AsNoTracking()
             .Where(x => x.InventoryItemId == inventoryItemId)
             .OrderByDescending(x => x.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<InventoryStockTransaction>>
+        GetStockTransactionsByItemIdOrderedAsync(
+            Guid inventoryItemId,
+            CancellationToken cancellationToken = default)
+    {
+        // Chronological order with a deterministic tie-break so running
+        // balances can be computed consistently.
+        return await _context.InventoryStockTransactions
+            .AsNoTracking()
+            .Where(x => x.InventoryItemId == inventoryItemId)
+            .OrderBy(x => x.CreatedAtUtc)
+            .ThenBy(x => x.Id)
             .ToListAsync(cancellationToken);
     }
 
