@@ -32,6 +32,10 @@ public interface IReportingRepository
         DeliveryReportRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<MonthlyRsmiReport> GetMonthlyRsmiReportAsync(
+        MonthlyRsmiReportRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryOverviewSummary> GetInventoryOverviewSummaryAsync(
     CancellationToken cancellationToken = default);
 

@@ -90,6 +90,8 @@ public static class IdentitySeeder
         "inventory.warehouses.update",
         "inventory.warehouses.delete",
 
+        "reports.rsmi.read",
+
         "deliveries.read",
         "deliveries.create",
         "deliveries.update",

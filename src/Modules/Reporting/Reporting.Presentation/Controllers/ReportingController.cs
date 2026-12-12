@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Reporting.Application.DTOs;
 using Reporting.Application.Interfaces;
 using Reporting.Domain.Entities;
@@ -107,6 +108,41 @@ public sealed class ReportingController : ControllerBase
             cancellationToken);
 
         return Ok(report);
+    }
+
+    [HttpGet("monthly-rsmi")]
+    [Authorize(Policy = "permission:reports.rsmi.read")]
+    [ProducesResponseType(
+        typeof(MonthlyRsmiReport),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetMonthlyRsmiReport(
+        [FromQuery] int year,
+        [FromQuery] int month,
+        [FromQuery] string? entityName,
+        [FromQuery] string? fundCluster,
+        CancellationToken cancellationToken)
+    {
+        var request = new MonthlyRsmiReportRequest
+        {
+            Year = year,
+            Month = month,
+            EntityName = entityName,
+            FundCluster = fundCluster
+        };
+
+        try
+        {
+            var report = await _reportingService.GetMonthlyRsmiReportAsync(
+                request,
+                cancellationToken);
+
+            return Ok(report);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { error = exception.Message });
+        }
     }
 
     [HttpGet("inventory-summary")]
