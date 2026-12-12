@@ -11,10 +11,14 @@ namespace Requisitions.Presentation.Controllers;
 public sealed class RequisitionsController : ControllerBase
 {
     private readonly IRequisitionService _service;
+    private readonly IRequisitionIssuanceService _issuanceService;
 
-    public RequisitionsController(IRequisitionService service)
+    public RequisitionsController(
+        IRequisitionService service,
+        IRequisitionIssuanceService issuanceService)
     {
         _service = service;
+        _issuanceService = issuanceService;
     }
 
     [HttpPost]
@@ -303,6 +307,20 @@ public sealed class RequisitionsController : ControllerBase
     {
         try
         {
+            // Once a warehouse issuance document exists, the legacy aggregate
+            // fulfillment path must not deduct the same requisition again.
+            if (await _issuanceService.HasIssuedDocumentAsync(
+                    id,
+                    cancellationToken))
+            {
+                return BadRequest(new
+                {
+                    message = "This requisition has already been issued through " +
+                              "a warehouse issuance document. Direct fulfillment " +
+                              "is no longer allowed."
+                });
+            }
+
             var requisition = await _service.FulfillAsync(
                 id,
                 cancellationToken);
@@ -322,6 +340,69 @@ public sealed class RequisitionsController : ControllerBase
                 message = exception.Message
             });
         }
+    }
+
+    [HttpPost("{id:guid}/issuances")]
+    [Authorize(Policy = "permission:requisitions.issue")]
+    [ProducesResponseType(
+        typeof(RequisitionIssuanceDetailResponse),
+        StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RequisitionIssuanceDetailResponse>>
+        CreateIssuance(
+            Guid id,
+            [FromBody] CreateRequisitionIssuanceRequest request,
+            CancellationToken cancellationToken)
+    {
+        var issuedByEmployeeId = GetEmployeeId();
+
+        if (issuedByEmployeeId is null)
+            return Unauthorized();
+
+        try
+        {
+            var issuance = await _issuanceService.CreateAsync(
+                id,
+                request,
+                issuedByEmployeeId.Value,
+                cancellationToken);
+
+            return CreatedAtAction(
+                nameof(IssuancesController.GetById),
+                new { issuanceId = issuance.Id },
+                issuance);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("{id:guid}/issuances")]
+    [Authorize(Policy = "permission:requisitions.issuances.read")]
+    [ProducesResponseType(
+        typeof(IReadOnlyCollection<RequisitionIssuanceResponse>),
+        StatusCodes.Status200OK)]
+    public async Task<
+        ActionResult<IReadOnlyCollection<RequisitionIssuanceResponse>>>
+        GetIssuances(
+            Guid id,
+            CancellationToken cancellationToken)
+    {
+        var issuances = await _issuanceService.GetByRequisitionIdAsync(
+            id,
+            cancellationToken);
+
+        return Ok(issuances);
     }
 
     private Guid? GetEmployeeId()

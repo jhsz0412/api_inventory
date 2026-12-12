@@ -52,7 +52,8 @@ public class RequisitionsControllerTests
 
     private static RequisitionsController CreateController(
         IRequisitionService service,
-        Guid? employeeId)
+        Guid? employeeId,
+        IRequisitionIssuanceService? issuanceService = null)
     {
         Claim[] claims = employeeId.HasValue
             ? [new Claim("employeeId", employeeId.Value.ToString())]
@@ -61,13 +62,71 @@ public class RequisitionsControllerTests
         var identity = new ClaimsIdentity(claims, "TestAuth");
         var principal = new ClaimsPrincipal(identity);
 
-        return new RequisitionsController(service)
+        return new RequisitionsController(
+            service,
+            issuanceService ?? new FakeRequisitionIssuanceService())
         {
             ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext { User = principal }
             }
         };
+    }
+
+    [Fact]
+    public async Task Fulfill_RejectsWhenWarehouseIssuanceAlreadyExists()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService();
+        var issuanceService = new FakeRequisitionIssuanceService
+        {
+            HasIssuedDocument = true
+        };
+        var controller = CreateController(
+            service,
+            Guid.NewGuid(),
+            issuanceService);
+
+        // Act
+        var result = await controller.Fulfill(
+            Guid.NewGuid(),
+            CancellationToken.None);
+
+        // Assert
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        var message = Assert.IsType<string>(
+            badRequest.Value!.GetType().GetProperty("message")!.GetValue(
+                badRequest.Value));
+        Assert.Contains("already been issued", message);
+    }
+
+    private sealed class FakeRequisitionIssuanceService
+        : IRequisitionIssuanceService
+    {
+        public bool HasIssuedDocument { get; set; }
+
+        public Task<RequisitionIssuanceDetailResponse> CreateAsync(
+            Guid requisitionId,
+            CreateRequisitionIssuanceRequest request,
+            Guid issuedByEmployeeId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyCollection<RequisitionIssuanceResponse>>
+            GetByRequisitionIdAsync(
+                Guid requisitionId,
+                CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionIssuanceDetailResponse?> GetByIdAsync(
+            Guid issuanceId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> HasIssuedDocumentAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(HasIssuedDocument);
     }
 
     private sealed class CapturingRequisitionService : IRequisitionService

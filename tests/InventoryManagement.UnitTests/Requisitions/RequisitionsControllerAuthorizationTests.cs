@@ -11,6 +11,8 @@ public class RequisitionsControllerAuthorizationTests
     [InlineData(nameof(RequisitionsController.GetById), "requisitions.read")]
     [InlineData(nameof(RequisitionsController.Create), "requisitions.create")]
     [InlineData(nameof(RequisitionsController.UpdateReceivedBy), "requisitions.update")]
+    [InlineData(nameof(RequisitionsController.CreateIssuance), "requisitions.issue")]
+    [InlineData(nameof(RequisitionsController.GetIssuances), "requisitions.issuances.read")]
     public void Actions_RequireExpectedPermissionPolicy(
         string actionName,
         string permission)

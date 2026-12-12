@@ -196,6 +196,14 @@ builder.Services.AddScoped<
     RequisitionInventoryService>();
 
 builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionIssuanceInventoryService,
+    RequisitionIssuanceInventoryService>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionIssuanceUnitOfWork,
+    RequisitionIssuanceUnitOfWork>();
+
+builder.Services.AddScoped<
     IRequisitionPpmpService,
     RequisitionPpmpService>();
 

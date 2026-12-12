@@ -9,13 +9,16 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
 {
     private readonly IDeliveryService _deliveryService;
     private readonly IRequisitionService _requisitionService;
+    private readonly IRequisitionIssuanceService _requisitionIssuanceService;
 
     public DeliveryDispatchService(
         IDeliveryService deliveryService,
-        IRequisitionService requisitionService)
+        IRequisitionService requisitionService,
+        IRequisitionIssuanceService requisitionIssuanceService)
     {
         _deliveryService = deliveryService;
         _requisitionService = requisitionService;
+        _requisitionIssuanceService = requisitionIssuanceService;
     }
 
     public async Task<DeliveryResponse> DispatchAsync(
@@ -23,6 +26,24 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
         Guid dispatchedByEmployeeId,
         CancellationToken cancellationToken = default)
     {
+        var existingDelivery = await _deliveryService.GetByIdAsync(
+            deliveryId,
+            cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Delivery '{deliveryId}' was not found.");
+
+        // A warehouse issuance already deducted the requisition stock. The
+        // delivery dispatch path must not deduct it a second time.
+        if (await _requisitionIssuanceService.HasIssuedDocumentAsync(
+                existingDelivery.RequisitionId,
+                cancellationToken))
+        {
+            throw new InvalidOperationException(
+                $"Requisition '{existingDelivery.RequisitionId}' has already " +
+                "been issued through a warehouse issuance document. " +
+                "Dispatching this delivery would deduct stock twice.");
+        }
+
         var delivery = await _deliveryService.DispatchAsync(
             deliveryId,
             dispatchedByEmployeeId,

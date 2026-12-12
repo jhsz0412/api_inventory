@@ -74,6 +74,128 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                     b.ToTable("Requisitions", (string)null);
                 });
 
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuance", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("IssuanceNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("IssuedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("IssuedByEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("RequisitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IssuanceNumber")
+                        .IsUnique();
+
+                    b.HasIndex("IssuedByEmployeeId");
+
+                    b.HasIndex("RequisitionId")
+                        .HasDatabaseName("IX_RequisitionIssuances_RequisitionId");
+
+                    b.HasIndex(new[] { "RequisitionId" }, "UX_RequisitionIssuances_RequisitionId_Issued")
+                        .IsUnique()
+                        .HasFilter("[Status] = 'Issued'");
+
+                    b.ToTable("RequisitionIssuances", (string)null);
+                });
+
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuanceItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("InventoryItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("IssuanceDocumentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("QuantityIssued")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<Guid>("RequisitionItemId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("StorageLocationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InventoryItemId");
+
+                    b.HasIndex("RequisitionItemId");
+
+                    b.HasIndex("StorageLocationId");
+
+                    b.HasIndex("IssuanceDocumentId", "RequisitionItemId")
+                        .IsUnique();
+
+                    b.HasIndex("IssuanceDocumentId", "InventoryItemId", "StorageLocationId")
+                        .IsUnique();
+
+                    b.ToTable("RequisitionIssuanceItems", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RequisitionIssuanceItems_QuantityIssued", "[QuantityIssued] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuanceNumberSequence", b =>
+                {
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LastNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Year", "Month");
+
+                    b.ToTable("RequisitionIssuanceNumberSequences", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RequisitionIssuanceNumberSequences_Month", "[Month] >= 1 AND [Month] <= 12");
+                        });
+                });
+
             modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -146,6 +268,30 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuance", b =>
+                {
+                    b.HasOne("Requisitions.Domain.Entities.Requisition", null)
+                        .WithMany()
+                        .HasForeignKey("RequisitionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuanceItem", b =>
+                {
+                    b.HasOne("Requisitions.Domain.Entities.RequisitionIssuance", null)
+                        .WithMany("Items")
+                        .HasForeignKey("IssuanceDocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Requisitions.Domain.Entities.RequisitionItem", null)
+                        .WithMany()
+                        .HasForeignKey("RequisitionItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionItem", b =>
                 {
                     b.HasOne("Requisitions.Domain.Entities.Requisition", null)
@@ -156,6 +302,11 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Requisitions.Domain.Entities.Requisition", b =>
+                {
+                    b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Requisitions.Domain.Entities.RequisitionIssuance", b =>
                 {
                     b.Navigation("Items");
                 });

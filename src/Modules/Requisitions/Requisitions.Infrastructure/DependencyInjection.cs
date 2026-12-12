@@ -26,6 +26,14 @@ public static class DependencyInjection
 
         services.AddScoped<IRequisitionService, RequisitionService>();
 
+        services.AddScoped<
+            IRequisitionIssuanceRepository,
+            RequisitionIssuanceRepository>();
+
+        services.AddScoped<
+            IRequisitionIssuanceService,
+            RequisitionIssuanceService>();
+
         return services;
     }
 }

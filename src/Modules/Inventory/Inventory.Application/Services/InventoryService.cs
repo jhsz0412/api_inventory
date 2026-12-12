@@ -1314,9 +1314,27 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 cancellationToken);
         }
 
+        // The aggregate balance is the total quantity across all storage
+        // locations. It is updated in the same save operation as the
+        // location balance so the two views cannot diverge for new receipts.
+        var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
+            request.InventoryItemId,
+            cancellationToken);
+
+        if (aggregateBalance is null)
+        {
+            aggregateBalance = new InventoryStockBalance(
+                request.InventoryItemId);
+
+            await _repository.AddStockBalanceAsync(
+                aggregateBalance,
+                cancellationToken);
+        }
+
         var quantityBefore = balance.QuantityOnHand;
 
         balance.IncreaseStock(request.Quantity);
+        aggregateBalance.IncreaseStock(request.Quantity);
 
         var transaction = new InventoryStockTransaction(
             request.InventoryItemId,
@@ -1386,9 +1404,26 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                     $"Insufficient stock at this location. Requested: {request.Quantity}, " +
                     $"Available: {balance.QuantityOnHand}.");
 
+            // The aggregate balance must also cover the issue. This protects
+            // against the aggregate going negative when location and aggregate
+            // balances are out of step.
+            var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
+                request.InventoryItemId,
+                cancellationToken);
+
+            if (aggregateBalance is null ||
+                aggregateBalance.QuantityOnHand < request.Quantity)
+            {
+                throw new InvalidOperationException(
+                    $"Insufficient aggregate stock for inventory item " +
+                    $"'{request.InventoryItemId}'. Requested: {request.Quantity}, " +
+                    $"Available: {aggregateBalance?.QuantityOnHand ?? 0m}.");
+            }
+
             var quantityBefore = balance.QuantityOnHand;
 
             balance.DecreaseStock(request.Quantity);
+            aggregateBalance.DecreaseStock(request.Quantity);
 
             var transaction = new InventoryStockTransaction(
                 request.InventoryItemId,
@@ -1674,12 +1709,53 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 throw new InvalidOperationException(
                     "The new quantity is the same as the current quantity.");
 
+            var adjustmentDelta = request.NewQuantity - quantityBefore;
+
+            // The aggregate balance follows the same adjustment difference as
+            // the location balance. It is loaded and validated before either
+            // balance is changed so an invalid adjustment leaves both intact.
+            var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
+                request.InventoryItemId,
+                cancellationToken);
+
+            if (adjustmentDelta > 0m)
+            {
+                if (aggregateBalance is null)
+                {
+                    aggregateBalance = new InventoryStockBalance(
+                        request.InventoryItemId);
+
+                    await _repository.AddStockBalanceAsync(
+                        aggregateBalance,
+                        cancellationToken);
+                }
+
+                aggregateBalance.IncreaseStock(adjustmentDelta);
+            }
+            else
+            {
+                var decreaseQuantity = Math.Abs(adjustmentDelta);
+
+                if (aggregateBalance is null ||
+                    aggregateBalance.QuantityOnHand < decreaseQuantity)
+                {
+                    throw new InvalidOperationException(
+                        $"Adjusting the location balance would make aggregate " +
+                        $"stock negative for inventory item " +
+                        $"'{request.InventoryItemId}'. Current aggregate: " +
+                        $"{aggregateBalance?.QuantityOnHand ?? 0m}, " +
+                        $"reduction: {decreaseQuantity}.");
+                }
+
+                aggregateBalance.DecreaseStock(decreaseQuantity);
+            }
+
             balance.AdjustStock(request.NewQuantity);
 
             var transaction = new InventoryStockTransaction(
                 request.InventoryItemId,
                 InventoryStockTransactionType.Adjustment,
-                Math.Abs(request.NewQuantity - quantityBefore),
+                Math.Abs(adjustmentDelta),
                 quantityBefore,
                 request.NewQuantity,
                 null,
@@ -1833,6 +1909,47 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             balances.Add(
                 (item.InventoryItemId, item.StorageLocationId),
                 balance);
+        }
+
+        // Validate aggregate balances once per inventory item. A batch may
+        // issue the same item from several locations, so the aggregate must
+        // cover the total quantity, not each line independently.
+        var aggregateQuantities = groupedRequests
+            .GroupBy(item => item.InventoryItemId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Sum(item => item.Quantity));
+
+        var aggregateBalances =
+            new Dictionary<Guid, InventoryStockBalance>();
+
+        foreach (var aggregateRequest in aggregateQuantities)
+        {
+            var aggregateBalance =
+                await _repository.GetStockBalanceByItemIdAsync(
+                    aggregateRequest.Key,
+                    cancellationToken);
+
+            if (aggregateBalance is null ||
+                aggregateBalance.QuantityOnHand < aggregateRequest.Value)
+            {
+                throw new InvalidOperationException(
+                    $"Insufficient aggregate stock for inventory item " +
+                    $"'{aggregateRequest.Key}'. Requested: " +
+                    $"{aggregateRequest.Value}, Available: " +
+                    $"{aggregateBalance?.QuantityOnHand ?? 0m}.");
+            }
+
+            aggregateBalances.Add(
+                aggregateRequest.Key,
+                aggregateBalance);
+        }
+
+        // Apply the aggregate deductions once per inventory item.
+        foreach (var aggregateRequest in aggregateQuantities)
+        {
+            aggregateBalances[aggregateRequest.Key]
+                .DecreaseStock(aggregateRequest.Value);
         }
 
         // Apply the deductions and create the corresponding stock transactions.

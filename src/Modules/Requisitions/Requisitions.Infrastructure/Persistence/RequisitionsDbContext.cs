@@ -20,6 +20,16 @@ public sealed class RequisitionsDbContext : DbContext
     public DbSet<RequisitionNumberSequence> RequisitionNumberSequences =>
         Set<RequisitionNumberSequence>();
 
+    public DbSet<RequisitionIssuance> RequisitionIssuances =>
+        Set<RequisitionIssuance>();
+
+    public DbSet<RequisitionIssuanceItem> RequisitionIssuanceItems =>
+        Set<RequisitionIssuanceItem>();
+
+    public DbSet<RequisitionIssuanceNumberSequence>
+        RequisitionIssuanceNumberSequences =>
+        Set<RequisitionIssuanceNumberSequence>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
