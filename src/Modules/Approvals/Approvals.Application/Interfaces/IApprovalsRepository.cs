@@ -21,6 +21,11 @@ public interface IApprovalsRepository
         Guid requisitionId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<RequisitionApproval>>
+        GetApprovalsByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<ApprovalAuditLog>> GetAuditLogsByRequisitionIdAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default);

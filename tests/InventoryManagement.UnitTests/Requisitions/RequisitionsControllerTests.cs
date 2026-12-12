@@ -1,0 +1,160 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Requisitions.Application.DTOs;
+using Requisitions.Application.Interfaces;
+using Requisitions.Presentation.Controllers;
+
+namespace InventoryManagement.UnitTests.Requisitions;
+
+public class RequisitionsControllerTests
+{
+    [Fact]
+    public async Task Create_UsesEmployeeIdFromAuthenticatedUser()
+    {
+        // Arrange
+        var authenticatedEmployeeId = Guid.NewGuid();
+        var service = new CapturingRequisitionService();
+        var controller = CreateController(service, authenticatedEmployeeId);
+
+        var request = new CreateRequisitionRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Office supplies");
+
+        // Act
+        var result = await controller.Create(request, CancellationToken.None);
+
+        // Assert
+        Assert.IsType<CreatedAtActionResult>(result.Result);
+        Assert.Equal(authenticatedEmployeeId, service.CapturedRequesterId);
+    }
+
+    [Fact]
+    public async Task Create_ReturnsUnauthorizedWithoutEmployeeClaim()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService();
+        var controller = CreateController(service, employeeId: null);
+
+        var request = new CreateRequisitionRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Office supplies");
+
+        // Act
+        var result = await controller.Create(request, CancellationToken.None);
+
+        // Assert
+        Assert.IsType<UnauthorizedResult>(result.Result);
+        Assert.Null(service.CapturedRequesterId);
+    }
+
+    private static RequisitionsController CreateController(
+        IRequisitionService service,
+        Guid? employeeId)
+    {
+        Claim[] claims = employeeId.HasValue
+            ? [new Claim("employeeId", employeeId.Value.ToString())]
+            : [];
+
+        var identity = new ClaimsIdentity(claims, "TestAuth");
+        var principal = new ClaimsPrincipal(identity);
+
+        return new RequisitionsController(service)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = principal }
+            }
+        };
+    }
+
+    private sealed class CapturingRequisitionService : IRequisitionService
+    {
+        public Guid? CapturedRequesterId { get; private set; }
+
+        public Task<RequisitionResponse> CreateAsync(
+            CreateRequisitionRequest request,
+            Guid requestedByEmployeeId,
+            CancellationToken cancellationToken = default)
+        {
+            CapturedRequesterId = requestedByEmployeeId;
+
+            return Task.FromResult(new RequisitionResponse(
+                Guid.NewGuid(),
+                "CS-26-12-001",
+                requestedByEmployeeId,
+                request.DepartmentId,
+                request.FiscalYearId,
+                DateTime.UtcNow,
+                request.Purpose,
+                "Draft",
+                []));
+        }
+
+        public Task<RequisitionResponse?> ChangeReceivedByAsync(
+            Guid requisitionId,
+            UpdateRequisitionReceivedByRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> GetByIdAsync(
+            Guid id,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> AddItemAsync(
+            Guid requisitionId,
+            AddRequisitionItemRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> UpdateItemAsync(
+            Guid requisitionId,
+            Guid requisitionItemId,
+            UpdateRequisitionItemRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> RemoveItemAsync(
+            Guid requisitionId,
+            Guid requisitionItemId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> SubmitAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> ApproveAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> RejectAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> CancelAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> FulfillAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> MarkFulfilledAfterDeliveryAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+}

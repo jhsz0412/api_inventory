@@ -2,6 +2,12 @@
 
 public sealed class RequisitionNumberSequence
 {
+    /// <summary>
+    /// The monthly RIS sequence supports three digits. Requests beyond this
+    /// limit must fail instead of producing a number with another format.
+    /// </summary>
+    public const int MaximumMonthlyNumber = 999;
+
     public int Year { get; private set; }
 
     public int Month { get; private set; }
@@ -27,11 +33,33 @@ public sealed class RequisitionNumberSequence
 
     public int GetNextNumber()
     {
-        if (LastNumber == int.MaxValue)
+        if (LastNumber >= MaximumMonthlyNumber)
             throw new InvalidOperationException(
-                "The monthly requisition number sequence is exhausted.");
+                $"The monthly RIS sequence has reached its maximum of " +
+                $"{MaximumMonthlyNumber} numbers for {Year:D4}-{Month:D2}. " +
+                "No further RIS numbers can be generated for this month.");
 
         LastNumber++;
         return LastNumber;
+    }
+
+    /// <summary>
+    /// Builds the official RIS document number: CS-YY-MM-###.
+    /// </summary>
+    public static string FormatNumber(int year, int month, int sequence)
+    {
+        if (year < 1 || year > 9999)
+            throw new ArgumentOutOfRangeException(nameof(year));
+
+        if (month < 1 || month > 12)
+            throw new ArgumentOutOfRangeException(nameof(month));
+
+        if (sequence < 1 || sequence > MaximumMonthlyNumber)
+            throw new ArgumentOutOfRangeException(
+                nameof(sequence),
+                $"The monthly RIS sequence must be between 1 and " +
+                $"{MaximumMonthlyNumber}.");
+
+        return $"CS-{year % 100:D2}-{month:D2}-{sequence:D3}";
     }
 }

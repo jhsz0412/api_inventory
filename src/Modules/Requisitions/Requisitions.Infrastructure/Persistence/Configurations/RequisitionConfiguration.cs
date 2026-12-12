@@ -23,6 +23,14 @@ public sealed class RequisitionConfiguration
         builder.Property(x => x.RequestedByEmployeeId)
             .IsRequired();
 
+        // Nullable so every historical requisition remains valid. The
+        // designated receiver is validated against Organization whenever it is
+        // supplied; the module deliberately does not model a navigation to
+        // another module's entity.
+        builder.Property(x => x.ReceivedByEmployeeId);
+
+        builder.HasIndex(x => x.ReceivedByEmployeeId);
+
         builder.Property(x => x.DepartmentId)
             .IsRequired();
 

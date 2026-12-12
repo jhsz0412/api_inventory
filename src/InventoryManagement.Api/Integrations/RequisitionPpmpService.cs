@@ -8,7 +8,8 @@ namespace InventoryManagement.Api.Integrations;
 /// Requisitions module. Requisitions never references Planning directly.
 /// </summary>
 public sealed class RequisitionPpmpService(
-    IPpmpService ppmpService) : IRequisitionPpmpService
+    IPpmpService ppmpService,
+    IFiscalYearService fiscalYearService) : IRequisitionPpmpService
 {
     public Task<bool?> IsFiscalYearOpenAsync(
         Guid fiscalYearId,
@@ -44,5 +45,29 @@ public sealed class RequisitionPpmpService(
                 item.ApprovedBudget,
                 item.ReservedBudget,
                 item.FulfilledBudget);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, RequisitionFiscalYearInfo>>
+        GetFiscalYearsAsync(
+            IReadOnlyCollection<Guid> fiscalYearIds,
+            CancellationToken cancellationToken = default)
+    {
+        if (fiscalYearIds.Count == 0)
+            return new Dictionary<Guid, RequisitionFiscalYearInfo>();
+
+        var requestedIds = fiscalYearIds.ToHashSet();
+
+        var fiscalYears = await fiscalYearService.GetAllAsync(
+            cancellationToken);
+
+        return fiscalYears
+            .Where(fiscalYear => requestedIds.Contains(fiscalYear.Id))
+            .ToDictionary(
+                fiscalYear => fiscalYear.Id,
+                fiscalYear => new RequisitionFiscalYearInfo(
+                    fiscalYear.Id,
+                    fiscalYear.Code,
+                    fiscalYear.Name,
+                    fiscalYear.Status));
     }
 }

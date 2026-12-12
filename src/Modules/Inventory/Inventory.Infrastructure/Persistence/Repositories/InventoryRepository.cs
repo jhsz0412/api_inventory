@@ -78,6 +78,21 @@ public sealed class InventoryRepository : IInventoryRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+            return [];
+
+        var distinctIds = ids.Distinct().ToArray();
+
+        return await _context.InventoryItems
+            .AsNoTracking()
+            .Where(item => distinctIds.Contains(item.Id))
+            .ToListAsync(cancellationToken);
+    }
+
     public Task<bool> CategoryCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default)

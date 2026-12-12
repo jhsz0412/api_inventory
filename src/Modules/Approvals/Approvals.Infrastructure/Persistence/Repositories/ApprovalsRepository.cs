@@ -67,6 +67,22 @@ public sealed class ApprovalsRepository : IApprovalsRepository
                 cancellationToken);
     }
 
+    public async Task<IReadOnlyCollection<RequisitionApproval>>
+        GetApprovalsByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default)
+    {
+        if (requisitionIds.Count == 0)
+            return [];
+
+        var ids = requisitionIds.Distinct().ToArray();
+
+        return await _context.RequisitionApprovals
+            .Include(x => x.Steps)
+            .Where(x => ids.Contains(x.RequisitionId))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<ApprovalAuditLog>>
         GetAuditLogsByRequisitionIdAsync(
             Guid requisitionId,

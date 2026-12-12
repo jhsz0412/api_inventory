@@ -200,6 +200,14 @@ builder.Services.AddScoped<
     RequisitionPpmpService>();
 
 builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionOrganizationDirectory,
+    RequisitionOrganizationDirectory>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionApprovalSummaryProvider,
+    RequisitionApprovalSummaryProvider>();
+
+builder.Services.AddScoped<
     Planning.Application.Contracts.IPlanningDepartmentLookup,
     PlanningDepartmentLookup>();
 

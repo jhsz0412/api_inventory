@@ -20,6 +20,12 @@ public sealed record RequisitionPpmpItem(
     decimal ReservedBudget,
     decimal FulfilledBudget);
 
+public sealed record RequisitionFiscalYearInfo(
+    Guid FiscalYearId,
+    string Code,
+    string Name,
+    string Status);
+
 public interface IRequisitionPpmpService
 {
     Task<bool?> IsFiscalYearOpenAsync(
@@ -29,4 +35,9 @@ public interface IRequisitionPpmpService
     Task<RequisitionPpmpItem?> GetPpmpItemAsync(
         Guid ppmpItemId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<Guid, RequisitionFiscalYearInfo>>
+        GetFiscalYearsAsync(
+            IReadOnlyCollection<Guid> fiscalYearIds,
+            CancellationToken cancellationToken = default);
 }

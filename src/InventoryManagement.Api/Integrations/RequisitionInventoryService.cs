@@ -1,5 +1,6 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
+using Inventory.Domain.Entities;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 using RequisitionStockIssueRequest = Requisitions.Application.DTOs.RequisitionStockIssueRequest;
@@ -23,12 +24,38 @@ public sealed class RequisitionInventoryService : IRequisitionInventoryService
             inventoryItemId,
             cancellationToken);
 
-        return item is null
-            ? null
-            : new RequisitionInventoryItem(
-                item.ItemCode,
-                item.Name,
-                item.IsActive);
+        if (item is null)
+            return null;
+
+        var unit = await _inventoryService.GetUnitOfMeasureByIdAsync(
+            item.UnitOfMeasureId,
+            cancellationToken);
+
+        return Map(item, unit);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, RequisitionInventoryItem>>
+        GetItemsAsync(
+            IReadOnlyCollection<Guid> inventoryItemIds,
+            CancellationToken cancellationToken = default)
+    {
+        if (inventoryItemIds.Count == 0)
+            return new Dictionary<Guid, RequisitionInventoryItem>();
+
+        var items = await _inventoryService.GetItemsByIdsAsync(
+            inventoryItemIds,
+            cancellationToken);
+
+        var units = await _inventoryService.GetUnitsOfMeasureAsync(
+            cancellationToken);
+
+        var unitsById = units.ToDictionary(unit => unit.Id);
+
+        return items.ToDictionary(
+            item => item.Id,
+            item => Map(
+                item,
+                unitsById.GetValueOrDefault(item.UnitOfMeasureId)));
     }
 
     public async Task<decimal?> GetAvailableQuantityAsync(
@@ -64,5 +91,18 @@ public sealed class RequisitionInventoryService : IRequisitionInventoryService
             inventoryRequests,
             referenceNumber,
             cancellationToken);
+    }
+
+    private static RequisitionInventoryItem Map(
+        InventoryItem item,
+        UnitOfMeasure? unit)
+    {
+        return new RequisitionInventoryItem(
+            item.ItemCode,
+            item.StockNumber,
+            item.Name,
+            unit?.Code ?? string.Empty,
+            unit?.Name ?? string.Empty,
+            item.IsActive);
     }
 }

@@ -12,6 +12,10 @@ public interface IEmployeeRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Employee>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
+
     Task<Employee?> GetByEmployeeNumberAsync(
         string employeeNumber,
         CancellationToken cancellationToken = default);

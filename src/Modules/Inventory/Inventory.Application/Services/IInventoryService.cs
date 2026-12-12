@@ -53,6 +53,10 @@ public interface IInventoryService
     Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryItem?> GetItemByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default);

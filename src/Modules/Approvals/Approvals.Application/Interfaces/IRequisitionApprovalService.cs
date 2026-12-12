@@ -14,6 +14,11 @@ public interface IRequisitionApprovalService
         Guid requisitionId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
+        GetByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default);
+
     Task<RequisitionApprovalResponse> ApproveAsync(
         Guid requisitionId,
         Guid actorEmployeeId,

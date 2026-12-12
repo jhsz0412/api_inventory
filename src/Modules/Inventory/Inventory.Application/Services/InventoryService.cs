@@ -318,6 +318,15 @@ public sealed class InventoryService : IInventoryService
         return _repository.GetItemsAsync(cancellationToken);
     }
 
+    public Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        return _repository.GetItemsByIdsAsync(ids, cancellationToken);
+    }
+
     public Task<InventoryItem?> GetItemByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)

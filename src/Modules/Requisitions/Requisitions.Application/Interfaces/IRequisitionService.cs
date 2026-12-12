@@ -6,6 +6,12 @@ public interface IRequisitionService
 {
     Task<RequisitionResponse> CreateAsync(
         CreateRequisitionRequest request,
+        Guid requestedByEmployeeId,
+        CancellationToken cancellationToken = default);
+
+    Task<RequisitionResponse?> ChangeReceivedByAsync(
+        Guid requisitionId,
+        UpdateRequisitionReceivedByRequest request,
         CancellationToken cancellationToken = default);
 
     Task<RequisitionResponse?> GetByIdAsync(

@@ -1,4 +1,5 @@
-﻿using Requisitions.Application.DTOs;
+﻿using Requisitions.Application.Contracts;
+using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 using Requisitions.Domain.Entities;
 using Requisitions.Domain.Enums;
@@ -12,22 +13,34 @@ public sealed class RequisitionService : IRequisitionService
     private readonly IRequisitionRepository _repository;
     private readonly IRequisitionInventoryService _inventoryService;
     private readonly IRequisitionPpmpService _ppmpService;
+    private readonly IRequisitionOrganizationDirectory _organizationDirectory;
+    private readonly IRequisitionApprovalSummaryProvider _approvalSummaryProvider;
 
     public RequisitionService(
         IRequisitionRepository repository,
         IRequisitionInventoryService inventoryService,
-        IRequisitionPpmpService ppmpService)
+        IRequisitionPpmpService ppmpService,
+        IRequisitionOrganizationDirectory organizationDirectory,
+        IRequisitionApprovalSummaryProvider approvalSummaryProvider)
     {
         _repository = repository;
         _inventoryService = inventoryService;
         _ppmpService = ppmpService;
+        _organizationDirectory = organizationDirectory;
+        _approvalSummaryProvider = approvalSummaryProvider;
     }
 
     public async Task<RequisitionResponse> CreateAsync(
         CreateRequisitionRequest request,
+        Guid requestedByEmployeeId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        if (requestedByEmployeeId == Guid.Empty)
+            throw new ArgumentException(
+                "The authenticated employee is required to create a requisition.",
+                nameof(requestedByEmployeeId));
 
         var isFiscalYearOpen = await _ppmpService.IsFiscalYearOpenAsync(
             request.FiscalYearId,
@@ -41,27 +54,38 @@ public sealed class RequisitionService : IRequisitionService
             throw new InvalidOperationException(
                 "Requisitions cannot be created for a closed fiscal year.");
 
+        await ValidateReceivedByEmployeeAsync(
+            request.ReceivedByEmployeeId,
+            request.DepartmentId,
+            cancellationToken);
+
         var requisition = new Requisition(
-            request.RequestedByEmployeeId,
+            requestedByEmployeeId,
             request.DepartmentId,
             request.FiscalYearId,
-            request.Purpose);
+            request.Purpose,
+            request.ReceivedByEmployeeId);
 
+        // The number is assigned during creation, including for drafts. The
+        // month is taken from UTC, matching the RequestedAtUtc convention used
+        // by the rest of the module.
         var now = DateTime.UtcNow;
         var sequence = await _repository.GetNextMonthlySequenceAsync(
             now.Year,
             now.Month,
             cancellationToken);
 
-        var requisitionNumber =
-            $"REQ-{now:yyyyMM}-{sequence:D4}";
+        var requisitionNumber = RequisitionNumberSequence.FormatNumber(
+            now.Year,
+            now.Month,
+            sequence);
 
         requisition.AssignRequisitionNumber(requisitionNumber);
 
         await _repository.AddAsync(requisition, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> GetByIdAsync(
@@ -74,7 +98,7 @@ public sealed class RequisitionService : IRequisitionService
 
         return requisition is null
             ? null
-            : MapToResponse(requisition);
+            : await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
@@ -83,9 +107,42 @@ public sealed class RequisitionService : IRequisitionService
         var requisitions = await _repository.GetAllAsync(
             cancellationToken);
 
+        if (requisitions.Count == 0)
+            return [];
+
+        var lookups = await LoadLookupsAsync(
+            requisitions,
+            cancellationToken);
+
         return requisitions
-            .Select(MapToResponse)
+            .Select(requisition => MapToResponse(requisition, lookups))
             .ToArray();
+    }
+
+    public async Task<RequisitionResponse?> ChangeReceivedByAsync(
+        Guid requisitionId,
+        UpdateRequisitionReceivedByRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var requisition = await _repository.GetByIdAsync(
+            requisitionId,
+            cancellationToken);
+
+        if (requisition is null)
+            return null;
+
+        await ValidateReceivedByEmployeeAsync(
+            request.ReceivedByEmployeeId,
+            requisition.DepartmentId,
+            cancellationToken);
+
+        requisition.ChangeReceivedBy(request.ReceivedByEmployeeId);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> AddItemAsync(
@@ -152,7 +209,9 @@ public sealed class RequisitionService : IRequisitionService
                 await _repository.AddItemAsync(item, lockedCancellationToken);
                 await _repository.SaveChangesAsync(lockedCancellationToken);
 
-                return MapToResponse(requisition);
+                return await MapToResponseAsync(
+                    requisition,
+                    lockedCancellationToken);
             },
             cancellationToken);
     }
@@ -228,7 +287,9 @@ public sealed class RequisitionService : IRequisitionService
 
                 await _repository.SaveChangesAsync(lockedCancellationToken);
 
-                return MapToResponse(trackedRequisition);
+                return await MapToResponseAsync(
+                    trackedRequisition,
+                    lockedCancellationToken);
             },
             cancellationToken);
     }
@@ -253,7 +314,7 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> SubmitAsync(
@@ -310,7 +371,9 @@ public sealed class RequisitionService : IRequisitionService
 
                 await _repository.SaveChangesAsync(lockedCancellationToken);
 
-                return MapToResponse(trackedRequisition);
+                return await MapToResponseAsync(
+                    trackedRequisition,
+                    lockedCancellationToken);
             },
             cancellationToken);
     }
@@ -330,7 +393,7 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> RejectAsync(
@@ -348,7 +411,7 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> CancelAsync(
@@ -366,7 +429,7 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> FulfillAsync(
@@ -438,7 +501,7 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
 
     public async Task<RequisitionResponse?> MarkFulfilledAfterDeliveryAsync(
@@ -455,7 +518,7 @@ public sealed class RequisitionService : IRequisitionService
         // Recovery is idempotent: already fulfilled means success.
         // Do not save or issue inventory again.
         if (requisition.Status == RequisitionStatus.Fulfilled)
-            return MapToResponse(requisition);
+            return await MapToResponseAsync(requisition, cancellationToken);
 
         if (requisition.Status != RequisitionStatus.Approved &&
             requisition.Status != RequisitionStatus.FulfillmentInProgress)
@@ -476,8 +539,237 @@ public sealed class RequisitionService : IRequisitionService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return MapToResponse(requisition);
+        return await MapToResponseAsync(requisition, cancellationToken);
     }
+
+    private async Task ValidateReceivedByEmployeeAsync(
+        Guid? receivedByEmployeeId,
+        Guid departmentId,
+        CancellationToken cancellationToken)
+    {
+        if (!receivedByEmployeeId.HasValue)
+            return;
+
+        if (receivedByEmployeeId.Value == Guid.Empty)
+            throw new ArgumentException(
+                "The designated receiving employee cannot be an empty identifier.",
+                nameof(receivedByEmployeeId));
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            [receivedByEmployeeId.Value],
+            cancellationToken);
+
+        if (!employees.TryGetValue(
+                receivedByEmployeeId.Value,
+                out var employee))
+        {
+            throw new KeyNotFoundException(
+                "The designated receiving employee was not found.");
+        }
+
+        if (!employee.IsActive)
+            throw new InvalidOperationException(
+                "The designated receiving employee is inactive and cannot " +
+                "receive a requisition.");
+
+        if (employee.DepartmentId != departmentId)
+            throw new InvalidOperationException(
+                "The designated receiving employee must belong to the " +
+                "requesting department.");
+    }
+
+    private async Task<RequisitionResponse> MapToResponseAsync(
+        Requisition requisition,
+        CancellationToken cancellationToken)
+    {
+        var lookups = await LoadLookupsAsync(
+            [requisition],
+            cancellationToken);
+
+        return MapToResponse(requisition, lookups);
+    }
+
+    private async Task<RequisitionLookupContext> LoadLookupsAsync(
+        IReadOnlyCollection<Requisition> requisitions,
+        CancellationToken cancellationToken)
+    {
+        var requisitionIds = requisitions
+            .Select(requisition => requisition.Id)
+            .Distinct()
+            .ToArray();
+
+        var approvals = await _approvalSummaryProvider.GetSummariesAsync(
+            requisitionIds,
+            cancellationToken);
+
+        var employeeIds = requisitions
+            .Select(requisition => requisition.RequestedByEmployeeId)
+            .Concat(requisitions
+                .Where(requisition => requisition.ReceivedByEmployeeId.HasValue)
+                .Select(requisition => requisition.ReceivedByEmployeeId!.Value))
+            .Concat(approvals.Values
+                .Where(approval => approval.ApprovedByEmployeeId.HasValue)
+                .Select(approval => approval.ApprovedByEmployeeId!.Value))
+            .Distinct()
+            .ToArray();
+
+        var departmentIds = requisitions
+            .Select(requisition => requisition.DepartmentId)
+            .Distinct()
+            .ToArray();
+
+        var fiscalYearIds = requisitions
+            .Select(requisition => requisition.FiscalYearId)
+            .Distinct()
+            .ToArray();
+
+        var inventoryItemIds = requisitions
+            .SelectMany(requisition => requisition.Items)
+            .Select(item => item.InventoryItemId)
+            .Distinct()
+            .ToArray();
+
+        var employeesTask = _organizationDirectory.GetEmployeesAsync(
+            employeeIds,
+            cancellationToken);
+
+        var departmentsTask = _organizationDirectory.GetDepartmentsAsync(
+            departmentIds,
+            cancellationToken);
+
+        var fiscalYearsTask = _ppmpService.GetFiscalYearsAsync(
+            fiscalYearIds,
+            cancellationToken);
+
+        var inventoryTask = _inventoryService.GetItemsAsync(
+            inventoryItemIds,
+            cancellationToken);
+
+        await Task.WhenAll(
+            employeesTask,
+            departmentsTask,
+            fiscalYearsTask,
+            inventoryTask);
+
+        return new RequisitionLookupContext(
+            await employeesTask,
+            await departmentsTask,
+            await fiscalYearsTask,
+            approvals,
+            await inventoryTask);
+    }
+
+    private static RequisitionResponse MapToResponse(
+        Requisition requisition,
+        RequisitionLookupContext lookups)
+    {
+        var department = lookups.Departments.GetValueOrDefault(
+            requisition.DepartmentId);
+
+        var requestedBy = lookups.Employees.GetValueOrDefault(
+            requisition.RequestedByEmployeeId);
+
+        var receivedBy = requisition.ReceivedByEmployeeId.HasValue
+            ? lookups.Employees.GetValueOrDefault(
+                requisition.ReceivedByEmployeeId.Value)
+            : null;
+
+        var fiscalYear = lookups.FiscalYears.GetValueOrDefault(
+            requisition.FiscalYearId);
+
+        var approval = lookups.Approvals.GetValueOrDefault(requisition.Id);
+
+        RequisitionEmployeeInfo? approvedBy = null;
+
+        if (approval?.ApprovedByEmployeeId is Guid approvedByEmployeeId)
+        {
+            approvedBy = lookups.Employees.GetValueOrDefault(
+                approvedByEmployeeId);
+        }
+
+        return new RequisitionResponse(
+            requisition.Id,
+            requisition.RequisitionNumber,
+            requisition.RequestedByEmployeeId,
+            requisition.DepartmentId,
+            requisition.FiscalYearId,
+            requisition.RequestedAtUtc,
+            requisition.Purpose,
+            requisition.Status.ToString(),
+            requisition.Items
+                .Select(item => MapItem(item, lookups))
+                .ToArray(),
+            requisition.ReceivedByEmployeeId,
+            ToParty(requestedBy),
+            ToParty(receivedBy),
+            department is null
+                ? null
+                : new RequisitionDepartmentResponse(
+                    department.DepartmentId,
+                    department.Code,
+                    department.Name),
+            fiscalYear is null
+                ? null
+                : new RequisitionFiscalYearResponse(
+                    fiscalYear.FiscalYearId,
+                    fiscalYear.Code,
+                    fiscalYear.Name,
+                    fiscalYear.Status),
+            department?.Code,
+            approval is null
+                ? null
+                : new RequisitionApprovalInfoResponse(
+                    approval.ApprovedByEmployeeId,
+                    approval.ApprovedAtUtc,
+                    approval.CurrentApproverEmployeeId,
+                    approval.IsCompleted,
+                    approval.IsRejected,
+                    ToParty(approvedBy)),
+            // The current approval workflow only designates approvers. There
+            // is no deterministic "issued by" assignment, so the field stays
+            // null until an explicit workflow designation is introduced.
+            IssuedBy: null);
+    }
+
+    private static RequisitionItemResponse MapItem(
+        RequisitionItem item,
+        RequisitionLookupContext lookups)
+    {
+        var inventoryItem = lookups.InventoryItems.GetValueOrDefault(
+            item.InventoryItemId);
+
+        return new RequisitionItemResponse(
+            item.Id,
+            item.PPMPItemId,
+            item.InventoryItemId,
+            item.QuantityRequested,
+            item.FulfilledQuantity,
+            item.EstimatedUnitCost,
+            item.Notes,
+            inventoryItem?.StockNumber,
+            inventoryItem?.Name,
+            inventoryItem?.UnitOfMeasure,
+            inventoryItem?.UnitOfMeasureCode,
+            item.QuantityRequested - item.FulfilledQuantity);
+    }
+
+    private static RequisitionPartyResponse? ToParty(
+        RequisitionEmployeeInfo? employee)
+    {
+        return employee is null
+            ? null
+            : new RequisitionPartyResponse(
+                employee.EmployeeId,
+                employee.EmployeeNumber,
+                employee.DisplayName);
+    }
+
+    private sealed record RequisitionLookupContext(
+        IReadOnlyDictionary<Guid, RequisitionEmployeeInfo> Employees,
+        IReadOnlyDictionary<Guid, RequisitionDepartmentInfo> Departments,
+        IReadOnlyDictionary<Guid, RequisitionFiscalYearInfo> FiscalYears,
+        IReadOnlyDictionary<Guid, RequisitionApprovalSummary> Approvals,
+        IReadOnlyDictionary<Guid, RequisitionInventoryItem> InventoryItems);
 
     private async Task<RequisitionPpmpItem> GetApprovedPpmpItemAsync(
         Requisition requisition,
@@ -577,29 +869,5 @@ public sealed class RequisitionService : IRequisitionService
             throw new ArgumentOutOfRangeException(
                 nameof(quantityRequested),
                 "Requested quantity must be greater than zero.");
-    }
-
-    private static RequisitionResponse MapToResponse(
-        Requisition requisition)
-    {
-        return new RequisitionResponse(
-            requisition.Id,
-            requisition.RequisitionNumber,
-            requisition.RequestedByEmployeeId,
-            requisition.DepartmentId,
-            requisition.FiscalYearId,
-            requisition.RequestedAtUtc,
-            requisition.Purpose,
-            requisition.Status.ToString(),
-            requisition.Items
-                .Select(item => new RequisitionItemResponse(
-                    item.Id,
-                    item.PPMPItemId,
-                    item.InventoryItemId,
-                    item.QuantityRequested,
-                    item.FulfilledQuantity,
-                    item.EstimatedUnitCost,
-                    item.Notes))
-                .ToArray());
     }
 }

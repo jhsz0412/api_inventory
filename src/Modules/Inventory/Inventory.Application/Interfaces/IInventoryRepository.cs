@@ -27,6 +27,10 @@ public interface IInventoryRepository
     Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
+
     Task<bool> CategoryCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default);

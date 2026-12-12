@@ -39,6 +39,9 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<Guid?>("ReceivedByEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("RequestedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -62,6 +65,8 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(30)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ReceivedByEmployeeId");
 
                     b.HasIndex("RequisitionNumber")
                         .IsUnique();
