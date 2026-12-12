@@ -9,12 +9,11 @@ public interface IRequisitionInventoryService
         Guid inventoryItemId,
         CancellationToken cancellationToken = default);
 
-    Task<decimal?> GetAvailableQuantityAsync(
-        Guid inventoryItemId,
+    Task<IReadOnlyDictionary<Guid, RequisitionInventoryItem>> GetItemsAsync(
+        IReadOnlyCollection<Guid> inventoryItemIds,
         CancellationToken cancellationToken = default);
 
-    Task IssueStockBatchAsync(
-        IReadOnlyCollection<RequisitionStockIssueRequest> requests,
-        string referenceNumber,
+    Task<decimal?> GetAvailableQuantityAsync(
+        Guid inventoryItemId,
         CancellationToken cancellationToken = default);
 }

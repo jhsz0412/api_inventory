@@ -94,6 +94,13 @@ internal sealed class DelegatingApprovalsRepository(
         CancellationToken cancellationToken = default) =>
         inner.GetApprovalByRequisitionIdAsync(requisitionId, cancellationToken);
 
+    public Task<IReadOnlyCollection<RequisitionApproval>>
+        GetApprovalsByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default) =>
+        inner.GetApprovalsByRequisitionIdsAsync(
+            requisitionIds, cancellationToken);
+
     public Task<IReadOnlyCollection<ApprovalAuditLog>>
         GetAuditLogsByRequisitionIdAsync(
             Guid requisitionId,

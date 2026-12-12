@@ -129,6 +129,13 @@ public class RequisitionApprovalCoordinatorTests
 
         public Task<RequisitionResponse> CreateAsync(
             CreateRequisitionRequest request,
+            Guid requestedByEmployeeId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> ChangeReceivedByAsync(
+            Guid requisitionId,
+            UpdateRequisitionReceivedByRequest request,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
@@ -198,6 +205,18 @@ public class RequisitionApprovalCoordinatorTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<RequisitionApprovalResponse?>(
                 requisitionId == approval.RequisitionId ? approval : null);
+
+        public Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
+            GetByRequisitionIdsAsync(
+                IReadOnlyCollection<Guid> requisitionIds,
+                CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>(
+                requisitionIds.Contains(approval.RequisitionId)
+                    ? new Dictionary<Guid, RequisitionApprovalResponse>
+                    {
+                        [approval.RequisitionId] = approval
+                    }
+                    : new Dictionary<Guid, RequisitionApprovalResponse>());
 
         public Task<RequisitionApprovalResponse> ApproveAsync(
             Guid requisitionId,

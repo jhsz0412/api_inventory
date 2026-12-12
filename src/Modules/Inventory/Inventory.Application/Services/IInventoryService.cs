@@ -53,6 +53,10 @@ public interface IInventoryService
     Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryItem?> GetItemByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default);
@@ -71,29 +75,18 @@ public interface IInventoryService
             string? status,
             CancellationToken cancellationToken = default);
 
-    Task<InventoryStockBalance> ReceiveStockAsync(
-        Guid inventoryItemId,
-        decimal quantity,
-        CancellationToken cancellationToken = default);
-
-    Task<InventoryStockBalance> IssueStockAsync(
-        Guid inventoryItemId,
-        decimal quantity,
+    Task<InventoryStockCardResponse> GetStockCardAsync(
+        Guid? inventoryItemId,
+        string? stockNumber,
+        DateTime? startDate = null,
+        DateTime? endDate = null,
+        int page = 1,
+        int pageSize = 20,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyCollection<InventoryStockTransaction>>
     GetStockTransactionsAsync(
         Guid inventoryItemId,
-        CancellationToken cancellationToken = default);
-
-    Task IssueStockBatchAsync(
-    IReadOnlyCollection<IssueInventoryStockRequest> requests,
-    string referenceNumber,
-    CancellationToken cancellationToken = default);
-
-    Task<InventoryStockBalance> AdjustStockAsync(
-        Guid inventoryItemId,
-        AdjustInventoryStockRequest request,
         CancellationToken cancellationToken = default);
 
     // Warehouse management methods

@@ -31,6 +31,16 @@ public sealed class EmployeeService(
         return employee is null ? null : MapToResponse(employee);
     }
 
+    public async Task<IReadOnlyList<EmployeeResponse>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        var employees = await employeeRepository.GetByIdsAsync(
+            ids, cancellationToken);
+
+        return employees.Select(MapToResponse).ToList();
+    }
+
     public async Task<EmployeeResponse> CreateAsync(
         CreateEmployeeRequest request,
         CancellationToken cancellationToken = default)

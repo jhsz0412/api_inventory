@@ -50,6 +50,12 @@ public static class IdentitySeeder
         "requisitions.reject",
         "requisitions.cancel",
         "requisitions.fulfill",
+        "requisitions.issue",
+        "requisitions.issuances.read",
+        "requisitions.returns.create",
+        "requisitions.returns.read",
+        "requisitions.corrections.create",
+        "requisitions.corrections.read",
 
         "approvals.workflows.read",
         "approvals.workflows.manage",
@@ -69,6 +75,7 @@ public static class IdentitySeeder
         "inventory.stock.receive",
         "inventory.stock.issue",
         "inventory.stock.adjust",
+        "inventory.stock-card.read",
         "inventory.storage-locations.create",
         "inventory.storage-locations.read",
         "inventory.storage-locations.update",
@@ -82,6 +89,8 @@ public static class IdentitySeeder
         "inventory.warehouses.read",
         "inventory.warehouses.update",
         "inventory.warehouses.delete",
+
+        "reports.rsmi.read",
 
         "deliveries.read",
         "deliveries.create",

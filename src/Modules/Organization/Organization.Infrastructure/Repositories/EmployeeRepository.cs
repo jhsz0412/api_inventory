@@ -28,6 +28,21 @@ public sealed class EmployeeRepository(
                 cancellationToken);
     }
 
+    public async Task<IReadOnlyList<Employee>> GetByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        if (ids.Count == 0)
+            return [];
+
+        var distinctIds = ids.Distinct().ToArray();
+
+        return await dbContext.Employees
+            .AsNoTracking()
+            .Where(employee => distinctIds.Contains(employee.Id))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<Employee?> GetByEmployeeNumberAsync(
         string employeeNumber,
         CancellationToken cancellationToken = default)

@@ -50,8 +50,22 @@ public static class InventorySeeder
 
         if (item is null)
         {
+            var sequence = await inventoryDb.InventoryItemNumberSequences
+                .SingleOrDefaultAsync(
+                    x => x.Id == InventoryItemNumberSequence.SingletonId,
+                    cancellationToken);
+
+            if (sequence is null)
+            {
+                sequence = new InventoryItemNumberSequence(
+                    InventoryItemNumberSequence.SingletonId);
+
+                inventoryDb.InventoryItemNumberSequences.Add(sequence);
+            }
+
             item = new InventoryItem(
                 itemCode: "PEN-BLACK-001",
+                stockNumber: sequence.GetNextStockNumber(),
                 name: "Black Ballpoint Pen",
                 categoryId: category.Id,
                 unitOfMeasureId: unit.Id,

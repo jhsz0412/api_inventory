@@ -83,6 +83,11 @@ namespace Inventory.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("StockNumber")
+                        .IsRequired()
+                        .HasMaxLength(6)
+                        .HasColumnType("nvarchar(6)");
+
                     b.Property<Guid>("UnitOfMeasureId")
                         .HasColumnType("uniqueidentifier");
 
@@ -93,11 +98,34 @@ namespace Inventory.Infrastructure.Persistence.Migrations
                     b.HasIndex("ItemCode")
                         .IsUnique();
 
+                    b.HasIndex("StockNumber")
+                        .IsUnique();
+
                     b.HasIndex("UnitOfMeasureId");
 
                     b.ToTable("InventoryItems", null, t =>
                         {
                             t.HasCheckConstraint("CK_InventoryItems_ReorderLevel", "[ReorderLevel] >= 0");
+
+                            t.HasCheckConstraint("CK_InventoryItems_StockNumber", "[StockNumber] LIKE '[0-9][0-9][0-9][0-9][0-9][0-9]'");
+                        });
+                });
+
+            modelBuilder.Entity("Inventory.Domain.Entities.InventoryItemNumberSequence", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LastNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("InventoryItemNumberSequences", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_InventoryItemNumberSequences_LastNumber", "[LastNumber] >= 0");
+
+                            t.HasCheckConstraint("CK_InventoryItemNumberSequences_Singleton", "[Id] = 1");
                         });
                 });
 

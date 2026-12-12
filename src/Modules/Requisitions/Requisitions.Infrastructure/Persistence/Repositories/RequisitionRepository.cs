@@ -98,6 +98,18 @@ public sealed class RequisitionRepository : IRequisitionRepository
             if (month < 1 || month > 12)
                 throw new ArgumentOutOfRangeException(nameof(month));
 
+            // The unit tests use the in-memory provider, which cannot execute
+            // SQL Server MERGE statements. Production always takes the
+            // relational path, where the serializable transaction and the
+            // (Year, Month) primary key make the allocation concurrency-safe.
+            if (!_context.Database.IsRelational())
+            {
+                return await GetNextMonthlySequenceInMemoryAsync(
+                    year,
+                    month,
+                    cancellationToken);
+            }
+
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
                     IsolationLevel.Serializable,
@@ -123,10 +135,49 @@ public sealed class RequisitionRepository : IRequisitionRepository
                 .Select(x => x.LastNumber)
                 .SingleAsync(cancellationToken);
 
+            if (nextNumber > RequisitionNumberSequence.MaximumMonthlyNumber)
+            {
+                // Roll back so the sequence is not advanced further. Every
+                // retry will stop here until the month is handled explicitly.
+                await transaction.RollbackAsync(cancellationToken);
+
+                throw new InvalidOperationException(
+                    $"The monthly RIS sequence for {year:D4}-{month:D2} has " +
+                    $"reached its maximum of " +
+                    $"{RequisitionNumberSequence.MaximumMonthlyNumber}. " +
+                    "No further RIS numbers can be generated for this month.");
+            }
+
             await transaction.CommitAsync(cancellationToken);
 
             return nextNumber;
         }
+
+    private async Task<int> GetNextMonthlySequenceInMemoryAsync(
+        int year,
+        int month,
+        CancellationToken cancellationToken)
+    {
+        var sequence = await _context.RequisitionNumberSequences
+            .FirstOrDefaultAsync(
+                x => x.Year == year && x.Month == month,
+                cancellationToken);
+
+        if (sequence is null)
+        {
+            sequence = new RequisitionNumberSequence(year, month);
+
+            await _context.RequisitionNumberSequences.AddAsync(
+                sequence,
+                cancellationToken);
+        }
+
+        var nextNumber = sequence.GetNextNumber();
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return nextNumber;
+    }
 
     public async Task<IReadOnlyCollection<RequisitionPpmpUsage>> GetPpmpItemUsageAsync(
         IReadOnlyCollection<Guid> ppmpItemIds,

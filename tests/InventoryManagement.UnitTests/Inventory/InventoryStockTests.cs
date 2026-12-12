@@ -11,39 +11,14 @@ namespace InventoryManagement.UnitTests.Inventory;
 public class InventoryStockTests
 {
     [Fact]
-    public async Task ReceiveStockAsync_ValidQuantity_IncreasesBalanceAndRecordsTransaction()
+    public async Task StockReceipt_CalledTwice_AccumulatesQuantityAndHistory()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
+        await app.ReceiveAsync(5m);
 
         // Act
-        var balance = await app.Service.ReceiveStockAsync(
-            app.Item.Id, 5m);
-
-        // Assert
-        Assert.Equal(5m, balance.QuantityOnHand);
-
-        var transaction = Assert.Single(
-            await app.Service.GetStockTransactionsAsync(app.Item.Id));
-
-        Assert.Equal(
-            InventoryStockTransactionType.StockIn,
-            transaction.TransactionType);
-        Assert.Equal(5m, transaction.Quantity);
-        Assert.Equal(0m, transaction.QuantityBefore);
-        Assert.Equal(5m, transaction.QuantityAfter);
-    }
-
-    [Fact]
-    public async Task ReceiveStockAsync_CalledTwice_AccumulatesQuantityAndHistory()
-    {
-        // Arrange
-        await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
-
-        // Act
-        var balance = await app.Service.ReceiveStockAsync(
-            app.Item.Id, 3m);
+        var balance = await app.ReceiveAsync(3m);
 
         // Assert
         Assert.Equal(8m, balance.QuantityOnHand);
@@ -62,19 +37,19 @@ public class InventoryStockTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task ReceiveStockAsync_NonPositiveQuantity_ThrowsArgumentOutOfRangeException(
+    public async Task StockReceipt_NonPositiveQuantity_ThrowsArgumentException(
         decimal quantity)
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
 
         // Act and assert
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => app.Service.ReceiveStockAsync(app.Item.Id, quantity));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => app.ReceiveAsync(quantity));
     }
 
     [Fact]
-    public async Task ReceiveStockAsync_InactiveItem_ThrowsInvalidOperationException()
+    public async Task StockReceipt_InactiveItem_ThrowsInvalidOperationException()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
@@ -83,67 +58,23 @@ public class InventoryStockTests
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.ReceiveStockAsync(app.Item.Id, 1m));
+            () => app.ReceiveAsync(1m));
 
         Assert.Contains("inactive", exception.Message);
-    }
-
-    [Fact]
-    public async Task IssueStockAsync_WithSufficientStock_DecreasesBalanceAndRecordsTransaction()
-    {
-        // Arrange
-        await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
-
-        // Act
-        var balance = await app.Service.IssueStockAsync(
-            app.Item.Id, 2m);
-
-        // Assert
-        Assert.Equal(3m, balance.QuantityOnHand);
-
-        var transactions =
-            await app.Service.GetStockTransactionsAsync(app.Item.Id);
-
-        var issue = transactions.Single(
-            x => x.TransactionType == InventoryStockTransactionType.StockOut);
-
-        Assert.Equal(2m, issue.Quantity);
-        Assert.Equal(5m, issue.QuantityBefore);
-        Assert.Equal(3m, issue.QuantityAfter);
-    }
-
-    [Fact]
-    public async Task IssueStockAsync_ExceedingAvailableQuantity_ThrowsInvalidOperationException()
-    {
-        // Arrange
-        await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 3m);
-
-        // Act and assert
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.IssueStockAsync(app.Item.Id, 4m));
-
-        Assert.Contains("Insufficient", exception.Message);
-
-        var balance = await app.Service.GetStockBalanceAsync(app.Item.Id);
-
-        Assert.NotNull(balance);
-        Assert.Equal(3m, balance.QuantityOnHand);
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task IssueStockAsync_NonPositiveQuantity_ThrowsArgumentOutOfRangeException(
+    public async Task StockIssue_NonPositiveQuantity_ThrowsArgumentException(
         decimal quantity)
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
 
         // Act and assert
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => app.Service.IssueStockAsync(app.Item.Id, quantity));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => app.IssueAsync(quantity));
     }
 
     [Fact]
@@ -165,27 +96,25 @@ public class InventoryStockTests
     }
 
     [Fact]
-    public async Task IssueStockAsync_WithoutBalance_ThrowsInvalidOperationException()
+    public async Task StockIssue_WithoutLocationBalance_ThrowsInvalidOperationException()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.IssueStockAsync(app.Item.Id, 1m));
+            () => app.IssueAsync(1m));
     }
 
     [Fact]
-    public async Task AdjustStockAsync_WithRemarks_RecordsAuditTransaction()
+    public async Task StockAdjustment_WithRemarks_RecordsAuditTransaction()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act
-        var balance = await app.Service.AdjustStockAsync(
-            app.Item.Id,
-            new AdjustInventoryStockRequest(2m, "  Cycle count  "));
+        var balance = await app.AdjustAsync(2m, "  Cycle count  ");
 
         // Assert
         Assert.Equal(2m, balance.QuantityOnHand);
@@ -204,45 +133,56 @@ public class InventoryStockTests
     }
 
     [Fact]
-    public async Task AdjustStockAsync_WithoutRemarks_ThrowsArgumentException()
+    public async Task StockAdjustment_WithoutRemarks_ThrowsArgumentException()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act and assert
         await Assert.ThrowsAsync<ArgumentException>(
-            () => app.Service.AdjustStockAsync(
-                app.Item.Id,
-                new AdjustInventoryStockRequest(2m, "   ")));
+            () => app.AdjustAsync(2m, "   "));
     }
 
     [Fact]
-    public async Task AdjustStockAsync_SameQuantity_ThrowsInvalidOperationException()
+    public async Task StockAdjustment_SameQuantity_ThrowsInvalidOperationException()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.AdjustStockAsync(
-                app.Item.Id,
-                new AdjustInventoryStockRequest(5m, "No change")));
+            () => app.AdjustAsync(5m, "No change"));
     }
 
     [Fact]
-    public async Task AdjustStockAsync_NegativeQuantity_ThrowsArgumentOutOfRangeException()
+    public async Task StockAdjustment_NegativeQuantity_ThrowsArgumentOutOfRangeException()
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act and assert
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => app.Service.AdjustStockAsync(
-                app.Item.Id,
-                new AdjustInventoryStockRequest(-1m, "Invalid")));
+            () => app.AdjustAsync(-1m, "Invalid"));
+    }
+
+    [Fact]
+    public async Task StockAdjustment_InactiveItem_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+        await app.ReceiveAsync(5m);
+
+        app.Item.Deactivate();
+        await app.Db.SaveChangesAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.AdjustAsync(2m, "Cycle count"));
+
+        Assert.Contains("inactive", exception.Message);
     }
 
     [Fact]
@@ -250,7 +190,7 @@ public class InventoryStockTests
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act
         var summaries = await app.Service.GetStockBalanceSummariesAsync(
@@ -280,7 +220,7 @@ public class InventoryStockTests
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 11m);
+        await app.ReceiveAsync(11m);
 
         // Act
         var summaries = await app.Service.GetStockBalanceSummariesAsync(
@@ -296,7 +236,7 @@ public class InventoryStockTests
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 10m);
+        await app.ReceiveAsync(10m);
 
         // Act
         var summaries = await app.Service.GetStockBalanceSummariesAsync(
@@ -312,7 +252,7 @@ public class InventoryStockTests
     {
         // Arrange
         await using var app = await StockTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
+        await app.ReceiveAsync(5m);
 
         // Act
         var lowStock = await app.Service.GetStockBalanceSummariesAsync(
@@ -407,18 +347,42 @@ public class InventoryStockTests
             () => app.Service.GetStockTransactionsAsync(Guid.NewGuid()));
     }
 
+    [Fact]
+    public void InventoryServiceInterface_ExposesOnlyLocationAwareStockMutations()
+    {
+        var methodNames = typeof(IInventoryService)
+            .GetMethods()
+            .Select(method => method.Name)
+            .ToHashSet();
+
+        // Aggregate-only mutations changed the aggregate balance without
+        // identifying a storage location, so they must no longer exist.
+        Assert.DoesNotContain("ReceiveStockAsync", methodNames);
+        Assert.DoesNotContain("IssueStockAsync", methodNames);
+        Assert.DoesNotContain("AdjustStockAsync", methodNames);
+        Assert.DoesNotContain("IssueStockBatchAsync", methodNames);
+
+        Assert.Contains("ReceiveStockAtLocationAsync", methodNames);
+        Assert.Contains("IssueStockAtLocationAsync", methodNames);
+        Assert.Contains("AdjustStockAtLocationAsync", methodNames);
+        Assert.Contains("IssueStockAtLocationBatchAsync", methodNames);
+        Assert.Contains("TransferStockBetweenLocationsAsync", methodNames);
+    }
+
     private sealed class StockTestApp : IAsyncDisposable
     {
         private StockTestApp(
             InventoryDbContext db,
             InventoryService service,
             InventoryItem item,
-            InventoryItem otherItem)
+            InventoryItem otherItem,
+            StorageLocation location)
         {
             Db = db;
             Service = service;
             Item = item;
             OtherItem = otherItem;
+            Location = location;
         }
 
         public InventoryDbContext Db { get; }
@@ -428,6 +392,8 @@ public class InventoryStockTests
         public InventoryItem Item { get; }
 
         public InventoryItem OtherItem { get; }
+
+        public StorageLocation Location { get; }
 
         public static async Task<StockTestApp> CreateAsync()
         {
@@ -464,7 +430,48 @@ public class InventoryStockTests
                     null,
                     0m));
 
-            return new StockTestApp(db, service, item, otherItem);
+            var warehouse = await service.CreateWarehouseAsync(
+                new CreateWarehouseRequest("WH-001", "Main Warehouse"));
+
+            var location = await service.CreateStorageLocationAsync(
+                new CreateStorageLocationRequest(
+                    warehouse.Id,
+                    "LOC-A",
+                    "Location A"));
+
+            return new StockTestApp(db, service, item, otherItem, location);
+        }
+
+        public Task<InventoryLocationStockBalance> ReceiveAsync(decimal quantity)
+        {
+            return Service.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    Item.Id,
+                    Location.Id,
+                    quantity,
+                    $"RECEIPT-{Guid.NewGuid():N}"));
+        }
+
+        public Task<InventoryLocationStockBalance> IssueAsync(decimal quantity)
+        {
+            return Service.IssueStockAtLocationAsync(
+                new IssueStockAtLocationRequest(
+                    Item.Id,
+                    Location.Id,
+                    quantity,
+                    $"ISSUE-{Guid.NewGuid():N}"));
+        }
+
+        public Task<InventoryLocationStockBalance> AdjustAsync(
+            decimal newQuantity,
+            string remarks)
+        {
+            return Service.AdjustStockAtLocationAsync(
+                new AdjustStockAtLocationRequest(
+                    Item.Id,
+                    Location.Id,
+                    newQuantity,
+                    remarks));
         }
 
         public ValueTask DisposeAsync()

@@ -196,8 +196,24 @@ builder.Services.AddScoped<
     RequisitionInventoryService>();
 
 builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionIssuanceInventoryService,
+    RequisitionIssuanceInventoryService>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionIssuanceUnitOfWork,
+    RequisitionIssuanceUnitOfWork>();
+
+builder.Services.AddScoped<
     IRequisitionPpmpService,
     RequisitionPpmpService>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionOrganizationDirectory,
+    RequisitionOrganizationDirectory>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IRequisitionApprovalSummaryProvider,
+    RequisitionApprovalSummaryProvider>();
 
 builder.Services.AddScoped<
     Planning.Application.Contracts.IPlanningDepartmentLookup,

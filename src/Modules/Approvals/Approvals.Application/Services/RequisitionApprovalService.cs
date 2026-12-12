@@ -74,6 +74,19 @@ public sealed class RequisitionApprovalService
         return approval is null ? null : Map(approval);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
+        GetByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default)
+    {
+        var approvals = await _repository.GetApprovalsByRequisitionIdsAsync(
+            requisitionIds, cancellationToken);
+
+        return approvals.ToDictionary(
+            approval => approval.RequisitionId,
+            Map);
+    }
+
     public async Task<RequisitionApprovalResponse> ApproveAsync(
         Guid requisitionId,
         Guid actorEmployeeId,

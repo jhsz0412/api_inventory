@@ -1,14 +1,29 @@
 ﻿namespace Requisitions.Domain.Entities;
 
 using Requisitions.Domain.Enums;
+using System.Text.RegularExpressions;
 
 public sealed class Requisition
 {
+    private static readonly Regex RisNumberPattern = new(
+        @"^CS-[0-9]{2}-[0-9]{2}-[0-9]{3}$",
+        RegexOptions.CultureInvariant);
+
     public Guid Id { get; private set; }
 
+    /// <summary>
+    /// The official RIS document number. New requisitions use the
+    /// CS-YY-MM-### format; historical REQ-... values remain valid.
+    /// </summary>
     public string RequisitionNumber { get; private set; } = string.Empty;
 
     public Guid RequestedByEmployeeId { get; private set; }
+
+    /// <summary>
+    /// The employee designated to receive the issued items on behalf of the
+    /// requesting department. Optional until the document is prepared.
+    /// </summary>
+    public Guid? ReceivedByEmployeeId { get; private set; }
 
     public Guid DepartmentId { get; private set; }
 
@@ -34,7 +49,8 @@ public sealed class Requisition
         Guid requestedByEmployeeId,
         Guid departmentId,
         Guid fiscalYearId,
-        string purpose)
+        string purpose,
+        Guid? receivedByEmployeeId = null)
     {
         if (requestedByEmployeeId == Guid.Empty)
             throw new ArgumentException(
@@ -61,11 +77,17 @@ public sealed class Requisition
                 "Purpose cannot exceed 500 characters.",
                 nameof(purpose));
 
+        if (receivedByEmployeeId == Guid.Empty)
+            throw new ArgumentException(
+                "The designated receiving employee cannot be an empty identifier.",
+                nameof(receivedByEmployeeId));
+
         Id = Guid.NewGuid();
         RequestedByEmployeeId = requestedByEmployeeId;
         DepartmentId = departmentId;
         FiscalYearId = fiscalYearId;
         Purpose = purpose.Trim();
+        ReceivedByEmployeeId = receivedByEmployeeId;
         RequestedAtUtc = DateTime.UtcNow;
     }
 
@@ -86,8 +108,38 @@ public sealed class Requisition
                 throw new InvalidOperationException(
                     "A requisition number has already been assigned.");
 
-            RequisitionNumber = number.Trim();
+            var normalized = number.Trim();
+
+            if (!RisNumberPattern.IsMatch(normalized))
+                throw new ArgumentException(
+                    "New requisition numbers must use the official RIS " +
+                    "format CS-YY-MM-###.",
+                    nameof(number));
+
+            RequisitionNumber = normalized;
         }
+
+    /// <summary>
+    /// Changes the employee designated to receive the issued items. The
+    /// designated employee must belong to the requesting department and be
+    /// active; that organization validation is performed by the application
+    /// layer because Organization is a separate module.
+    /// </summary>
+    public void ChangeReceivedBy(Guid? receivedByEmployeeId)
+    {
+        if (Status != RequisitionStatus.Draft &&
+            Status != RequisitionStatus.Submitted)
+            throw new InvalidOperationException(
+                "The designated receiving employee can only be changed while " +
+                "the requisition is draft or submitted.");
+
+        if (receivedByEmployeeId == Guid.Empty)
+            throw new ArgumentException(
+                "The designated receiving employee cannot be an empty identifier.",
+                nameof(receivedByEmployeeId));
+
+        ReceivedByEmployeeId = receivedByEmployeeId;
+    }
 
     public void AddItem(RequisitionItem item)
     {
@@ -184,6 +236,43 @@ public sealed class Requisition
             item.MarkFulfilled();
 
         Status = RequisitionStatus.Fulfilled;
+    }
+
+    /// <summary>
+    /// Applies one warehouse issuance document to the requisition. Quantities
+    /// accumulate per requisition item; the requisition becomes fulfilled only
+    /// when every item has zero remaining quantity.
+    /// </summary>
+    public void ApplyIssuance(
+        IReadOnlyDictionary<Guid, decimal> issuedQuantities)
+    {
+        ArgumentNullException.ThrowIfNull(issuedQuantities);
+
+        if (issuedQuantities.Count == 0)
+            throw new InvalidOperationException(
+                "An issuance must contain at least one quantity.");
+
+        if (Status == RequisitionStatus.Approved)
+            BeginFulfillment();
+
+        if (Status != RequisitionStatus.FulfillmentInProgress)
+            throw new InvalidOperationException(
+                "Only approved requisitions or requisitions in progress can " +
+                "record a warehouse issuance.");
+
+        foreach (var (requisitionItemId, quantityIssued) in issuedQuantities)
+        {
+            var item = _items.FirstOrDefault(
+                existing => existing.Id == requisitionItemId)
+                ?? throw new InvalidOperationException(
+                    $"Requisition item '{requisitionItemId}' does not belong " +
+                    $"to requisition '{RequisitionNumber}'.");
+
+            item.RecordIssuedQuantity(quantityIssued);
+        }
+
+        if (_items.All(item => item.IsFullyFulfilled))
+            Status = RequisitionStatus.Fulfilled;
     }
 
     public void RestoreApprovedStatus()

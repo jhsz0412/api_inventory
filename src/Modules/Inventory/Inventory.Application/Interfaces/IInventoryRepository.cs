@@ -24,7 +24,15 @@ public interface IInventoryRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<InventoryItem?> GetItemByStockNumberAsync(
+        string stockNumber,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+        IReadOnlyCollection<Guid> ids,
         CancellationToken cancellationToken = default);
 
     Task<bool> CategoryCodeExistsAsync(
@@ -53,6 +61,13 @@ public interface IInventoryRepository
 
     Task<bool> ItemCodeExistsAsync(
         string code,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reserves the next backend-generated, six-digit stock number.
+    /// The number is never returned twice, even if the item is deleted.
+    /// </summary>
+    Task<string> GetNextStockNumberAsync(
         CancellationToken cancellationToken = default);
 
     Task AddCategoryAsync(
@@ -87,6 +102,12 @@ public interface IInventoryRepository
     GetStockTransactionsByItemIdAsync(
         Guid inventoryItemId,
         CancellationToken cancellationToken = default);
+
+
+    Task<IReadOnlyCollection<InventoryStockTransaction>>
+        GetStockTransactionsByItemIdOrderedAsync(
+            Guid inventoryItemId,
+            CancellationToken cancellationToken = default);
 
 
     Task<IReadOnlyCollection<InventoryStockTransaction>>

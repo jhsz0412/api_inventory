@@ -22,6 +22,9 @@ public sealed class InventoryDbContext : DbContext
     public DbSet<InventoryItem> InventoryItems =>
         Set<InventoryItem>();
 
+    public DbSet<InventoryItemNumberSequence> InventoryItemNumberSequences =>
+        Set<InventoryItemNumberSequence>();
+
     public DbSet<InventoryStockBalance> InventoryStockBalances => 
         Set<InventoryStockBalance>();
 
@@ -47,6 +50,9 @@ public sealed class InventoryDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(
             new InventoryItemConfiguration());
+
+        modelBuilder.ApplyConfiguration(
+            new InventoryItemNumberSequenceConfiguration());
 
         modelBuilder.ApplyConfiguration(
             new InventoryLocationStockBalanceConfiguration());

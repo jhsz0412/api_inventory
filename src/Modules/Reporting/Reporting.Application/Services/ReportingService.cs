@@ -80,6 +80,31 @@ public sealed class ReportingService : IReportingService
             cancellationToken);
     }
 
+    public async Task<MonthlyRsmiReport> GetMonthlyRsmiReportAsync(
+        MonthlyRsmiReportRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.Month is < 1 or > 12)
+        {
+            throw new ArgumentException(
+                "The reporting month must be between 1 and 12.",
+                nameof(request));
+        }
+
+        if (request.Year is < 1 or > 9999)
+        {
+            throw new ArgumentException(
+                "The reporting year must be between 1 and 9999.",
+                nameof(request));
+        }
+
+        return await _repository.GetMonthlyRsmiReportAsync(
+            request,
+            cancellationToken);
+    }
+
     public async Task<InventoryOverviewSummary>
     GetInventoryOverviewSummaryAsync(
         CancellationToken cancellationToken = default)
