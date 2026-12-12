@@ -1,15 +1,19 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Requisitions.Application.Interfaces;
 using Requisitions.Domain.Entities;
 using Requisitions.Domain.Enums;
 using Requisitions.Infrastructure.Persistence;
 using System.Data;
+using System.Data.Common;
 
 namespace Requisitions.Infrastructure.Persistence.Repositories;
 
 public sealed class RequisitionIssuanceRepository
     : IRequisitionIssuanceRepository
 {
+    private const int AppLockTimeoutMilliseconds = 15000;
+
     private readonly RequisitionsDbContext _context;
 
     public RequisitionIssuanceRepository(RequisitionsDbContext context)
@@ -34,6 +38,40 @@ public sealed class RequisitionIssuanceRepository
             .Include(x => x.Items)
             .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+    }
+
+    public Task<RequisitionIssuance?> GetByRequestIdAsync(
+        Guid requisitionId,
+        Guid requestId,
+        CancellationToken cancellationToken = default)
+    {
+        return _context.RequisitionIssuances
+            .Include(x => x.Items)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.RequisitionId == requisitionId &&
+                     x.ClientRequestId == requestId,
+                cancellationToken);
+    }
+
+    public async Task AcquireIssuanceLockAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (requisitionId == Guid.Empty)
+            throw new ArgumentException(
+                "Requisition ID is required.",
+                nameof(requisitionId));
+
+        // The unit tests use EF InMemory, which cannot execute
+        // sp_getapplock. Production and SQL Server integration runs take the
+        // relational path below.
+        if (!_context.Database.IsRelational())
+            return;
+
+        await AcquireApplicationLockAsync(
+            $"requisition-issuance:{requisitionId:N}",
+            cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<RequisitionIssuance>>
@@ -151,5 +189,52 @@ public sealed class RequisitionIssuanceRepository
         await _context.SaveChangesAsync(cancellationToken);
 
         return nextNumber;
+    }
+
+    private async Task AcquireApplicationLockAsync(
+        string resource,
+        CancellationToken cancellationToken)
+    {
+        var connection = _context.Database.GetDbConnection();
+
+        if (connection.State != ConnectionState.Open)
+            await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "sp_getapplock";
+        command.CommandType = CommandType.StoredProcedure;
+        command.Transaction = _context.Database.CurrentTransaction
+            ?.GetDbTransaction();
+
+        AddParameter(command, "@Resource", resource);
+        AddParameter(command, "@LockMode", "Exclusive");
+        AddParameter(command, "@LockOwner", "Transaction");
+        AddParameter(command, "@LockTimeout", AppLockTimeoutMilliseconds);
+
+        var returnValue = command.CreateParameter();
+        returnValue.ParameterName = "@Result";
+        returnValue.DbType = DbType.Int32;
+        returnValue.Direction = ParameterDirection.ReturnValue;
+        command.Parameters.Add(returnValue);
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        var result = returnValue.Value is int value ? value : -999;
+
+        if (result < 0)
+            throw new InvalidOperationException(
+                "This requisition is currently being issued by another " +
+                "request. Please retry the issuance.");
+    }
+
+    private static void AddParameter(
+        DbCommand command,
+        string name,
+        object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 }

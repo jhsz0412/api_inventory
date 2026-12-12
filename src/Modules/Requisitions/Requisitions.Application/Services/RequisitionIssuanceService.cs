@@ -8,8 +8,8 @@ namespace Requisitions.Application.Services;
 
 /// <summary>
 /// Coordinates the warehouse issuance document with the Inventory module.
-/// Phase 4 supports one complete issuance of the remaining approved
-/// quantities; partial and repeated issuance are later phases.
+/// A requisition may be issued partially and repeatedly; each issuance
+/// document deducts stock once and accumulates the fulfilled quantities.
 /// </summary>
 public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
 {
@@ -58,12 +58,17 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
 
         // Replaying the same request must return the already-issued document
         // without deducting stock again.
-        var existing = await FindIssuedDocumentAsync(
+        var existing = await _issuanceRepository.GetByRequestIdAsync(
             requisitionId,
+            request.RequestId,
             cancellationToken);
 
         if (existing is not null)
+        {
+            EnsureReplayMatchesRequest(existing, request);
+
             return await MapDetailAsync(existing, cancellationToken);
+        }
 
         var now = DateTime.UtcNow;
 
@@ -147,20 +152,34 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         string issuanceNumber,
         CancellationToken cancellationToken)
     {
+        // The lock is transaction-scoped and serializes issuance for this
+        // requisition. Concurrent requests therefore read the quantities
+        // committed by the request that ran before them.
+        await _issuanceRepository.AcquireIssuanceLockAsync(
+            requisitionId,
+            cancellationToken);
+
+        // The replay check is repeated inside the transaction so a concurrent
+        // retry cannot create a second document for the same request.
+        var existing = await _issuanceRepository.GetByRequestIdAsync(
+            requisitionId,
+            request.RequestId,
+            cancellationToken);
+
+        if (existing is not null)
+        {
+            EnsureReplayMatchesRequest(existing, request);
+
+            return existing;
+        }
+
+        // The requisition is loaded only after the lock is held so the
+        // cumulative fulfilled quantities are the latest committed values.
         var requisition = await _requisitionRepository.GetByIdAsync(
             requisitionId,
             cancellationToken)
             ?? throw new KeyNotFoundException(
                 $"Requisition '{requisitionId}' was not found.");
-
-        // The replay check is repeated inside the transaction so a concurrent
-        // request cannot create a second issued document.
-        var existing = await FindIssuedDocumentAsync(
-            requisitionId,
-            cancellationToken);
-
-        if (existing is not null)
-            return existing;
 
         ValidateRequisition(requisition);
 
@@ -189,6 +208,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
             issuanceNumber,
             requisition.Id,
             issuedByEmployeeId,
+            request.RequestId,
             request.Remarks);
 
         foreach (var line in lines)
@@ -211,33 +231,29 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
 
         issuance.MarkIssued();
 
-        if (requisition.Status == RequisitionStatus.Approved)
-            requisition.BeginFulfillment();
+        // Accumulates the issued quantities and marks the requisition
+        // fulfilled only when every item has zero remaining quantity.
+        requisition.ApplyIssuance(
+            lines.ToDictionary(
+                line => line.RequisitionItemId,
+                line => line.QuantityIssued));
 
-        requisition.MarkFulfilled();
-
-        // Persists the issuance document, its items, and the requisition
-        // status in the same transaction as the stock deduction.
+        // Persists the issuance document, its items, the accumulated
+        // fulfillment quantities, and the requisition status in the same
+        // transaction as the stock deduction.
         await _requisitionRepository.SaveChangesAsync(cancellationToken);
 
         return issuance;
     }
 
-    private async Task<RequisitionIssuance?> FindIssuedDocumentAsync(
-        Guid requisitionId,
-        CancellationToken cancellationToken)
-    {
-        var issuances = await _issuanceRepository.GetByRequisitionIdAsync(
-            requisitionId,
-            cancellationToken);
-
-        return issuances.FirstOrDefault(
-            issuance => issuance.Status == RequisitionIssuanceStatus.Issued);
-    }
-
     private static void ValidateRequestShape(
         CreateRequisitionIssuanceRequest request)
     {
+        if (request.RequestId == Guid.Empty)
+            throw new ArgumentException(
+                "A request idempotency identifier is required.",
+                nameof(request));
+
         if (request.Items is null || request.Items.Count == 0)
             throw new ArgumentException(
                 "At least one issuance item is required.",
@@ -275,6 +291,43 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                 "A requisition item cannot appear more than once in an " +
                 "issuance document.");
         }
+    }
+
+    /// <summary>
+    /// A request idempotency identifier may only replay the payload it was
+    /// originally used for. Reusing it with different quantities or lines is a
+    /// client mistake, not a replay, and must not silently return the original
+    /// document.
+    /// </summary>
+    private static void EnsureReplayMatchesRequest(
+        RequisitionIssuance existing,
+        CreateRequisitionIssuanceRequest request)
+    {
+        var existingLines = existing.Items
+            .Select(item => (
+                item.RequisitionItemId,
+                item.StorageLocationId,
+                item.QuantityIssued))
+            .OrderBy(line => line.RequisitionItemId)
+            .ThenBy(line => line.StorageLocationId)
+            .ThenBy(line => line.QuantityIssued)
+            .ToArray();
+
+        var requestedLines = request.Items
+            .Select(item => (
+                item.RequisitionItemId,
+                item.StorageLocationId,
+                item.QuantityIssued))
+            .OrderBy(line => line.RequisitionItemId)
+            .ThenBy(line => line.StorageLocationId)
+            .ThenBy(line => line.QuantityIssued)
+            .ToArray();
+
+        if (!existingLines.SequenceEqual(requestedLines))
+            throw new InvalidOperationException(
+                "The request idempotency identifier was already used for a " +
+                "different issuance payload. Use a new request identifier for " +
+                "a new issuance.");
     }
 
     private static void ValidateRequisition(Requisition requisition)
@@ -316,22 +369,8 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         var requisitionItems = requisition.Items.ToDictionary(
             item => item.Id);
 
-        var suppliedRequisitionItemIds = request.Items
-            .Select(item => item.RequisitionItemId)
-            .ToHashSet();
-
-        var missing = requisition.Items
-            .Where(item => !suppliedRequisitionItemIds.Contains(item.Id))
-            .ToArray();
-
-        if (missing.Length > 0)
-        {
-            throw new InvalidOperationException(
-                "Phase 4 supports one complete issuance of the remaining " +
-                "approved quantities. The issuance must include every " +
-                "requisition item: " +
-                string.Join(", ", missing.Select(item => item.Id)) + ".");
-        }
+        // Lines that are not being issued may be omitted, so no requisition
+        // item is required to appear in this document.
 
         var lines = new List<IssuanceLine>(request.Items.Count);
         var seenItemLocations = new HashSet<(Guid, Guid)>();
@@ -348,8 +387,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                     $"'{requisition.RequisitionNumber}'.");
             }
 
-            var remaining = requisitionItem.QuantityRequested -
-                            requisitionItem.FulfilledQuantity;
+            var remaining = requisitionItem.RemainingQuantity;
 
             if (remaining <= 0)
             {
@@ -358,14 +396,12 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                     "been fulfilled.");
             }
 
-            if (requestedLine.QuantityIssued != remaining)
+            if (requestedLine.QuantityIssued > remaining)
             {
                 throw new InvalidOperationException(
-                    "Phase 4 supports one complete issuance of the remaining " +
-                    $"approved quantities. Requisition item " +
-                    $"'{requisitionItem.Id}' must be issued in full: " +
-                    $"remaining quantity is {remaining}, requested " +
-                    $"{requestedLine.QuantityIssued}.");
+                    $"The issued quantity {requestedLine.QuantityIssued} " +
+                    $"cannot exceed the remaining quantity {remaining} for " +
+                    $"requisition item '{requisitionItem.Id}'.");
             }
 
             if (!seenItemLocations.Add((

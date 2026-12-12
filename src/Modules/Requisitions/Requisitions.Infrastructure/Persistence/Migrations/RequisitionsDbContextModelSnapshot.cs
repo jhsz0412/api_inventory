@@ -80,6 +80,9 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -125,9 +128,9 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                     b.HasIndex("RequisitionId")
                         .HasDatabaseName("IX_RequisitionIssuances_RequisitionId");
 
-                    b.HasIndex(new[] { "RequisitionId" }, "UX_RequisitionIssuances_RequisitionId_Issued")
+                    b.HasIndex(new[] { "RequisitionId", "ClientRequestId" }, "UX_RequisitionIssuances_RequisitionId_ClientRequestId")
                         .IsUnique()
-                        .HasFilter("[Status] = 'Issued'");
+                        .HasFilter("[ClientRequestId] IS NOT NULL");
 
                     b.ToTable("RequisitionIssuances", (string)null);
                 });

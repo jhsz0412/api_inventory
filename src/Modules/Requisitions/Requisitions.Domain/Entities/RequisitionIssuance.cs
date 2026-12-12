@@ -19,6 +19,13 @@ public sealed class RequisitionIssuance
     public Guid RequisitionId { get; private set; }
 
     /// <summary>
+    /// Client-generated idempotency identifier for the issuance request. A
+    /// retry of the same request returns this document instead of creating a
+    /// second one. Historical Phase 4 documents have no value.
+    /// </summary>
+    public Guid? ClientRequestId { get; private set; }
+
+    /// <summary>
     /// The authenticated warehouse employee who performed the issuance.
     /// </summary>
     public Guid IssuedByEmployeeId { get; private set; }
@@ -49,6 +56,7 @@ public sealed class RequisitionIssuance
         string issuanceNumber,
         Guid requisitionId,
         Guid issuedByEmployeeId,
+        Guid clientRequestId,
         string? remarks = null)
     {
         if (string.IsNullOrWhiteSpace(issuanceNumber))
@@ -71,6 +79,11 @@ public sealed class RequisitionIssuance
                 "Issuing employee is required.",
                 nameof(issuedByEmployeeId));
 
+        if (clientRequestId == Guid.Empty)
+            throw new ArgumentException(
+                "A request idempotency identifier is required.",
+                nameof(clientRequestId));
+
         if (remarks?.Trim().Length > 500)
             throw new ArgumentException(
                 "Remarks cannot exceed 500 characters.",
@@ -81,6 +94,7 @@ public sealed class RequisitionIssuance
         Id = Guid.NewGuid();
         IssuanceNumber = issuanceNumber.Trim();
         RequisitionId = requisitionId;
+        ClientRequestId = clientRequestId;
         IssuedByEmployeeId = issuedByEmployeeId;
         IssuedAtUtc = now;
         Status = RequisitionIssuanceStatus.Draft;

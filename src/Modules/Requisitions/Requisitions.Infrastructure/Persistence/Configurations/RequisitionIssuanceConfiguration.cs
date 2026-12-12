@@ -26,13 +26,16 @@ public sealed class RequisitionIssuanceConfiguration
         builder.HasIndex(x => x.RequisitionId)
             .HasDatabaseName("IX_RequisitionIssuances_RequisitionId");
 
-        // Phase 4 allows one issued document per RIS. The filter keeps the
-        // index from blocking future draft or cancelled documents.
+        // A requisition can now have several issued documents (partial and
+        // repeated issuance). The client request identifier keeps retries
+        // idempotent without blocking legitimate repeated issuances.
+        builder.Property(x => x.ClientRequestId);
+
         builder.HasIndex(
-                x => x.RequisitionId,
-                "UX_RequisitionIssuances_RequisitionId_Issued")
+                x => new { x.RequisitionId, x.ClientRequestId },
+                "UX_RequisitionIssuances_RequisitionId_ClientRequestId")
             .IsUnique()
-            .HasFilter("[Status] = 'Issued'");
+            .HasFilter("[ClientRequestId] IS NOT NULL");
 
         builder.Property(x => x.IssuedByEmployeeId)
             .IsRequired();

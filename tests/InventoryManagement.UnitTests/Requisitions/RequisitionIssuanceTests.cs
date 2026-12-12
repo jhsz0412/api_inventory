@@ -202,27 +202,44 @@ public class RequisitionIssuanceTests
                 app.CreateRequest(quantity: 6m),
                 app.IssuerId));
 
-        Assert.Contains("must be issued in full", exception.Message);
+        Assert.Contains("cannot exceed the remaining quantity", exception.Message);
 
         await app.AssertNothingWasIssuedAsync();
     }
 
     [Fact]
-    public async Task CreateAsync_PartialQuantity_IsRejectedForPhaseFour()
+    public async Task CreateAsync_PartialQuantity_IssuesOnlyRequestedQuantity()
     {
         // Arrange
         await using var app = await RequisitionIssuanceTestApp.CreateAsync();
 
-        // Act and assert
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.CreateAsync(
-                app.Requisition.Id,
-                app.CreateRequest(quantity: 3m),
-                app.IssuerId));
+        // Act
+        var issuance = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
 
-        Assert.Contains("must be issued in full", exception.Message);
+        // Assert
+        Assert.Equal("Issued", issuance.Status);
+        Assert.Equal(3m, Assert.Single(issuance.Items).QuantityIssued);
 
-        await app.AssertNothingWasIssuedAsync();
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(
+            RequisitionStatus.FulfillmentInProgress,
+            requisition.Status);
+
+        var item = requisition.Items.Single();
+        Assert.Equal(3m, item.FulfilledQuantity);
+        Assert.Equal(2m, item.RemainingQuantity);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(7m, locationBalance!.QuantityOnHand);
+        Assert.Equal(7m, aggregateBalance!.QuantityOnHand);
     }
 
     [Fact]
@@ -230,7 +247,7 @@ public class RequisitionIssuanceTests
     {
         // Arrange
         await using var app = await RequisitionIssuanceTestApp.CreateAsync();
-        var request = app.CreateRequest();
+        var request = app.CreateRequest(quantity: 3m);
 
         var first = await app.Service.CreateAsync(
             app.Requisition.Id,
@@ -251,12 +268,17 @@ public class RequisitionIssuanceTests
             1,
             await app.RequisitionsDb.RequisitionIssuances.CountAsync());
 
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(3m, requisition.Items.Single().FulfilledQuantity);
+
         var locationBalance = await app.GetLocationBalanceAsync(
             app.LocationA.Id);
         var aggregateBalance = await app.GetAggregateBalanceAsync();
 
-        Assert.Equal(5m, locationBalance!.QuantityOnHand);
-        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+        Assert.Equal(7m, locationBalance!.QuantityOnHand);
+        Assert.Equal(7m, aggregateBalance!.QuantityOnHand);
 
         var stockOutCount = (await app.InventoryService
                 .GetStockTransactionsAsync(app.Item.Id))
@@ -265,6 +287,393 @@ public class RequisitionIssuanceTests
                 InventoryStockTransactionType.StockOut);
 
         Assert.Equal(1, stockOutCount);
+    }
+
+    [Fact]
+    public async Task CreateAsync_EmptyItems_IsRejectedBeforeIssuing()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        var request = new CreateRequisitionIssuanceRequest
+        {
+            RequestId = Guid.NewGuid(),
+            Items = []
+        };
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => app.Service.CreateAsync(
+                app.Requisition.Id,
+                request,
+                app.IssuerId));
+
+        Assert.Contains("At least one issuance item", exception.Message);
+
+        await app.AssertNothingWasIssuedAsync();
+    }
+
+    [Fact]
+    public async Task CreateAsync_EmptyRequestId_IsRejectedBeforeIssuing()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => app.Service.CreateAsync(
+                app.Requisition.Id,
+                app.CreateRequest(requestId: Guid.Empty),
+                app.IssuerId));
+
+        Assert.Contains(
+            "request idempotency identifier",
+            exception.Message);
+
+        await app.AssertNothingWasIssuedAsync();
+    }
+
+    [Fact]
+    public async Task CreateAsync_ReplayWithDifferentQuantities_IsRejected()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+        var requestId = Guid.NewGuid();
+
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m, requestId: requestId),
+            app.IssuerId);
+
+        // Act: the same identifier is reused with a different quantity.
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(
+                app.Requisition.Id,
+                app.CreateRequest(quantity: 2m, requestId: requestId),
+                app.IssuerId));
+
+        // Assert: the mismatch is rejected and nothing else was issued.
+        Assert.Contains("different issuance payload", exception.Message);
+
+        Assert.Equal(
+            1,
+            await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(3m, requisition.Items.Single().FulfilledQuantity);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+
+        Assert.Equal(7m, locationBalance!.QuantityOnHand);
+
+        var stockOutCount = (await app.InventoryService
+                .GetStockTransactionsAsync(app.Item.Id))
+            .Count(transaction =>
+                transaction.TransactionType ==
+                InventoryStockTransactionType.StockOut);
+
+        Assert.Equal(1, stockOutCount);
+    }
+
+    [Fact]
+    public async Task CreateAsync_MultipleIssuances_AccumulateFulfillment()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        // Act
+        var first = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
+
+        var second = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2m),
+            app.IssuerId);
+
+        // Assert
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.NotEqual(first.IssuanceNumber, second.IssuanceNumber);
+
+        var documents = await app.RequisitionsDb.RequisitionIssuances
+            .AsNoTracking()
+            .OrderBy(x => x.CreatedAtUtc)
+            .ToListAsync();
+
+        Assert.Equal(2, documents.Count);
+
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(RequisitionStatus.Fulfilled, requisition.Status);
+        Assert.Equal(5m, requisition.Items.Single().FulfilledQuantity);
+        Assert.Equal(0m, requisition.Items.Single().RemainingQuantity);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+
+        var stockOutReferences = (await app.InventoryService
+                .GetStockTransactionsAsync(app.Item.Id))
+            .Where(transaction =>
+                transaction.TransactionType ==
+                InventoryStockTransactionType.StockOut)
+            .Select(transaction => transaction.ReferenceNumber)
+            .ToArray();
+
+        Assert.Equal(2, stockOutReferences.Length);
+        Assert.Contains(first.IssuanceNumber, stockOutReferences);
+        Assert.Contains(second.IssuanceNumber, stockOutReferences);
+    }
+
+    [Fact]
+    public async Task CreateAsync_TwoIdenticalRequests_CreateSeparateDocuments()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            requestedQuantity: 4m);
+
+        // Act: two legitimate requests with the same quantity, but distinct
+        // idempotency identifiers.
+        var first = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2m),
+            app.IssuerId);
+
+        var second = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2m),
+            app.IssuerId);
+
+        // Assert
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.NotEqual(first.IssuanceNumber, second.IssuanceNumber);
+
+        Assert.Equal(
+            2,
+            await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(4m, requisition.Items.Single().FulfilledQuantity);
+        Assert.Equal(RequisitionStatus.Fulfilled, requisition.Status);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SecondIssuance_LeavesFirstDocumentUnchanged()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        var first = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
+
+        // Act
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2m),
+            app.IssuerId);
+
+        // Assert: the first document keeps its number, date, and quantity.
+        var firstDocument = await app.RequisitionsDb.RequisitionIssuances
+            .Include(x => x.Items)
+            .AsNoTracking()
+            .SingleAsync(x => x.Id == first.Id);
+
+        Assert.Equal(first.IssuanceNumber, firstDocument.IssuanceNumber);
+        Assert.Equal(first.IssuedAtUtc, firstDocument.IssuedAtUtc);
+        Assert.Equal(3m, firstDocument.Items.Single().QuantityIssued);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SecondIssuanceAboveRemaining_IsRejectedWithoutChanges()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
+
+        // Act and assert: only 2 units remain, so 3 must be rejected.
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(
+                app.Requisition.Id,
+                app.CreateRequest(quantity: 3m),
+                app.IssuerId));
+
+        Assert.Contains("remaining quantity", exception.Message);
+
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(3m, requisition.Items.Single().FulfilledQuantity);
+        Assert.Equal(
+            RequisitionStatus.FulfillmentInProgress,
+            requisition.Status);
+
+        Assert.Equal(
+            1,
+            await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+
+        Assert.Equal(7m, locationBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task CreateAsync_DecimalQuantities_Accumulate()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+
+        // Act
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2.5m),
+            app.IssuerId);
+
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 2.5m),
+            app.IssuerId);
+
+        // Assert
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(5m, requisition.Items.Single().FulfilledQuantity);
+        Assert.Equal(RequisitionStatus.Fulfilled, requisition.Status);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task CreateAsync_IssueAvailableQuantity_LeavesRemainderPending()
+    {
+        // Arrange: requested 100, only 60 on hand.
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            requestedQuantity: 100m,
+            stockQuantity: 60m);
+
+        // Act
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 60m),
+            app.IssuerId);
+
+        // Assert
+        var requisition = await app.GetRequisitionAsync();
+
+        Assert.NotNull(requisition);
+        Assert.Equal(60m, requisition.Items.Single().FulfilledQuantity);
+        Assert.Equal(40m, requisition.Items.Single().RemainingQuantity);
+        Assert.Equal(
+            RequisitionStatus.FulfillmentInProgress,
+            requisition.Status);
+    }
+
+    [Fact]
+    public async Task CreateAsync_OmittedItem_RemainsPendingUntilIssued()
+    {
+        // Arrange
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            withSecondItem: true,
+            secondRequestedQuantity: 4m);
+
+        Assert.NotNull(app.RequisitionItem2);
+
+        // Act: issue only the first item.
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 5m),
+            app.IssuerId);
+
+        // Assert
+        var partial = await app.GetRequisitionAsync();
+
+        Assert.NotNull(partial);
+        Assert.Equal(
+            RequisitionStatus.FulfillmentInProgress,
+            partial.Status);
+        Assert.Equal(5m, partial.Items.Single(
+            item => item.Id == app.RequisitionItem.Id).FulfilledQuantity);
+        Assert.Equal(0m, partial.Items.Single(
+            item => item.Id == app.RequisitionItem2!.Id).FulfilledQuantity);
+
+        // Act: issue the omitted item.
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(
+                quantity: 4m,
+                requisitionItem: app.RequisitionItem2),
+            app.IssuerId);
+
+        // Assert
+        var fulfilled = await app.GetRequisitionAsync();
+
+        Assert.NotNull(fulfilled);
+        Assert.Equal(RequisitionStatus.Fulfilled, fulfilled.Status);
+        Assert.All(
+            fulfilled.Items,
+            item => Assert.Equal(0m, item.RemainingQuantity));
+
+        Assert.Equal(
+            2,
+            await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+    }
+
+    [Fact]
+    public void ApplyIssuance_CumulativeQuantityCannotExceedRequestedQuantity()
+    {
+        // Arrange
+        var requisition = new Requisition(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Office supplies");
+
+        requisition.AssignRequisitionNumber("CS-26-12-900");
+
+        var item = new RequisitionItem(
+            requisition.Id,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            100m,
+            10m);
+
+        requisition.AddItem(item);
+        requisition.Submit();
+        requisition.Approve();
+
+        requisition.ApplyIssuance(
+            new Dictionary<Guid, decimal> { [item.Id] = 60m });
+
+        // Act and assert: a second 60 would exceed the requested 100.
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => requisition.ApplyIssuance(
+                new Dictionary<Guid, decimal> { [item.Id] = 60m }));
+
+        Assert.Contains("exceeds the remaining quantity", exception.Message);
+        Assert.Equal(60m, item.FulfilledQuantity);
+        Assert.Equal(
+            RequisitionStatus.FulfillmentInProgress,
+            requisition.Status);
     }
 
     [Theory]
@@ -426,7 +835,9 @@ public class RequisitionIssuanceTests
             RequisitionIssuanceService service,
             Requisition requisition,
             RequisitionItem requisitionItem,
+            RequisitionItem? requisitionItem2,
             InventoryItem item,
+            InventoryItem? item2,
             StorageLocation locationA,
             StorageLocation locationB,
             Guid issuerId)
@@ -438,7 +849,9 @@ public class RequisitionIssuanceTests
             Service = service;
             Requisition = requisition;
             RequisitionItem = requisitionItem;
+            RequisitionItem2 = requisitionItem2;
             Item = item;
+            Item2 = item2;
             LocationA = locationA;
             LocationB = locationB;
             IssuerId = issuerId;
@@ -458,7 +871,11 @@ public class RequisitionIssuanceTests
 
         public RequisitionItem RequisitionItem { get; }
 
+        public RequisitionItem? RequisitionItem2 { get; }
+
         public InventoryItem Item { get; }
+
+        public InventoryItem? Item2 { get; }
 
         public StorageLocation LocationA { get; }
 
@@ -470,7 +887,10 @@ public class RequisitionIssuanceTests
             RequisitionStatus status = RequisitionStatus.Approved,
             decimal requestedQuantity = 5m,
             decimal stockQuantity = 10m,
-            DeliveryStatus? deliveryStatus = null)
+            DeliveryStatus? deliveryStatus = null,
+            bool withSecondItem = false,
+            decimal secondRequestedQuantity = 5m,
+            decimal secondStockQuantity = 10m)
         {
             var requisitionsDb = new RequisitionsDbContext(
                 new DbContextOptionsBuilder<RequisitionsDbContext>()
@@ -513,6 +933,17 @@ public class RequisitionIssuanceTests
                     null,
                     0m));
 
+            var item2 = withSecondItem
+                ? await inventoryService.CreateItemAsync(
+                    new CreateInventoryItemRequest(
+                        "ITEM-002",
+                        "Bond Paper",
+                        category.Id,
+                        unit.Id,
+                        null,
+                        0m))
+                : null;
+
             var locationA = await inventoryService.CreateStorageLocationAsync(
                 new CreateStorageLocationRequest(
                     warehouse.Id,
@@ -533,6 +964,16 @@ public class RequisitionIssuanceTests
                         locationA.Id,
                         stockQuantity,
                         "OPENING-STOCK"));
+            }
+
+            if (item2 is not null && secondStockQuantity > 0)
+            {
+                await inventoryService.ReceiveStockAtLocationAsync(
+                    new ReceiveStockAtLocationRequest(
+                        item2.Id,
+                        locationA.Id,
+                        secondStockQuantity,
+                        "OPENING-STOCK-2"));
             }
 
             var organization = new FakeRequisitionOrganizationDirectory();
@@ -577,6 +1018,20 @@ public class RequisitionIssuanceTests
                 10m);
 
             requisition.AddItem(requisitionItem);
+
+            RequisitionItem? requisitionItem2 = null;
+
+            if (item2 is not null)
+            {
+                requisitionItem2 = new RequisitionItem(
+                    requisition.Id,
+                    Guid.NewGuid(),
+                    item2.Id,
+                    secondRequestedQuantity,
+                    10m);
+
+                requisition.AddItem(requisitionItem2);
+            }
 
             ApplyStatus(requisition, status);
 
@@ -629,7 +1084,9 @@ public class RequisitionIssuanceTests
                 service,
                 requisition,
                 requisitionItem,
+                requisitionItem2,
                 item,
+                item2,
                 locationA,
                 locationB,
                 issuerId);
@@ -637,21 +1094,24 @@ public class RequisitionIssuanceTests
 
         public CreateRequisitionIssuanceRequest CreateRequest(
             decimal? quantity = null,
-            Guid? storageLocationId = null)
+            Guid? storageLocationId = null,
+            Guid? requestId = null,
+            RequisitionItem? requisitionItem = null)
         {
+            var item = requisitionItem ?? RequisitionItem;
+
             return new CreateRequisitionIssuanceRequest
             {
+                RequestId = requestId ?? Guid.NewGuid(),
                 Remarks = "Issued by the warehouse.",
                 Items =
                 [
                     new CreateRequisitionIssuanceItemRequest
                     {
-                        RequisitionItemId = RequisitionItem.Id,
+                        RequisitionItemId = item.Id,
                         StorageLocationId =
                             storageLocationId ?? LocationA.Id,
-                        QuantityIssued = quantity ??
-                            RequisitionItem.QuantityRequested -
-                            RequisitionItem.FulfilledQuantity
+                        QuantityIssued = quantity ?? item.RemainingQuantity
                     }
                 ]
             };
@@ -687,9 +1147,9 @@ public class RequisitionIssuanceTests
             var requisition = await GetRequisitionAsync();
 
             Assert.NotNull(requisition);
-            Assert.Equal(
-                0m,
-                requisition.Items.Single().FulfilledQuantity);
+            Assert.All(
+                requisition.Items,
+                item => Assert.Equal(0m, item.FulfilledQuantity));
 
             var locationBalance = await GetLocationBalanceAsync(
                 LocationA.Id);

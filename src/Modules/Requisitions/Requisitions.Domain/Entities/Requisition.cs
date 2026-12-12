@@ -238,6 +238,43 @@ public sealed class Requisition
         Status = RequisitionStatus.Fulfilled;
     }
 
+    /// <summary>
+    /// Applies one warehouse issuance document to the requisition. Quantities
+    /// accumulate per requisition item; the requisition becomes fulfilled only
+    /// when every item has zero remaining quantity.
+    /// </summary>
+    public void ApplyIssuance(
+        IReadOnlyDictionary<Guid, decimal> issuedQuantities)
+    {
+        ArgumentNullException.ThrowIfNull(issuedQuantities);
+
+        if (issuedQuantities.Count == 0)
+            throw new InvalidOperationException(
+                "An issuance must contain at least one quantity.");
+
+        if (Status == RequisitionStatus.Approved)
+            BeginFulfillment();
+
+        if (Status != RequisitionStatus.FulfillmentInProgress)
+            throw new InvalidOperationException(
+                "Only approved requisitions or requisitions in progress can " +
+                "record a warehouse issuance.");
+
+        foreach (var (requisitionItemId, quantityIssued) in issuedQuantities)
+        {
+            var item = _items.FirstOrDefault(
+                existing => existing.Id == requisitionItemId)
+                ?? throw new InvalidOperationException(
+                    $"Requisition item '{requisitionItemId}' does not belong " +
+                    $"to requisition '{RequisitionNumber}'.");
+
+            item.RecordIssuedQuantity(quantityIssued);
+        }
+
+        if (_items.All(item => item.IsFullyFulfilled))
+            Status = RequisitionStatus.Fulfilled;
+    }
+
     public void RestoreApprovedStatus()
     {
         if (Status != RequisitionStatus.FulfillmentInProgress)

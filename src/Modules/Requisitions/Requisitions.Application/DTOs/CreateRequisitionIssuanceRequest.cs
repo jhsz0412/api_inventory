@@ -6,6 +6,12 @@ namespace Requisitions.Application.DTOs;
 /// </summary>
 public sealed class CreateRequisitionIssuanceRequest
 {
+    /// <summary>
+    /// Client-generated idempotency identifier. Replaying the same request
+    /// returns the original issuance document without deducting stock again.
+    /// </summary>
+    public Guid RequestId { get; init; }
+
     public string? Remarks { get; init; }
 
     public List<CreateRequisitionIssuanceItemRequest> Items { get; init; } = [];

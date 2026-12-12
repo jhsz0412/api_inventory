@@ -15,6 +15,14 @@ public sealed class RequisitionItem
     public decimal FulfilledQuantity { get; private set; }
 
     /// <summary>
+    /// Quantity that still has to be issued through warehouse issuance
+    /// documents. It is derived from the requested and fulfilled quantities.
+    /// </summary>
+    public decimal RemainingQuantity => QuantityRequested - FulfilledQuantity;
+
+    public bool IsFullyFulfilled => FulfilledQuantity >= QuantityRequested;
+
+    /// <summary>
     /// Unit cost captured from the approved PPMP when the item was requested.
     /// Keeping the snapshot preserves historical budget utilization if the
     /// PPMP is later revised and reapproved.
@@ -107,6 +115,26 @@ public sealed class RequisitionItem
     public void MarkFulfilled()
     {
         FulfilledQuantity = QuantityRequested;
+    }
+
+    /// <summary>
+    /// Adds one warehouse issuance quantity to the cumulative fulfilled
+    /// quantity. Partial issuances accumulate; the requested quantity is never
+    /// exceeded.
+    /// </summary>
+    public void RecordIssuedQuantity(decimal quantityIssued)
+    {
+        if (quantityIssued <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(quantityIssued),
+                "Issued quantity must be greater than zero.");
+
+        if (FulfilledQuantity + quantityIssued > QuantityRequested)
+            throw new InvalidOperationException(
+                $"Issued quantity {quantityIssued} exceeds the remaining " +
+                $"quantity {RemainingQuantity} for requisition item '{Id}'.");
+
+        FulfilledQuantity += quantityIssued;
     }
 
     private static void ValidateQuantity(decimal quantityRequested)
