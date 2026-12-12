@@ -33,6 +33,22 @@ public interface IRequisitionIssuanceInventoryService
         GetStorageLocationsAsync(
             IReadOnlyCollection<Guid> storageLocationIds,
             CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Receives returned stock at the requested storage locations
+    /// through the existing stock receipt operation.
+    /// </summary>
+    Task ReturnStockAtLocationAsync(
+        IReadOnlyCollection<RequisitionIssuanceStockLine> lines,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Issues stock out of the requested storage locations through the
+    /// existing location-aware stock issue operation.
+    /// </summary>
+    Task IssueStockAtLocationAsync(
+        IReadOnlyCollection<RequisitionIssuanceStockLine> lines,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record RequisitionIssuanceStockContext(
@@ -46,6 +62,18 @@ public sealed record RequisitionIssuanceStockItem(
     Guid InventoryItemId,
     Guid StorageLocationId,
     decimal Quantity);
+
+/// <summary>
+/// One stock movement line for returns (receipts) and for negative
+/// issuance corrections (compensating issues). Each line produces
+/// exactly one stock movement with its own unique reference.
+/// </summary>
+public sealed record RequisitionIssuanceStockLine(
+    Guid InventoryItemId,
+    Guid StorageLocationId,
+    decimal Quantity,
+    string MovementReference,
+    string? Remarks);
 
 public sealed record RequisitionIssuanceInventoryItemInfo(
     Guid InventoryItemId,

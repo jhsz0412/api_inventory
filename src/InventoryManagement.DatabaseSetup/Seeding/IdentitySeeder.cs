@@ -52,6 +52,10 @@ public static class IdentitySeeder
         "requisitions.fulfill",
         "requisitions.issue",
         "requisitions.issuances.read",
+        "requisitions.returns.create",
+        "requisitions.returns.read",
+        "requisitions.corrections.create",
+        "requisitions.corrections.read",
 
         "approvals.workflows.read",
         "approvals.workflows.manage",

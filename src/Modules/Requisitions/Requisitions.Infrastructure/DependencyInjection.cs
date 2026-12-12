@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Requisitions.Application.Interfaces;
@@ -33,6 +33,30 @@ public static class DependencyInjection
         services.AddScoped<
             IRequisitionIssuanceService,
             RequisitionIssuanceService>();
+
+        services.AddScoped<
+            IRequisitionIssuanceReturnRepository,
+            RequisitionIssuanceReturnRepository>();
+
+        services.AddScoped<
+            IRequisitionIssuanceCorrectionRepository,
+            RequisitionIssuanceCorrectionRepository>();
+
+        services.AddScoped<
+            IRequisitionReturnNumberSequenceRepository,
+            RequisitionReturnNumberSequenceRepository>();
+
+        services.AddScoped<
+            IRequisitionCorrectionNumberSequenceRepository,
+            RequisitionCorrectionNumberSequenceRepository>();
+
+        services.AddScoped<
+            IRequisitionIssuanceReturnService,
+            RequisitionIssuanceReturnService>();
+
+        services.AddScoped<
+            IRequisitionIssuanceCorrectionService,
+            RequisitionIssuanceCorrectionService>();
 
         return services;
     }

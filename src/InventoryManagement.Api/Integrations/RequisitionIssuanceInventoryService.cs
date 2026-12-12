@@ -160,6 +160,93 @@ public sealed class RequisitionIssuanceInventoryService
             cancellationToken);
     }
 
+    public async Task ReturnStockAtLocationAsync(
+        IReadOnlyCollection<RequisitionIssuanceStockLine> lines,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        if (lines.Count == 0)
+            throw new ArgumentException(
+                "At least one stock line is required.",
+                nameof(lines));
+
+        await ValidateStockLinesAsync(lines, cancellationToken);
+
+        // Each line becomes its own StockIn transaction with its own
+        // reference number, so the stock card stays fully traceable.
+        foreach (var line in lines)
+        {
+            await _inventoryService.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    line.InventoryItemId,
+                    line.StorageLocationId,
+                    line.Quantity,
+                    line.MovementReference,
+                    line.Remarks),
+                cancellationToken);
+        }
+    }
+
+    public async Task IssueStockAtLocationAsync(
+        IReadOnlyCollection<RequisitionIssuanceStockLine> lines,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        if (lines.Count == 0)
+            throw new ArgumentException(
+                "At least one stock line is required.",
+                nameof(lines));
+
+        await ValidateStockLinesAsync(lines, cancellationToken);
+
+        // A compensating issue must never drive a location balance
+        // negative, so every grouped quantity is checked before the
+        // first movement is written.
+        foreach (var group in lines.GroupBy(line => new
+                 {
+                     line.InventoryItemId,
+                     line.StorageLocationId
+                 }))
+        {
+            var balance = await _inventoryService.GetLocationStockBalanceAsync(
+                group.Key.InventoryItemId,
+                group.Key.StorageLocationId,
+                cancellationToken);
+
+            var requested = group.Sum(line => line.Quantity);
+
+            if (balance is null || balance.QuantityOnHand < requested)
+            {
+                var location =
+                    await _inventoryService.GetStorageLocationByIdAsync(
+                        group.Key.StorageLocationId,
+                        cancellationToken);
+
+                throw new InvalidOperationException(
+                    $"Insufficient stock at storage location " +
+                    $"'{location?.Code ?? group.Key.StorageLocationId.ToString()}'. " +
+                    $"Requested: {requested}, Available: " +
+                    $"{balance?.QuantityOnHand ?? 0m}.");
+            }
+        }
+
+        // Each line becomes its own StockOut transaction with its own
+        // reference number.
+        foreach (var line in lines)
+        {
+            await _inventoryService.IssueStockAtLocationAsync(
+                new IssueStockAtLocationRequest(
+                    line.InventoryItemId,
+                    line.StorageLocationId,
+                    line.Quantity,
+                    line.MovementReference,
+                    line.Remarks),
+                cancellationToken);
+        }
+    }
+
     public async Task<IReadOnlyDictionary<Guid, RequisitionIssuanceInventoryItemInfo>>
         GetItemsAsync(
             IReadOnlyCollection<Guid> inventoryItemIds,
@@ -220,6 +307,48 @@ public sealed class RequisitionIssuanceInventoryService
         }
 
         return result;
+    }
+
+    private async Task ValidateStockLinesAsync(
+        IReadOnlyCollection<RequisitionIssuanceStockLine> lines,
+        CancellationToken cancellationToken)
+    {
+        foreach (var line in lines)
+        {
+            if (line.Quantity <= 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(lines),
+                    "Every stock quantity must be greater than zero.");
+            }
+
+            var inventoryItem = await _inventoryService.GetItemByIdAsync(
+                line.InventoryItemId,
+                cancellationToken)
+                ?? throw new KeyNotFoundException(
+                    $"Inventory item '{line.InventoryItemId}' was not found.");
+
+            if (!inventoryItem.IsActive)
+            {
+                throw new InvalidOperationException(
+                    $"Inventory item '{inventoryItem.StockNumber}' is " +
+                    "inactive and cannot move stock.");
+            }
+
+            var location = await _inventoryService.GetStorageLocationByIdAsync(
+                line.StorageLocationId,
+                cancellationToken)
+                ?? throw new KeyNotFoundException(
+                    $"Storage location '{line.StorageLocationId}' was " +
+                    "not found.");
+
+            if (!location.IsActive)
+            {
+                throw new InvalidOperationException(
+                    $"Storage location '{location.Code}' is inactive and " +
+                    "cannot move stock.");
+            }
+        }
     }
 
     private async Task EnsureDeliveryHasNotBeenDispatchedAsync(
