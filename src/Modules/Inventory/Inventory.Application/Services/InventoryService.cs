@@ -293,8 +293,12 @@ public sealed class InventoryService : IInventoryService
                 "Cannot create an item with an inactive unit of measure.");
         }
 
+        var stockNumber = await _repository.GetNextStockNumberAsync(
+            cancellationToken);
+
         var item = new InventoryItem(
             code,
+            stockNumber,
             request.Name,
             request.CategoryId,
             request.UnitOfMeasureId,

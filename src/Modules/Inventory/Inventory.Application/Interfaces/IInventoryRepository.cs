@@ -55,6 +55,13 @@ public interface IInventoryRepository
         string code,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reserves the next backend-generated, six-digit stock number.
+    /// The number is never returned twice, even if the item is deleted.
+    /// </summary>
+    Task<string> GetNextStockNumberAsync(
+        CancellationToken cancellationToken = default);
+
     Task AddCategoryAsync(
         InventoryCategory category,
         CancellationToken cancellationToken = default);

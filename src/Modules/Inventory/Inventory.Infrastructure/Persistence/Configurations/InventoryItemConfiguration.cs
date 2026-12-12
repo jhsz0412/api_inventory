@@ -18,6 +18,10 @@ public sealed class InventoryItemConfiguration
                 table.HasCheckConstraint(
                     "CK_InventoryItems_ReorderLevel",
                     "[ReorderLevel] >= 0");
+
+                table.HasCheckConstraint(
+                    "CK_InventoryItems_StockNumber",
+                    "[StockNumber] LIKE '[0-9][0-9][0-9][0-9][0-9][0-9]'");
             });
 
         builder.HasKey(x => x.Id);
@@ -27,6 +31,13 @@ public sealed class InventoryItemConfiguration
             .IsRequired();
 
         builder.HasIndex(x => x.ItemCode)
+            .IsUnique();
+
+        builder.Property(x => x.StockNumber)
+            .HasMaxLength(6)
+            .IsRequired();
+
+        builder.HasIndex(x => x.StockNumber)
             .IsUnique();
 
         builder.Property(x => x.Name)

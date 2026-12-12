@@ -7,6 +7,11 @@ public sealed class InventoryItem
 
     public string ItemCode { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// Backend-generated, six-digit stock number. Immutable after creation.
+    /// </summary>
+    public string StockNumber { get; private set; } = string.Empty;
+
     public string Name { get; private set; } = string.Empty;
 
     public string? Description { get; private set; }
@@ -25,6 +30,7 @@ public sealed class InventoryItem
 
     public InventoryItem(
         string itemCode,
+        string stockNumber,
         string name,
         Guid categoryId,
         Guid unitOfMeasureId,
@@ -34,6 +40,7 @@ public sealed class InventoryItem
         Id = Guid.NewGuid();
 
         SetItemCode(itemCode);
+        SetStockNumber(stockNumber);
         SetName(name);
         SetDescription(description);
         SetCategory(categoryId);
@@ -86,6 +93,25 @@ public sealed class InventoryItem
                 nameof(itemCode));
 
         ItemCode = itemCode;
+    }
+
+    private void SetStockNumber(string stockNumber)
+    {
+        if (string.IsNullOrWhiteSpace(stockNumber))
+            throw new ArgumentException(
+                "Stock number is required.", nameof(stockNumber));
+
+        stockNumber = stockNumber.Trim();
+
+        if (stockNumber.Length != 6 ||
+            !stockNumber.All(char.IsAsciiDigit))
+        {
+            throw new ArgumentException(
+                "Stock number must be exactly six numeric digits.",
+                nameof(stockNumber));
+        }
+
+        StockNumber = stockNumber;
     }
 
     private void SetName(string name)

@@ -1,4 +1,5 @@
 ﻿
+using System.Data;
 using Inventory.Application.DTOs;
 using Inventory.Application.Interfaces;
 using Inventory.Domain.Entities;
@@ -147,6 +148,82 @@ public sealed class InventoryRepository : IInventoryRepository
             .AnyAsync(
                 x => x.ItemCode == code.Trim().ToUpperInvariant(),
                 cancellationToken);
+    }
+
+    public async Task<string> GetNextStockNumberAsync(
+        CancellationToken cancellationToken = default)
+    {
+        // The unit tests use the in-memory provider, which cannot execute the
+        // SQL Server MERGE statement. Production always takes the relational path.
+        if (!_context.Database.IsRelational())
+        {
+            return await GetNextStockNumberInMemoryAsync(cancellationToken);
+        }
+
+        await using var transaction =
+            await _context.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable,
+                cancellationToken);
+
+        // MERGE with HOLDLOCK (inside a serializable transaction) serializes
+        // concurrent reservations on the single counter row, so two callers can
+        // never receive the same number.
+        await _context.Database.ExecuteSqlRawAsync(
+            """
+            MERGE INTO dbo.InventoryItemNumberSequences WITH (HOLDLOCK) AS target
+            USING (VALUES (1)) AS source ([Id])
+            ON target.[Id] = source.[Id]
+            WHEN MATCHED THEN
+                UPDATE SET [LastNumber] = target.[LastNumber] + 1
+            WHEN NOT MATCHED THEN
+                INSERT ([Id], [LastNumber])
+                VALUES (source.[Id], 1);
+            """,
+            Array.Empty<object>(),
+            cancellationToken);
+
+        var nextNumber = await _context.InventoryItemNumberSequences
+            .AsNoTracking()
+            .Where(x => x.Id == InventoryItemNumberSequence.SingletonId)
+            .Select(x => x.LastNumber)
+            .SingleAsync(cancellationToken);
+
+        if (nextNumber > InventoryItemNumberSequence.MaximumStockNumber)
+        {
+            // Rolling back keeps the counter at its last valid value.
+            throw new InvalidOperationException(
+                "The inventory stock number sequence is exhausted. " +
+                $"No stock number greater than {InventoryItemNumberSequence.MaximumStockNumber} " +
+                "can be assigned.");
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return InventoryItemNumberSequence.FormatStockNumber(nextNumber);
+    }
+
+    private async Task<string> GetNextStockNumberInMemoryAsync(
+        CancellationToken cancellationToken)
+    {
+        var sequence = await _context.InventoryItemNumberSequences
+            .SingleOrDefaultAsync(
+                x => x.Id == InventoryItemNumberSequence.SingletonId,
+                cancellationToken);
+
+        if (sequence is null)
+        {
+            sequence = new InventoryItemNumberSequence(
+                InventoryItemNumberSequence.SingletonId);
+
+            _context.InventoryItemNumberSequences.Add(sequence);
+        }
+
+        var stockNumber = sequence.GetNextStockNumber();
+
+        // Advance the counter immediately so the next reservation sees it.
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return stockNumber;
     }
 
     public async Task AddCategoryAsync(
