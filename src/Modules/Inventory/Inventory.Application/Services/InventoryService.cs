@@ -732,131 +732,6 @@ public sealed class InventoryService : IInventoryService
         return transferReferences;
     }
 
-    public async Task<InventoryStockBalance> ReceiveStockAsync(
-        Guid inventoryItemId,
-        decimal quantity,
-        CancellationToken cancellationToken = default)
-    {
-        // Validate the quantity before any lookup so an invalid request is
-        // always reported as a bad request, not as a missing balance.
-        if (quantity <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(quantity),
-                "Received quantity must be greater than zero.");
-        }
-
-        var item = await _repository.GetItemByIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (item is null)
-        {
-            throw new KeyNotFoundException(
-                "Inventory item was not found.");
-        }
-
-        if (!item.IsActive)
-        {
-            throw new InvalidOperationException(
-                $"Inventory item '{item.ItemCode}' is inactive and " +
-                "cannot receive stock.");
-        }
-
-        var balance = await _repository.GetStockBalanceByItemIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (balance is null)
-        {
-            balance = new InventoryStockBalance(inventoryItemId);
-
-            await _repository.AddStockBalanceAsync(
-                balance,
-                cancellationToken);
-        }
-
-        var quantityBefore = balance.QuantityOnHand;
-
-        balance.IncreaseStock(quantity);
-
-        var transaction = new InventoryStockTransaction(
-            inventoryItemId,
-            InventoryStockTransactionType.StockIn,
-            quantity,
-            quantityBefore,
-            balance.QuantityOnHand);
-
-        await _repository.AddStockTransactionAsync(
-            transaction,
-            cancellationToken);
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return balance;
-    }
-
-    public async Task<InventoryStockBalance> IssueStockAsync(
-        Guid inventoryItemId,
-        decimal quantity,
-        CancellationToken cancellationToken = default)
-    {
-        // Validate the quantity before any lookup so an invalid request is
-        // always reported as a bad request, not as a missing balance.
-        if (quantity <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(quantity),
-                "Issued quantity must be greater than zero.");
-        }
-
-        var item = await _repository.GetItemByIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (item is null)
-        {
-            throw new KeyNotFoundException(
-                "Inventory item was not found.");
-        }
-
-        if (!item.IsActive)
-        {
-            throw new InvalidOperationException(
-                $"Inventory item '{item.ItemCode}' is inactive and " +
-                "cannot issue stock.");
-        }
-
-        var balance = await _repository.GetStockBalanceByItemIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (balance is null)
-        {
-            throw new InvalidOperationException(
-                "No stock balance exists for this inventory item.");
-        }
-
-        var quantityBefore = balance.QuantityOnHand;
-
-        balance.DecreaseStock(quantity);
-
-        var transaction = new InventoryStockTransaction(
-            inventoryItemId,
-            InventoryStockTransactionType.StockOut,
-            quantity,
-            quantityBefore,
-            balance.QuantityOnHand);
-
-        await _repository.AddStockTransactionAsync(
-            transaction,
-            cancellationToken);
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return balance;
-    }
-
     public async Task<IReadOnlyCollection<InventoryStockTransaction>>
     GetStockTransactionsAsync(
         Guid inventoryItemId,
@@ -875,242 +750,6 @@ public sealed class InventoryService : IInventoryService
         return await _repository.GetStockTransactionsByItemIdAsync(
             inventoryItemId,
             cancellationToken);
-    }
-
-
-
-    public async Task IssueStockBatchAsync(
-        IReadOnlyCollection<IssueInventoryStockRequest> requests,
-        string referenceNumber,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(requests);
-
-        if (requests.Count == 0)
-            throw new ArgumentException(
-                "At least one stock issue request is required.",
-                nameof(requests));
-
-        if (string.IsNullOrWhiteSpace(referenceNumber))
-            throw new ArgumentException(
-                "A reference number is required.",
-                nameof(referenceNumber));
-
-        // Combine duplicate lines for the same inventory item.
-        var groupedRequests = requests
-            .GroupBy(x => x.InventoryItemId)
-            .ToDictionary(
-                group => group.Key,
-                group => group.Sum(x => x.Quantity));
-
-        foreach (var request in groupedRequests)
-        {
-            if (request.Key == Guid.Empty)
-                throw new ArgumentException(
-                    "Inventory item ID is required.");
-
-            if (request.Value <= 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(requests),
-                    "Every requested quantity must be greater than zero.");
-        }
-
-        // Check whether this reference has already issued stock.
-        var existingTransactions =
-            new Dictionary<Guid, InventoryStockTransaction>();
-
-        foreach (var request in groupedRequests)
-        {
-            var transactions =
-                await _repository.GetStockTransactionsByItemIdAsync(
-                    request.Key,
-                    cancellationToken);
-
-            var matchingTransactions = transactions
-                .Where(transaction =>
-                    transaction.ReferenceNumber == referenceNumber &&
-                    transaction.TransactionType ==
-                        InventoryStockTransactionType.StockOut)
-                .ToArray();
-
-            if (matchingTransactions.Length > 1)
-                throw new InvalidOperationException(
-                    $"Multiple stock-out transactions already exist for " +
-                    $"inventory item '{request.Key}' and reference '{referenceNumber}'.");
-
-            if (matchingTransactions.Length == 1)
-            {
-                existingTransactions.Add(
-                    request.Key,
-                    matchingTransactions[0]);
-            }
-        }
-
-        // If any stock was previously issued, verify the entire batch.
-        if (existingTransactions.Count > 0)
-        {
-            if (existingTransactions.Count != groupedRequests.Count)
-                throw new InvalidOperationException(
-                    $"A partial stock issue already exists for reference " +
-                    $"'{referenceNumber}'. Manual reconciliation is required.");
-
-            foreach (var request in groupedRequests)
-            {
-                var transaction = existingTransactions[request.Key];
-
-                if (transaction.Quantity != request.Value)
-                    throw new InvalidOperationException(
-                        $"The previously issued quantity for inventory item " +
-                        $"'{request.Key}' does not match the requested quantity. " +
-                        "Manual reconciliation is required.");
-            }
-
-            // The complete batch was already issued with matching quantities.
-            // Return without deducting stock again.
-            return;
-        }
-
-        // No previous stock issue exists. Validate stock availability.
-        var balances = new Dictionary<Guid, InventoryStockBalance>();
-
-        foreach (var request in groupedRequests)
-        {
-            var item = await _repository.GetItemByIdAsync(
-                request.Key,
-                cancellationToken);
-
-            if (item is null)
-                throw new KeyNotFoundException(
-                    $"Inventory item '{request.Key}' was not found.");
-
-            if (!item.IsActive)
-                throw new InvalidOperationException(
-                    $"Inventory item '{item.ItemCode}' is inactive and " +
-                    "cannot issue stock.");
-
-            var balance = await _repository.GetStockBalanceByItemIdAsync(
-                request.Key,
-                cancellationToken);
-
-            if (balance is null ||
-                balance.QuantityOnHand < request.Value)
-            {
-                throw new InvalidOperationException(
-                    $"Insufficient stock for inventory item '{request.Key}'.");
-            }
-
-            balances.Add(request.Key, balance);
-        }
-
-        // Create one stock-out transaction per inventory item.
-        foreach (var request in groupedRequests)
-        {
-            var balance = balances[request.Key];
-            var quantityBefore = balance.QuantityOnHand;
-
-            balance.DecreaseStock(request.Value);
-
-            var transaction = new InventoryStockTransaction(
-                request.Key,
-                InventoryStockTransactionType.StockOut,
-                request.Value,
-                quantityBefore,
-                balance.QuantityOnHand,
-                referenceNumber);
-
-            await _repository.AddStockTransactionAsync(
-                transaction,
-                cancellationToken);
-        }
-
-        // Persist the complete batch in one SaveChanges operation.
-        await _repository.SaveChangesAsync(cancellationToken);
-    }
-
-public async Task<InventoryStockBalance> AdjustStockAsync(
-    Guid inventoryItemId,
-    AdjustInventoryStockRequest request,
-    CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        if (inventoryItemId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Inventory item ID is required.",
-                nameof(inventoryItemId));
-        }
-
-        if (request.NewQuantity < 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.NewQuantity),
-                "The new stock quantity cannot be negative.");
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Remarks))
-        {
-            throw new ArgumentException(
-                "Remarks are required for stock adjustments.",
-                nameof(request.Remarks));
-        }
-
-        var item = await _repository.GetItemByIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (item is null)
-        {
-            throw new KeyNotFoundException(
-                "Inventory item was not found.");
-        }
-
-        if (!item.IsActive)
-        {
-            throw new InvalidOperationException(
-                $"Inventory item '{item.ItemCode}' is inactive and " +
-                "cannot be adjusted.");
-        }
-
-        var balance = await _repository.GetStockBalanceByItemIdAsync(
-            inventoryItemId,
-            cancellationToken);
-
-        if (balance is null)
-        {
-            throw new InvalidOperationException(
-                "No stock balance exists for this inventory item.");
-        }
-
-        var quantityBefore = balance.QuantityOnHand;
-
-        if (quantityBefore == request.NewQuantity)
-        {
-            throw new InvalidOperationException(
-                "The new quantity matches the current stock balance. " +
-                "No adjustment is necessary.");
-        }
-
-        var adjustmentQuantity = Math.Abs(
-            request.NewQuantity - quantityBefore);
-
-        balance.AdjustStock(request.NewQuantity);
-
-        var transaction = new InventoryStockTransaction(
-            inventoryItemId,
-            InventoryStockTransactionType.Adjustment,
-            adjustmentQuantity,
-            quantityBefore,
-            balance.QuantityOnHand,
-            remarks: request.Remarks.Trim());
-
-        await _repository.AddStockTransactionAsync(
-            transaction,
-            cancellationToken);
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return balance;
     }
 
     //warehouse management
@@ -1604,6 +1243,11 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             throw new KeyNotFoundException(
                 $"Inventory item '{request.InventoryItemId}' was not found.");
 
+        if (!item.IsActive)
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' is inactive and " +
+                "cannot receive stock.");
+
         var location = await _repository.GetStorageLocationByIdAsync(
             request.StorageLocationId,
             cancellationToken);
@@ -1615,6 +1259,23 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         if (!location.IsActive)
             throw new InvalidOperationException(
                 "Stock cannot be received into an inactive storage location.");
+
+        // The aggregate balance is the total quantity across all storage
+        // locations. It is updated in the same save operation as the
+        // location balance so the two views cannot diverge for new receipts.
+        var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
+            request.InventoryItemId,
+            cancellationToken);
+
+        // A receipt adds the same quantity to both balances, so a mismatch
+        // that already exists would simply survive it. The existing
+        // consistency rule therefore blocks the receipt before either
+        // balance or any transaction is changed.
+        await EnsureAggregateMatchesLocationTotalAsync(
+            request.InventoryItemId,
+            aggregateBalance,
+            "Receiving stock",
+            cancellationToken);
 
         var balance = await _repository.GetLocationStockBalanceAsync(
             request.InventoryItemId,
@@ -1631,13 +1292,6 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 balance,
                 cancellationToken);
         }
-
-        // The aggregate balance is the total quantity across all storage
-        // locations. It is updated in the same save operation as the
-        // location balance so the two views cannot diverge for new receipts.
-        var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
-            request.InventoryItemId,
-            cancellationToken);
 
         if (aggregateBalance is null)
         {
@@ -1696,6 +1350,11 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 throw new KeyNotFoundException(
                     $"Inventory item '{request.InventoryItemId}' was not found.");
 
+            if (!item.IsActive)
+                throw new InvalidOperationException(
+                    $"Inventory item '{item.ItemCode}' is inactive and " +
+                    "cannot issue stock.");
+
             var location = await _repository.GetStorageLocationByIdAsync(
                 request.StorageLocationId,
                 cancellationToken);
@@ -1727,6 +1386,16 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             // balances are out of step.
             var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
                 request.InventoryItemId,
+                cancellationToken);
+
+            // The aggregate balance is authoritative only when it equals the
+            // sum of every location balance. A mismatch means earlier data was
+            // changed outside the location-aware operations, so no further
+            // stock may be issued until it is reconciled.
+            await EnsureAggregateMatchesLocationTotalAsync(
+                request.InventoryItemId,
+                aggregateBalance,
+                "Issuing stock",
                 cancellationToken);
 
             if (aggregateBalance is null ||
@@ -2000,6 +1669,11 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
                 throw new KeyNotFoundException(
                     $"Inventory item '{request.InventoryItemId}' was not found.");
 
+            if (!item.IsActive)
+                throw new InvalidOperationException(
+                    $"Inventory item '{item.ItemCode}' is inactive and " +
+                    "cannot be adjusted.");
+
             var location = await _repository.GetStorageLocationByIdAsync(
                 request.StorageLocationId,
                 cancellationToken);
@@ -2034,6 +1708,16 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
             // balance is changed so an invalid adjustment leaves both intact.
             var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
                 request.InventoryItemId,
+                cancellationToken);
+
+            // An adjustment keeps the difference between the aggregate and
+            // the location total unchanged, so a mismatch that already
+            // exists would survive it. Reject the adjustment before either
+            // balance or the transaction is written.
+            await EnsureAggregateMatchesLocationTotalAsync(
+                request.InventoryItemId,
+                aggregateBalance,
+                "Adjusting stock",
                 cancellationToken);
 
             if (adjustmentDelta > 0m)
@@ -2602,6 +2286,32 @@ public async Task<InventoryStockBalance> AdjustStockAsync(
         await _repository.SaveChangesAsync(cancellationToken);
 
         return true;
+    }
+
+    private async Task EnsureAggregateMatchesLocationTotalAsync(
+        Guid inventoryItemId,
+        InventoryStockBalance? aggregateBalance,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var locationBalances =
+            await _repository.GetLocationStockBalancesByItemIdAsync(
+                inventoryItemId,
+                cancellationToken);
+
+        var locationTotal = locationBalances.Sum(
+            balance => balance.QuantityOnHand);
+
+        var aggregateQuantity = aggregateBalance?.QuantityOnHand ?? 0m;
+
+        if (aggregateQuantity != locationTotal)
+        {
+            throw new InvalidOperationException(
+                $"Inventory item '{inventoryItemId}' has inconsistent stock " +
+                $"balances. Aggregate quantity is {aggregateQuantity}, but the " +
+                $"storage locations total {locationTotal}. {operation} is " +
+                "blocked until the balances are reconciled.");
+        }
     }
 
     private static void ValidateWarehouseCode(string code)

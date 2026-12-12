@@ -60,14 +60,18 @@ public sealed class InventoryStockController : ControllerBase
     [HttpPost("{inventoryItemId:guid}/receive")]
     public async Task<IActionResult> ReceiveStock(
         Guid inventoryItemId,
-        [FromBody] StockQuantityRequest request,
+        [FromBody] StockReceiptRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            var balance = await _inventoryService.ReceiveStockAsync(
-                inventoryItemId,
-                request.Quantity,
+            var balance = await _inventoryService.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    inventoryItemId,
+                    request.StorageLocationId,
+                    request.Quantity,
+                    request.ReferenceNumber,
+                    request.Remarks),
                 cancellationToken);
 
             return Ok(balance);
@@ -76,7 +80,7 @@ public sealed class InventoryStockController : ControllerBase
         {
             return NotFound(new { message = ex.Message });
         }
-        catch (ArgumentOutOfRangeException ex)
+        catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
         }
@@ -90,14 +94,18 @@ public sealed class InventoryStockController : ControllerBase
     [HttpPost("{inventoryItemId:guid}/issue")]
     public async Task<IActionResult> IssueStock(
         Guid inventoryItemId,
-        [FromBody] StockQuantityRequest request,
+        [FromBody] StockIssueRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            var balance = await _inventoryService.IssueStockAsync(
-                inventoryItemId,
-                request.Quantity,
+            var balance = await _inventoryService.IssueStockAtLocationAsync(
+                new IssueStockAtLocationRequest(
+                    inventoryItemId,
+                    request.StorageLocationId,
+                    request.Quantity,
+                    request.ReferenceNumber,
+                    request.Remarks),
                 cancellationToken);
 
             return Ok(balance);
@@ -106,7 +114,7 @@ public sealed class InventoryStockController : ControllerBase
         {
             return NotFound(new { message = ex.Message });
         }
-        catch (ArgumentOutOfRangeException ex)
+        catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
         }
@@ -141,15 +149,19 @@ public sealed class InventoryStockController : ControllerBase
     [HttpPost("{inventoryItemId:guid}/adjust")]
     public async Task<IActionResult> AdjustStock(
         Guid inventoryItemId,
-        [FromBody] AdjustInventoryStockRequest request,
+        [FromBody] StockAdjustmentRequest request,
         CancellationToken cancellationToken)
         {
             try
             {
-                var balance = await _inventoryService.AdjustStockAsync(
-                    inventoryItemId,
-                    request,
-                    cancellationToken);
+                var balance =
+                    await _inventoryService.AdjustStockAtLocationAsync(
+                        new AdjustStockAtLocationRequest(
+                            inventoryItemId,
+                            request.StorageLocationId,
+                            request.NewQuantity,
+                            request.Remarks),
+                        cancellationToken);
 
                 return Ok(balance);
             }
@@ -168,4 +180,19 @@ public sealed class InventoryStockController : ControllerBase
         }
 }
 
-public sealed record StockQuantityRequest(decimal Quantity);
+public sealed record StockReceiptRequest(
+    Guid StorageLocationId,
+    decimal Quantity,
+    string ReferenceNumber,
+    string? Remarks = null);
+
+public sealed record StockIssueRequest(
+    Guid StorageLocationId,
+    decimal Quantity,
+    string? ReferenceNumber = null,
+    string? Remarks = null);
+
+public sealed record StockAdjustmentRequest(
+    Guid StorageLocationId,
+    decimal NewQuantity,
+    string Remarks);

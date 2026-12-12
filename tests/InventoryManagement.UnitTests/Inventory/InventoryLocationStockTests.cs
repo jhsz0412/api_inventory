@@ -94,12 +94,14 @@ public class InventoryLocationStockTests
     }
 
     [Fact]
-    public async Task IssueStockAtLocationAsync_ExceedingAggregateStock_IsRejected()
+    public async Task IssueStockAtLocationAsync_InconsistentAggregateAndLocationBalances_IsRejected()
     {
         // Arrange
         await using var app = await LocationStockTestApp.CreateAsync();
         await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
 
+        // Simulate legacy data where the aggregate balance no longer equals
+        // the sum of the location balances.
         var aggregateBalance = await app.GetAggregateBalanceAsync();
         aggregateBalance!.DecreaseStock(3m);
         await app.Db.SaveChangesAsync();
@@ -108,13 +110,178 @@ public class InventoryLocationStockTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.IssueAsync(app.LocationA.Id, 4m, "ISSUE-A"));
 
-        Assert.Contains("Insufficient aggregate stock", exception.Message);
+        Assert.Contains("inconsistent stock balances", exception.Message);
 
         var locationBalance = await app.GetLocationBalanceAsync(
             app.LocationA.Id);
 
         Assert.Equal(5m, locationBalance!.QuantityOnHand);
         Assert.Equal(2m, aggregateBalance.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task ReceiveStockAtLocationAsync_InconsistentAggregateAndLocationBalances_IsRejected()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
+
+        // Simulate legacy data where the aggregate balance no longer equals
+        // the sum of the location balances.
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+        aggregateBalance!.DecreaseStock(3m);
+        await app.Db.SaveChangesAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.ReceiveAsync(app.LocationA.Id, 4m, "RECEIVE-B"));
+
+        Assert.Contains("inconsistent stock balances", exception.Message);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+        Assert.Equal(2m, aggregateBalance.QuantityOnHand);
+
+        // The receipt wrote no stock transaction.
+        var transaction = Assert.Single(
+            await app.Service.GetStockTransactionsAsync(app.Item.Id));
+
+        Assert.Equal("OPEN-A", transaction.ReferenceNumber);
+    }
+
+    [Fact]
+    public async Task ReceiveStockAtLocationAsync_InactiveLocation_IsRejected()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        app.LocationA.Deactivate();
+        await app.Db.SaveChangesAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A"));
+
+        Assert.Contains("inactive", exception.Message);
+
+        Assert.Null(await app.GetLocationBalanceAsync(app.LocationA.Id));
+        Assert.Null(await app.GetAggregateBalanceAsync());
+    }
+
+    [Fact]
+    public async Task IssueStockAtLocationAsync_InactiveLocation_IsRejected()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
+
+        app.LocationA.Deactivate();
+        await app.Db.SaveChangesAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.IssueAsync(app.LocationA.Id, 1m, "ISSUE-A"));
+
+        Assert.Contains("inactive", exception.Message);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task AdjustStockAtLocationAsync_InactiveLocation_IsRejected()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
+
+        app.LocationA.Deactivate();
+        await app.Db.SaveChangesAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.AdjustStockAtLocationAsync(
+                new AdjustStockAtLocationRequest(
+                    app.Item.Id,
+                    app.LocationA.Id,
+                    8m,
+                    "Physical count adjustment")));
+
+        Assert.Contains("inactive", exception.Message);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task ReceiveStockAtLocationAsync_DuplicateReference_DoesNotReceiveTwice()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A"));
+
+        Assert.Contains("already been processed", exception.Message);
+
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, locationBalance!.QuantityOnHand);
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+
+        var transactions =
+            await app.Service.GetStockTransactionsAsync(app.Item.Id);
+
+        Assert.Single(transactions);
+    }
+
+    [Fact]
+    public async Task IssueStockAtLocationBatchAsync_RepeatedReference_DoesNotDeductTwice()
+    {
+        // Arrange
+        await using var app = await LocationStockTestApp.CreateAsync();
+        await app.ReceiveAsync(app.LocationA.Id, 5m, "OPEN-A");
+
+        var request = new IssueStockAtLocationBatchRequest(
+            "ISSUE-BATCH",
+            [
+                new IssueStockAtLocationBatchItemRequest(
+                    app.Item.Id,
+                    app.LocationA.Id,
+                    2m)
+            ]);
+
+        // Act: replaying the same reference must be idempotent.
+        await app.Service.IssueStockAtLocationBatchAsync(request);
+        await app.Service.IssueStockAtLocationBatchAsync(request);
+
+        // Assert
+        var locationBalance = await app.GetLocationBalanceAsync(
+            app.LocationA.Id);
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(3m, locationBalance!.QuantityOnHand);
+        Assert.Equal(3m, aggregateBalance!.QuantityOnHand);
+
+        var transactions =
+            await app.Service.GetStockTransactionsAsync(app.Item.Id);
+
+        Assert.Single(
+            transactions,
+            x => x.TransactionType == InventoryStockTransactionType.StockOut);
     }
 
     [Fact]
@@ -219,7 +386,7 @@ public class InventoryLocationStockTests
     }
 
     [Fact]
-    public async Task AdjustStockAtLocationAsync_CannotMakeAggregateStockNegative()
+    public async Task AdjustStockAtLocationAsync_InconsistentAggregateAndLocationBalances_IsRejected()
     {
         // Arrange
         await using var app = await LocationStockTestApp.CreateAsync();
@@ -238,13 +405,19 @@ public class InventoryLocationStockTests
                     1m,
                     "Invalid adjustment")));
 
-        Assert.Contains("make aggregate stock negative", exception.Message);
+        Assert.Contains("inconsistent stock balances", exception.Message);
 
         var locationBalance = await app.GetLocationBalanceAsync(
             app.LocationA.Id);
 
         Assert.Equal(5m, locationBalance!.QuantityOnHand);
         Assert.Equal(2m, aggregateBalance.QuantityOnHand);
+
+        // The adjustment wrote no stock transaction.
+        var transaction = Assert.Single(
+            await app.Service.GetStockTransactionsAsync(app.Item.Id));
+
+        Assert.Equal(InventoryStockTransactionType.StockIn, transaction.TransactionType);
     }
 
     private sealed class LocationStockTestApp : IAsyncDisposable

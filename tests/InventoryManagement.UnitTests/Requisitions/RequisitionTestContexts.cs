@@ -297,12 +297,4 @@ internal sealed class FakeRequisitionInventoryService
     {
         return Task.FromResult<decimal?>(0m);
     }
-
-    public Task IssueStockBatchAsync(
-        IReadOnlyCollection<RequisitionStockIssueRequest> requests,
-        string referenceNumber,
-        CancellationToken cancellationToken = default)
-    {
-        return Task.CompletedTask;
-    }
 }

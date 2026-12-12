@@ -1,9 +1,7 @@
-﻿using Inventory.Application.DTOs;
-using Inventory.Application.Services;
+﻿using Inventory.Application.Services;
 using Inventory.Domain.Entities;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
-using RequisitionStockIssueRequest = Requisitions.Application.DTOs.RequisitionStockIssueRequest;
 
 namespace InventoryManagement.Api.Integrations;
 
@@ -74,23 +72,6 @@ public sealed class RequisitionInventoryService : IRequisitionInventoryService
             cancellationToken);
 
         return balance?.QuantityOnHand ?? 0m;
-    }
-
-    public Task IssueStockBatchAsync(
-        IReadOnlyCollection<RequisitionStockIssueRequest> requests,
-        string referenceNumber,
-        CancellationToken cancellationToken = default)
-    {
-        var inventoryRequests = requests
-            .Select(request => new IssueInventoryStockRequest(
-                request.InventoryItemId,
-                request.Quantity))
-            .ToArray();
-
-        return _inventoryService.IssueStockBatchAsync(
-            inventoryRequests,
-            referenceNumber,
-            cancellationToken);
     }
 
     private static RequisitionInventoryItem Map(

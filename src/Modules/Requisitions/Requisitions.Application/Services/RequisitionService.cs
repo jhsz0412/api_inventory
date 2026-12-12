@@ -443,65 +443,16 @@ public sealed class RequisitionService : IRequisitionService
         if (requisition is null)
             return null;
 
-        if (requisition.Status != RequisitionStatus.Approved &&
-            requisition.Status != RequisitionStatus.FulfillmentInProgress)
-        {
-            throw new InvalidOperationException(
-                "Only approved requisitions or requisitions already in progress " +
-                "can be fulfilled.");
-        }
-
-        if (requisition.Items.Count == 0)
-            throw new InvalidOperationException(
-                "A requisition must contain at least one item to be fulfilled.");
-
-        var requestedItems = requisition.Items
-            .GroupBy(item => item.InventoryItemId)
-            .Select(group => new RequisitionStockIssueRequest(
-                group.Key,
-                group.Sum(item => item.QuantityRequested)))
-            .ToArray();
-
-        // Only validate stock and claim the requisition when starting.
-        if (requisition.Status == RequisitionStatus.Approved)
-        {
-            foreach (var item in requestedItems)
-            {
-                var availableQuantity =
-                    await _inventoryService.GetAvailableQuantityAsync(
-                        item.InventoryItemId,
-                        cancellationToken);
-
-                if (availableQuantity is null)
-                    throw new KeyNotFoundException(
-                        $"Inventory item '{item.InventoryItemId}' was not found.");
-
-                if (availableQuantity.Value < item.Quantity)
-                    throw new InvalidOperationException(
-                        $"Insufficient stock for inventory item '{item.InventoryItemId}'. " +
-                        $"Requested: {item.Quantity}, Available: {availableQuantity.Value}.");
-            }
-
-            requisition.BeginFulfillment();
-
-            // Save the claim before attempting stock issuance.
-            await _repository.SaveChangesAsync(cancellationToken);
-        }
-
-        // The inventory service checks for existing stock-out transactions.
-        // Matching transactions must not cause another stock deduction.
-        await _inventoryService.IssueStockBatchAsync(
-            requestedItems,
-            requisition.RequisitionNumber,
-            cancellationToken);
-
-        // Stock issuance may already have committed, so do not restore Approved
-        // if the final requisition save fails.
-        requisition.MarkFulfilled();
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return await MapToResponseAsync(requisition, cancellationToken);
+        // The legacy path deducted aggregate stock without identifying the
+        // storage location the stock came from, which broke the invariant
+        // that the aggregate balance equals the sum of all location
+        // balances. Stock now moves only through the location-aware
+        // warehouse issuance workflow, so this operation changes no data.
+        throw new InvalidOperationException(
+            "Direct requisition fulfillment is no longer supported because " +
+            "stock must be issued from a specific storage location. Create a " +
+            "warehouse issuance for this requisition instead " +
+            "(POST /api/requisitions/{id}/issuances).");
     }
 
     public async Task<RequisitionResponse?> MarkFulfilledAfterDeliveryAsync(

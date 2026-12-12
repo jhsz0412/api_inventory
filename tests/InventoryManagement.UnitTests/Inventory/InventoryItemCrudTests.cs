@@ -331,7 +331,7 @@ public class InventoryItemCrudTests
         // Arrange
         await using var app = await InventoryTestApp.CreateAsync();
         var item = await app.CreateItemAsync("ITEM-001");
-        await app.Service.ReceiveStockAsync(item.Id, 5m);
+        await app.ReceiveStockAsync(item.Id, 5m);
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -424,8 +424,8 @@ public class InventoryItemCrudTests
         // Arrange
         await using var app = await InventoryTestApp.CreateAsync();
         var item = await app.CreateItemAsync("ITEM-001");
-        await app.Service.ReceiveStockAsync(item.Id, 5m);
-        await app.Service.IssueStockAsync(item.Id, 5m);
+        await app.ReceiveStockAsync(item.Id, 5m);
+        await app.IssueStockAsync(item.Id, 5m);
         await app.Service.DeactivateItemAsync(item.Id);
 
         // Act and assert
@@ -462,7 +462,7 @@ public class InventoryItemCrudTests
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.ReceiveStockAsync(item.Id, 5m));
+            () => app.ReceiveStockAsync(item.Id, 5m));
 
         Assert.Contains("inactive", exception.Message);
     }
@@ -473,16 +473,20 @@ public class InventoryItemCrudTests
         // Arrange
         await using var app = await InventoryTestApp.CreateAsync();
         var item = await app.CreateItemAsync("ITEM-001");
-        await app.Service.ReceiveStockAsync(item.Id, 5m);
+        await app.ReceiveStockAsync(item.Id, 5m);
 
         item.Deactivate();
         await app.Db.SaveChangesAsync();
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.IssueStockBatchAsync(
-                [new IssueInventoryStockRequest(item.Id, 1m)],
-                "REF-001"));
+            () => app.Service.IssueStockAtLocationBatchAsync(
+                new IssueStockAtLocationBatchRequest(
+                    "REF-001",
+                    [new IssueStockAtLocationBatchItemRequest(
+                        item.Id,
+                        app.Location.Id,
+                        1m)])));
 
         Assert.Contains("inactive", exception.Message);
     }
@@ -493,16 +497,19 @@ public class InventoryItemCrudTests
         // Arrange
         await using var app = await InventoryTestApp.CreateAsync();
         var item = await app.CreateItemAsync("ITEM-001");
-        await app.Service.ReceiveStockAsync(item.Id, 5m);
+        await app.ReceiveStockAsync(item.Id, 5m);
 
         item.Deactivate();
         await app.Db.SaveChangesAsync();
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => app.Service.AdjustStockAsync(
-                item.Id,
-                new AdjustInventoryStockRequest(2m, "Cycle count")));
+            () => app.Service.AdjustStockAtLocationAsync(
+                new AdjustStockAtLocationRequest(
+                    item.Id,
+                    app.Location.Id,
+                    2m,
+                    "Cycle count")));
 
         Assert.Contains("inactive", exception.Message);
     }
@@ -514,13 +521,15 @@ public class InventoryItemCrudTests
             InventoryService service,
             FakeItemUsageLookup usage,
             InventoryCategory category,
-            UnitOfMeasure unit)
+            UnitOfMeasure unit,
+            StorageLocation location)
         {
             Db = db;
             Service = service;
             Usage = usage;
             Category = category;
             Unit = unit;
+            Location = location;
         }
 
         public InventoryDbContext Db { get; }
@@ -532,6 +541,8 @@ public class InventoryItemCrudTests
         public InventoryCategory Category { get; }
 
         public UnitOfMeasure Unit { get; }
+
+        public StorageLocation Location { get; }
 
         public static async Task<InventoryTestApp> CreateAsync()
         {
@@ -549,14 +560,26 @@ public class InventoryItemCrudTests
 
             var usage = new FakeItemUsageLookup();
 
+            var service = new InventoryService(
+                new InventoryRepository(db),
+                usage);
+
+            var warehouse = await service.CreateWarehouseAsync(
+                new CreateWarehouseRequest("WH-001", "Main Warehouse"));
+
+            var location = await service.CreateStorageLocationAsync(
+                new CreateStorageLocationRequest(
+                    warehouse.Id,
+                    "LOC-A",
+                    "Location A"));
+
             return new InventoryTestApp(
                 db,
-                new InventoryService(
-                    new InventoryRepository(db),
-                    usage),
+                service,
                 usage,
                 category,
-                unit);
+                unit,
+                location);
         }
 
         public Task<InventoryItem> CreateItemAsync(string code)
@@ -569,6 +592,26 @@ public class InventoryItemCrudTests
                     Unit.Id,
                     null,
                     0m));
+        }
+
+        public Task ReceiveStockAsync(Guid itemId, decimal quantity)
+        {
+            return Service.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    itemId,
+                    Location.Id,
+                    quantity,
+                    $"REF-{Guid.NewGuid():N}"));
+        }
+
+        public Task IssueStockAsync(Guid itemId, decimal quantity)
+        {
+            return Service.IssueStockAtLocationAsync(
+                new IssueStockAtLocationRequest(
+                    itemId,
+                    Location.Id,
+                    quantity,
+                    $"REF-{Guid.NewGuid():N}"));
         }
 
         public ValueTask DisposeAsync()

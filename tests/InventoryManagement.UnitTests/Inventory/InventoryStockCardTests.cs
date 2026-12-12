@@ -42,8 +42,8 @@ public class InventoryStockCardTests
     {
         // Arrange
         await using var app = await StockCardTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
-        await app.Service.IssueStockAsync(app.Item.Id, 2m);
+        await app.ReceiveAsync(5m);
+        await app.IssueAsync(2m);
 
         // Act
         var card = await app.Service.GetStockCardAsync(
@@ -65,7 +65,7 @@ public class InventoryStockCardTests
         Assert.Equal(0m, receipt.IssuanceQuantity);
         Assert.Equal(0m, receipt.AdjustmentQuantity);
         Assert.Equal(5m, receipt.RunningBalance);
-        Assert.Null(receipt.ReferenceNumber);
+        Assert.NotNull(receipt.ReferenceNumber);
         Assert.Null(receipt.Remarks);
         Assert.Null(receipt.Department);
 
@@ -82,9 +82,9 @@ public class InventoryStockCardTests
     {
         // Arrange
         await using var app = await StockCardTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 10m);
-        await app.Service.IssueStockAsync(app.Item.Id, 3m);
-        await app.Service.IssueStockAsync(app.Item.Id, 4m);
+        await app.ReceiveAsync(10m);
+        await app.IssueAsync(3m);
+        await app.IssueAsync(4m);
 
         // Act
         var card = await app.Service.GetStockCardAsync(
@@ -117,13 +117,9 @@ public class InventoryStockCardTests
     {
         // Arrange
         await using var app = await StockCardTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 5m);
-        await app.Service.AdjustStockAsync(
-            app.Item.Id,
-            new AdjustInventoryStockRequest(8m, "Count up"));
-        await app.Service.AdjustStockAsync(
-            app.Item.Id,
-            new AdjustInventoryStockRequest(2m, "Count down"));
+        await app.ReceiveAsync(5m);
+        await app.AdjustAsync(8m, "Count up");
+        await app.AdjustAsync(2m, "Count down");
 
         // Act
         var card = await app.Service.GetStockCardAsync(
@@ -153,11 +149,9 @@ public class InventoryStockCardTests
     {
         // Arrange
         await using var app = await StockCardTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 2.5m);
-        await app.Service.IssueStockAsync(app.Item.Id, 0.5m);
-        await app.Service.AdjustStockAsync(
-            app.Item.Id,
-            new AdjustInventoryStockRequest(1.75m, "Cycle count"));
+        await app.ReceiveAsync(2.5m);
+        await app.IssueAsync(0.5m);
+        await app.AdjustAsync(1.75m, "Cycle count");
 
         // Act
         var card = await app.Service.GetStockCardAsync(
@@ -412,9 +406,9 @@ public class InventoryStockCardTests
     {
         // Arrange
         await using var app = await StockCardTestApp.CreateAsync();
-        await app.Service.ReceiveStockAsync(app.Item.Id, 1m);
-        await app.Service.ReceiveStockAsync(app.Item.Id, 2m);
-        await app.Service.ReceiveStockAsync(app.Item.Id, 3m);
+        await app.ReceiveAsync(1m);
+        await app.ReceiveAsync(2m);
+        await app.ReceiveAsync(3m);
 
         // Act
         var firstPage = await app.Service.GetStockCardAsync(
@@ -711,6 +705,40 @@ public class InventoryStockCardTests
                 otherItem,
                 locationA,
                 locationB);
+        }
+
+        public Task ReceiveAsync(
+            decimal quantity,
+            string? referenceNumber = null)
+        {
+            return Service.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    Item.Id,
+                    LocationA.Id,
+                    quantity,
+                    referenceNumber ?? $"RECEIPT-{Guid.NewGuid():N}"));
+        }
+
+        public Task IssueAsync(
+            decimal quantity,
+            string? referenceNumber = null)
+        {
+            return Service.IssueStockAtLocationAsync(
+                new IssueStockAtLocationRequest(
+                    Item.Id,
+                    LocationA.Id,
+                    quantity,
+                    referenceNumber ?? $"ISSUE-{Guid.NewGuid():N}"));
+        }
+
+        public Task AdjustAsync(decimal newQuantity, string remarks)
+        {
+            return Service.AdjustStockAtLocationAsync(
+                new AdjustStockAtLocationRequest(
+                    Item.Id,
+                    LocationA.Id,
+                    newQuantity,
+                    remarks));
         }
 
         public ValueTask DisposeAsync()

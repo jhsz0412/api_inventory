@@ -129,9 +129,58 @@ public class RequisitionsControllerTests
             Task.FromResult(HasIssuedDocument);
     }
 
+    [Fact]
+    public async Task Fulfill_UnknownRequisition_ReturnsNotFound()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService
+        {
+            FulfillResult = () => Task.FromResult<RequisitionResponse?>(null)
+        };
+        var controller = CreateController(service, Guid.NewGuid());
+
+        // Act
+        var result = await controller.Fulfill(
+            Guid.NewGuid(),
+            CancellationToken.None);
+
+        // Assert
+        Assert.IsType<NotFoundObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task Fulfill_LegacyFulfillment_ReturnsBadRequestWithIssuanceGuidance()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService
+        {
+            FulfillResult = () => Task.FromException<RequisitionResponse?>(
+                new InvalidOperationException(
+                    "Direct requisition fulfillment is no longer supported " +
+                    "because stock must be issued from a specific storage " +
+                    "location. Create a warehouse issuance for this requisition " +
+                    "instead."))
+        };
+        var controller = CreateController(service, Guid.NewGuid());
+
+        // Act
+        var result = await controller.Fulfill(
+            Guid.NewGuid(),
+            CancellationToken.None);
+
+        // Assert
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        var message = Assert.IsType<string>(
+            badRequest.Value!.GetType().GetProperty("message")!.GetValue(
+                badRequest.Value));
+        Assert.Contains("warehouse issuance", message);
+    }
+
     private sealed class CapturingRequisitionService : IRequisitionService
     {
         public Guid? CapturedRequesterId { get; private set; }
+
+        public Func<Task<RequisitionResponse?>>? FulfillResult { get; set; }
 
         public Task<RequisitionResponse> CreateAsync(
             CreateRequisitionRequest request,
@@ -208,8 +257,12 @@ public class RequisitionsControllerTests
 
         public Task<RequisitionResponse?> FulfillAsync(
             Guid requisitionId,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            CancellationToken cancellationToken = default)
+        {
+            return FulfillResult is null
+                ? throw new NotSupportedException()
+                : FulfillResult();
+        }
 
         public Task<RequisitionResponse?> MarkFulfilledAfterDeliveryAsync(
             Guid requisitionId,
