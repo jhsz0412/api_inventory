@@ -18,6 +18,17 @@ public sealed class EmployeeRepository(
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<Employee>> GetByDepartmentAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Employees
+            .AsNoTracking()
+            .Where(employee => employee.DepartmentId == departmentId)
+            .OrderBy(employee => employee.EmployeeNumber)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<Employee?> GetByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
@@ -25,6 +36,20 @@ public sealed class EmployeeRepository(
         return await dbContext.Employees
             .FirstOrDefaultAsync(
                 employee => employee.Id == id,
+                cancellationToken);
+    }
+
+    public async Task<Employee?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Employees
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                employee =>
+                    employee.Id == id &&
+                    employee.DepartmentId == departmentId,
                 cancellationToken);
     }
 

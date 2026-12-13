@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Security;
 using Organization.Application.Contracts;
 using Organization.Application.DTOs.Employees;
 using Organization.Domain.Entities;
@@ -9,9 +10,69 @@ public sealed class EmployeeService(
     IEmployeeRepository employeeRepository,
     IDepartmentRepository departmentRepository,
     IPositionRepository positionRepository,
-    IEmployeeUserAccountSynchronizer userAccountSynchronizer)
+    IEmployeeUserAccountSynchronizer userAccountSynchronizer,
+    IAccessContextProvider accessContextProvider)
     : IEmployeeService
 {
+    public async Task<IReadOnlyList<EmployeeResponse>> GetVisibleAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        // A missing access context means the request must not see any
+        // department-scoped data. It never means "see everything".
+        if (access is null)
+            return [];
+
+        if (access.HasGlobalAccess)
+        {
+            var allEmployees = await employeeRepository.GetAllAsync(
+                cancellationToken);
+
+            return allEmployees.Select(MapToResponse).ToList();
+        }
+
+        if (access.DepartmentId is null)
+            return [];
+
+        var departmentEmployees = await employeeRepository.GetByDepartmentAsync(
+            access.DepartmentId.Value,
+            cancellationToken);
+
+        return departmentEmployees.Select(MapToResponse).ToList();
+    }
+
+    public async Task<EmployeeResponse?> GetVisibleByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return null;
+
+        if (access.HasGlobalAccess)
+        {
+            var employee = await employeeRepository.GetByIdAsync(
+                id, cancellationToken);
+
+            return employee is null ? null : MapToResponse(employee);
+        }
+
+        if (access.DepartmentId is null)
+            return null;
+
+        var departmentEmployee =
+            await employeeRepository.GetByIdInDepartmentAsync(
+                id,
+                access.DepartmentId.Value,
+                cancellationToken);
+
+        return departmentEmployee is null
+            ? null
+            : MapToResponse(departmentEmployee);
+    }
+
     public async Task<IReadOnlyList<EmployeeResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {

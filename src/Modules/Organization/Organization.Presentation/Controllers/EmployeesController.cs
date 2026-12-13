@@ -16,7 +16,7 @@ public sealed class EmployeesController(
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
     {
-        var employees = await employeeService.GetAllAsync(
+        var employees = await employeeService.GetVisibleAsync(
             cancellationToken);
 
         return Ok(employees);
@@ -28,7 +28,7 @@ public sealed class EmployeesController(
         Guid id,
         CancellationToken cancellationToken)
     {
-        var employee = await employeeService.GetByIdAsync(
+        var employee = await employeeService.GetVisibleByIdAsync(
             id, cancellationToken);
 
         return employee is null ? NotFound() : Ok(employee);

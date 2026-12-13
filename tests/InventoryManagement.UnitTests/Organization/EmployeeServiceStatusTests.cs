@@ -1,3 +1,4 @@
+﻿using BuildingBlocks.Application.Security;
 using Organization.Application.Contracts;
 using Organization.Application.Services.Employees;
 using Organization.Domain.Entities;
@@ -106,7 +107,8 @@ public class EmployeeServiceStatusTests
             employeeRepository,
             new FakeDepartmentRepository(),
             new FakePositionRepository(),
-            synchronizer);
+            synchronizer,
+            new FakeAccessContextProvider());
     }
 
     private static Employee CreateEmployee() =>
@@ -123,12 +125,34 @@ public class EmployeeServiceStatusTests
             return Task.FromResult(employees);
         }
 
+        public Task<IReadOnlyList<Employee>> GetByDepartmentAsync(
+            Guid departmentId,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<Employee> employees = Employees
+                .Where(employee => employee.DepartmentId == departmentId)
+                .ToArray();
+
+            return Task.FromResult(employees);
+        }
+
         public Task<Employee?> GetByIdAsync(
             Guid id,
             CancellationToken cancellationToken = default)
         {
             return Task.FromResult(
                 Employees.FirstOrDefault(employee => employee.Id == id));
+        }
+
+        public Task<Employee?> GetByIdInDepartmentAsync(
+            Guid id,
+            Guid departmentId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(Employees.FirstOrDefault(
+                employee =>
+                    employee.Id == id &&
+                    employee.DepartmentId == departmentId));
         }
 
         public Task<IReadOnlyList<Employee>> GetByIdsAsync(
@@ -265,6 +289,15 @@ public class EmployeeServiceStatusTests
         {
             InvalidatedEmployeeIds.Add(employeeId);
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeAccessContextProvider : IAccessContextProvider
+    {
+        public Task<AccessContext?> GetAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<AccessContext?>(null);
         }
     }
 }

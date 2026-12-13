@@ -8,8 +8,17 @@ public interface IEmployeeRepository
     Task<IReadOnlyList<Employee>> GetAllAsync(
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Employee>> GetByDepartmentAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default);
+
     Task<Employee?> GetByIdAsync(
         Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<Employee?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<Employee>> GetByIdsAsync(
