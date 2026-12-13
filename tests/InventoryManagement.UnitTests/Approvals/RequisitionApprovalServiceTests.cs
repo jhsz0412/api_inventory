@@ -1,5 +1,6 @@
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Exceptions;
+using Approvals.Application.Interfaces;
 using Approvals.Application.Services;
 using Approvals.Domain.Entities;
 using Approvals.Domain.Enums;
@@ -25,8 +26,7 @@ public class RequisitionApprovalServiceTests
         await SeedActiveWorkflowAsync(
             context, departmentId, firstApproverId, secondApproverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         var result = await service.StartAsync(
             requisitionId, departmentId, Guid.NewGuid());
@@ -56,8 +56,7 @@ public class RequisitionApprovalServiceTests
 
         await SeedActiveWorkflowAsync(context, departmentId, approverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         var first = await service.StartAsync(
             requisitionId, departmentId, Guid.NewGuid());
@@ -82,8 +81,7 @@ public class RequisitionApprovalServiceTests
         await SeedActiveWorkflowAsync(
             context, departmentId, firstApproverId, secondApproverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         await service.StartAsync(requisitionId, departmentId, actorId);
 
@@ -136,8 +134,7 @@ public class RequisitionApprovalServiceTests
 
         await SeedActiveWorkflowAsync(context, departmentId, assignedApproverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         await service.StartAsync(requisitionId, departmentId, Guid.NewGuid());
 
@@ -168,8 +165,7 @@ public class RequisitionApprovalServiceTests
 
         await SeedActiveWorkflowAsync(context, departmentId, approverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         await service.StartAsync(requisitionId, departmentId, Guid.NewGuid());
 
@@ -202,8 +198,7 @@ public class RequisitionApprovalServiceTests
 
         await SeedActiveWorkflowAsync(context, departmentId, approverId);
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         await service.StartAsync(requisitionId, departmentId, Guid.NewGuid());
         await service.ApproveAsync(
@@ -219,8 +214,7 @@ public class RequisitionApprovalServiceTests
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();
 
-        var service = new RequisitionApprovalService(
-            new ApprovalsRepository(context));
+        var service = CreateService(new ApprovalsRepository(context));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.StartAsync(
@@ -239,7 +233,7 @@ public class RequisitionApprovalServiceTests
         await SeedActiveWorkflowAsync(context, departmentId, approverId);
 
         var realRepository = new ApprovalsRepository(context);
-        await new RequisitionApprovalService(realRepository).StartAsync(
+        await CreateService(realRepository).StartAsync(
             requisitionId, departmentId, Guid.NewGuid());
 
         // Simulate the database detecting that another request already saved a
@@ -250,13 +244,21 @@ public class RequisitionApprovalServiceTests
                 "The approval was changed by another request.")
         };
 
-        var service = new RequisitionApprovalService(conflictRepository);
+        var service = CreateService(conflictRepository);
 
         await Assert.ThrowsAsync<ApprovalConflictException>(() =>
             service.ApproveAsync(
                 requisitionId,
                 approverId,
                 new ApprovalActionRequest()));
+    }
+
+    private static RequisitionApprovalService CreateService(
+        IApprovalsRepository repository)
+    {
+        return new RequisitionApprovalService(
+            repository,
+            new FakeApprovalsAccessContextProvider(null));
     }
 
     private static async Task SeedActiveWorkflowAsync(

@@ -1,7 +1,9 @@
 ﻿using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
+using Approvals.Application.Security;
 using Approvals.Domain.Entities;
 using Approvals.Domain.Enums;
+using BuildingBlocks.Application.Security;
 
 namespace Approvals.Application.Services;
 
@@ -9,10 +11,14 @@ public sealed class RequisitionApprovalService
     : IRequisitionApprovalService
 {
     private readonly IApprovalsRepository _repository;
+    private readonly IAccessContextProvider _accessContextProvider;
 
-    public RequisitionApprovalService(IApprovalsRepository repository)
+    public RequisitionApprovalService(
+        IApprovalsRepository repository,
+        IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<RequisitionApprovalResponse> StartAsync(
@@ -64,7 +70,36 @@ public sealed class RequisitionApprovalService
         return Map(approval);
     }
 
+    /// <summary>
+    /// Caller-facing read of an approval process. The caller must be able to
+    /// see the requisition's department, hold global read, or be assigned to a
+    /// step of this approval. An invisible approval returns
+    /// <see langword="null"/> so the controller can answer not found instead
+    /// of revealing that the approval exists.
+    /// </summary>
     public async Task<RequisitionApprovalResponse?> GetByRequisitionIdAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        var approval = await _repository.GetApprovalByRequisitionIdAsync(
+            requisitionId, cancellationToken);
+
+        if (approval is null)
+            return null;
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        return ApprovalVisibility.CanReadApproval(access, approval)
+            ? Map(approval)
+            : null;
+    }
+
+    /// <summary>
+    /// Trusted cross-module read used by the requisition approval coordinator.
+    /// The coordinator applies the approval workflow authorization rules. This
+    /// method must never be exposed through a caller-facing HTTP endpoint.
+    /// </summary>
+    public async Task<RequisitionApprovalResponse?> GetByRequisitionIdForIntegrationAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
@@ -74,6 +109,12 @@ public sealed class RequisitionApprovalService
         return approval is null ? null : Map(approval);
     }
 
+    /// <summary>
+    /// Trusted cross-module read used to enrich requisition responses. The
+    /// caller has already applied its own departmental visibility to the
+    /// requisition list, and this method must never be exposed through a
+    /// caller-facing HTTP endpoint.
+    /// </summary>
     public async Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
         GetByRequisitionIdsAsync(
             IReadOnlyCollection<Guid> requisitionIds,
@@ -85,6 +126,27 @@ public sealed class RequisitionApprovalService
         return approvals.ToDictionary(
             approval => approval.RequisitionId,
             Map);
+    }
+
+    public async Task<bool> IsAssignedApproverAsync(
+        Guid requisitionId,
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        if (requisitionId == Guid.Empty)
+            throw new ArgumentException("Requisition ID is required.", nameof(requisitionId));
+
+        if (employeeId == Guid.Empty)
+            throw new ArgumentException("Employee ID is required.", nameof(employeeId));
+
+        var approval = await _repository.GetApprovalByRequisitionIdAsync(
+            requisitionId, cancellationToken);
+
+        if (approval is null)
+            return false;
+
+        return approval.Steps.Any(step =>
+            step.ApproverEmployeeId == employeeId);
     }
 
     public async Task<RequisitionApprovalResponse> ApproveAsync(

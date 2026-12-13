@@ -1,7 +1,9 @@
 ﻿using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
+using Approvals.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Approvals.Presentation.Controllers;
@@ -32,6 +34,12 @@ public sealed class ApprovalWorkflowsController(
         catch (ApprovalConflictException exception)
         {
             return Conflict(new { message = exception.Message });
+        }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (Exception exception)
             when (exception is ArgumentException or InvalidOperationException)
@@ -81,6 +89,12 @@ public sealed class ApprovalWorkflowsController(
         {
             return Conflict(new { message = exception.Message });
         }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (Exception exception)
             when (exception is ArgumentException or InvalidOperationException)
         {
@@ -110,6 +124,12 @@ public sealed class ApprovalWorkflowsController(
         catch (ApprovalConflictException exception)
         {
             return Conflict(new { message = exception.Message });
+        }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (Exception exception)
             when (exception is ArgumentException or InvalidOperationException)

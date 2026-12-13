@@ -1,8 +1,11 @@
 ﻿using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Interfaces;
+using Approvals.Application.Security;
 using Approvals.Domain.Entities;
 using Approvals.Domain.Enums;
+using Approvals.Domain.Exceptions;
+using BuildingBlocks.Application.Security;
 
 namespace Approvals.Application.Services;
 
@@ -10,13 +13,16 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 {
     private readonly IApprovalsRepository _repository;
     private readonly IApprovalOrganizationDirectory _organizationDirectory;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public ApprovalWorkflowService(
         IApprovalsRepository repository,
-        IApprovalOrganizationDirectory organizationDirectory)
+        IApprovalOrganizationDirectory organizationDirectory,
+        IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
         _organizationDirectory = organizationDirectory;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<ApprovalWorkflowResponse> CreateAsync(
@@ -27,6 +33,9 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         ArgumentNullException.ThrowIfNull(request);
         EnsureActor(actorEmployeeId);
         ValidateSteps(request.Steps);
+
+        await EnsureDepartmentAccessAsync(
+            request.DepartmentId, cancellationToken);
 
         await EnsureDepartmentUsableAsync(
             request.DepartmentId, cancellationToken);
@@ -69,11 +78,43 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflow = await _repository.GetWorkflowByIdAsync(
             workflowId, cancellationToken);
 
-        return workflow is null ? null : Map(workflow);
+        if (workflow is null)
+            return null;
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        // Workflow steps name the assigned approvers of a department, so the
+        // configuration is department-owned data.
+        return ApprovalVisibility.CanReadDepartment(access, workflow.DepartmentId)
+            ? Map(workflow)
+            : null;
     }
 
     public async Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
         GetByDepartmentAsync(
+            Guid departmentId,
+            CancellationToken cancellationToken = default)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (!ApprovalVisibility.CanReadDepartment(access, departmentId))
+            return [];
+
+        var workflows = await _repository.GetWorkflowsByDepartmentAsync(
+            departmentId, cancellationToken);
+
+        return workflows.Select(Map).ToList();
+    }
+
+    /// <summary>
+    /// Trusted cross-module read used to check whether a department has an
+    /// active approval workflow before a requisition changes state. It does
+    /// not apply the caller's departmental visibility, because the caller is a
+    /// trusted internal integration, not a caller-facing read. Never expose it
+    /// over HTTP.
+    /// </summary>
+    public async Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
+        GetByDepartmentForIntegrationAsync(
             Guid departmentId,
             CancellationToken cancellationToken = default)
     {
@@ -96,6 +137,9 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflow = await _repository.GetWorkflowByIdAsync(
             workflowId, cancellationToken)
             ?? throw new KeyNotFoundException("Approval workflow not found.");
+
+        await EnsureDepartmentAccessAsync(
+            workflow.DepartmentId, cancellationToken);
 
         if (workflow.IsActive)
             throw new InvalidOperationException(
@@ -147,6 +191,9 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflow = await _repository.GetWorkflowByIdAsync(
             workflowId, cancellationToken)
             ?? throw new KeyNotFoundException("Approval workflow not found.");
+
+        await EnsureDepartmentAccessAsync(
+            workflow.DepartmentId, cancellationToken);
 
         // Nothing to do when the requested state is already in effect.
         if (workflow.IsActive == request.IsActive)
@@ -214,6 +261,17 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         await _repository.SaveChangesAsync(cancellationToken);
 
         return Map(workflow);
+    }
+
+    private async Task EnsureDepartmentAccessAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (!ApprovalVisibility.CanReadDepartment(access, departmentId))
+            throw new ApprovalAuthorizationException(
+                "You are not authorized to manage approval workflows for this department.");
     }
 
     private async Task EnsureDepartmentUsableAsync(

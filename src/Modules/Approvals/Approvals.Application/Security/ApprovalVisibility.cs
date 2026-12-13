@@ -1,0 +1,68 @@
+using Approvals.Domain.Entities;
+using BuildingBlocks.Application.Security;
+
+namespace Approvals.Application.Security;
+
+/// <summary>
+/// Department and assigned-approver visibility rules for approval data.
+/// </summary>
+/// <remarks>
+/// A missing <see cref="AccessContext"/> always denies access. A missing
+/// <see cref="AccessContext.DepartmentId"/> only denies department-scoped
+/// access; it never widens it. Cross-department reads need
+/// <see cref="AccessContext.HasGlobalAccess"/>.
+/// <para>
+/// An employee assigned to any step of a specific approval may read that
+/// approval, so a legitimate cross-department approval task stays visible.
+/// This rule is scoped to the approval the employee is assigned to; it does
+/// not grant access to other approvals, and it never grants approval authority.
+/// </para>
+/// </remarks>
+internal static class ApprovalVisibility
+{
+    /// <summary>
+    /// True when the caller may read the approval process and its audit
+    /// history: global read, the requisition's department, or a step
+    /// assignment on this approval.
+    /// </summary>
+    public static bool CanReadApproval(
+        AccessContext? access,
+        RequisitionApproval approval)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+
+        if (access is null)
+            return false;
+
+        if (access.HasGlobalAccess)
+            return true;
+
+        if (access.DepartmentId is Guid departmentId &&
+            departmentId == approval.DepartmentId)
+        {
+            return true;
+        }
+
+        return approval.Steps.Any(step =>
+            step.ApproverEmployeeId == access.EmployeeId);
+    }
+
+    /// <summary>
+    /// True when the caller may read department-owned configuration, such as
+    /// an approval workflow. Global read widens visibility only; it does not
+    /// grant any functional permission.
+    /// </summary>
+    public static bool CanReadDepartment(
+        AccessContext? access,
+        Guid departmentId)
+    {
+        if (access is null)
+            return false;
+
+        if (access.HasGlobalAccess)
+            return true;
+
+        return access.DepartmentId is Guid ownDepartmentId &&
+            ownDepartmentId == departmentId;
+    }
+}

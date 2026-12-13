@@ -380,6 +380,95 @@ public class RequisitionDepartmentVisibilityTests
     }
 
     [Fact]
+    public async Task GetByIdAsync_AssignedApproverOtherDepartment_ReturnsRequisition()
+    {
+        // Arrange: an employee assigned to a step of a cross-department
+        // requisition's approval may read that specific requisition.
+        await using var app = await RequisitionTestApp.CreateAsync();
+        var other = await SeedRequisitionAsync(app, OtherDepartmentId);
+
+        app.Approvals.AssignedApprovers.Add((other.Id, Guid.NewGuid()));
+
+        var assignedApproverId = app.Approvals.AssignedApprovers
+            .First(pair => pair.RequisitionId == other.Id)
+            .EmployeeId;
+
+        var service = app.CreateService(
+            CreateAccessContextWithEmployee(
+                departmentId: Guid.NewGuid(), // different department
+                employeeId: assignedApproverId));
+
+        // Act
+        var result = await service.GetByIdAsync(other.Id);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(other.Id, result.Id);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_UnassignedEmployeeOtherDepartment_ReturnsNull()
+    {
+        // Arrange
+        await using var app = await RequisitionTestApp.CreateAsync();
+        var other = await SeedRequisitionAsync(app, OtherDepartmentId);
+
+        var service = app.CreateService(
+            CreateAccessContextWithEmployee(
+                departmentId: Guid.NewGuid(), // different department
+                employeeId: Guid.NewGuid())); // not assigned
+
+        // Act
+        var result = await service.GetByIdAsync(other.Id);
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_AssignedApproverDifferentRequisition_ReturnsNull()
+    {
+        // Arrange: assignment to one requisition does not grant access to
+        // another requisition, even in the same department.
+        await using var app = await RequisitionTestApp.CreateAsync();
+        var own = await app.CreateDraftAsync();
+        var other = await SeedRequisitionAsync(app, OtherDepartmentId);
+
+        var assignedEmployeeId = Guid.NewGuid();
+        app.Approvals.AssignedApprovers.Add((own.Id, assignedEmployeeId));
+
+        var service = app.CreateService(
+            CreateAccessContextWithEmployee(
+                departmentId: Guid.NewGuid(), // different department
+                employeeId: assignedEmployeeId));
+
+        // Act: assigned to 'own' but trying to read 'other'
+        var result = await service.GetByIdAsync(other.Id);
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_MissingContextButAssignedApprover_ReturnsNull()
+    {
+        // Arrange: missing access context always denies, even when assigned.
+        await using var app = await RequisitionTestApp.CreateAsync();
+        var other = await SeedRequisitionAsync(app, OtherDepartmentId);
+
+        var assignedEmployeeId = Guid.NewGuid();
+        app.Approvals.AssignedApprovers.Add((other.Id, assignedEmployeeId));
+
+        var service = app.CreateService(accessContext: null);
+
+        // Act
+        var result = await service.GetByIdAsync(other.Id);
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
     public async Task FulfillAsync_OtherDepartment_ReturnsNull()
     {
         // Arrange
@@ -553,6 +642,18 @@ public class RequisitionDepartmentVisibilityTests
         return new AccessContext(
             Guid.NewGuid(),
             Guid.NewGuid(),
+            departmentId,
+            permissions);
+    }
+
+    private static AccessContext CreateAccessContextWithEmployee(
+        Guid? departmentId,
+        Guid employeeId,
+        params string[] permissions)
+    {
+        return new AccessContext(
+            Guid.NewGuid(),
+            employeeId,
             departmentId,
             permissions);
     }

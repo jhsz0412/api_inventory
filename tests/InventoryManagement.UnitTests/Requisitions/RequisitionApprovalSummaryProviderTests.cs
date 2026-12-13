@@ -106,6 +106,13 @@ public class RequisitionApprovalSummaryProviderTests
             Task.FromResult<RequisitionApprovalResponse?>(
                 requisitionId == approval.RequisitionId ? approval : null);
 
+        public Task<RequisitionApprovalResponse?>
+            GetByRequisitionIdForIntegrationAsync(
+                Guid requisitionId,
+                CancellationToken cancellationToken = default) =>
+            Task.FromResult<RequisitionApprovalResponse?>(
+                requisitionId == approval.RequisitionId ? approval : null);
+
         public Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
             GetByRequisitionIdsAsync(
                 IReadOnlyCollection<Guid> requisitionIds,
@@ -131,5 +138,11 @@ public class RequisitionApprovalSummaryProviderTests
             ApprovalActionRequest request,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+
+        public Task<bool> IsAssignedApproverAsync(
+            Guid requisitionId,
+            Guid employeeId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(requisitionId == approval.RequisitionId);
     }
 }

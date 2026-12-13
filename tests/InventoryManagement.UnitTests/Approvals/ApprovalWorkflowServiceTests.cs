@@ -2,8 +2,10 @@ using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Services;
 using Approvals.Domain.Enums;
+using Approvals.Domain.Exceptions;
 using Approvals.Infrastructure.Persistence;
 using Approvals.Infrastructure.Persistence.Repositories;
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryManagement.UnitTests.Approvals;
@@ -25,7 +27,7 @@ public class ApprovalWorkflowServiceTests
             .AddEmployee(firstApproverId)
             .AddEmployee(secondApproverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         var result = await service.CreateAsync(
             CreateRequest(departmentId, "Administration Approval", [
@@ -58,7 +60,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await service.CreateAsync(
             CreateRequest(departmentId, "Requisition Approval", [(approverId, 1)]),
@@ -79,7 +81,7 @@ public class ApprovalWorkflowServiceTests
         var directory = new FakeOrganizationDirectory()
             .AddDepartment(departmentId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.CreateAsync(
@@ -98,7 +100,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId, isActive: false);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CreateAsync(
@@ -119,7 +121,7 @@ public class ApprovalWorkflowServiceTests
             .AddEmployee(first)
             .AddEmployee(second);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             service.CreateAsync(
@@ -149,7 +151,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         var created = await service.CreateAsync(
             CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
@@ -182,7 +184,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await service.CreateAsync(
             CreateRequest(departmentId, "First", [(approverId, 1)]),
@@ -217,7 +219,11 @@ public class ApprovalWorkflowServiceTests
             .AddEmployee(secondApprover);
 
         var repository = new ApprovalsRepository(context);
-        var service = new ApprovalWorkflowService(repository, directory);
+        var service = new ApprovalWorkflowService(
+            repository,
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(Guid.NewGuid(), departmentId)));
 
         var first = await service.CreateAsync(
             CreateRequest(departmentId, "First", [(firstApprover, 1)]),
@@ -272,7 +278,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         var created = await service.CreateAsync(
             CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
@@ -299,7 +305,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId, isActive: false)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CreateAsync(
@@ -318,7 +324,7 @@ public class ApprovalWorkflowServiceTests
             .AddDepartment(departmentId)
             .AddEmployee(approverId);
 
-        var service = CreateService(context, directory);
+        var service = CreateService(context, directory, departmentId);
 
         var created = await service.CreateAsync(
             CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
@@ -341,13 +347,188 @@ public class ApprovalWorkflowServiceTests
             x.Action == ApprovalAuditAction.WorkflowDeactivated));
     }
 
+    [Fact]
+    public async Task CreateAsync_GlobalRead_CanCreateForAnyDepartment()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(
+                    actorId,
+                    departmentId,
+                    AccessPermissions.DataGlobalRead)));
+
+        var result = await service.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Department Workflow",
+                [(approverId, 1)]),
+            actorId);
+
+        Assert.False(result.IsActive);
+        Assert.Equal(otherDepartmentId, result.DepartmentId);
+    }
+
+    [Fact]
+    public async Task CreateAsync_OtherDepartment_ThrowsAuthorizationException()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var service = CreateService(context, directory, departmentId);
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.CreateAsync(
+                CreateRequest(otherDepartmentId, "Other Department Workflow",
+                    [(approverId, 1)]),
+                actorId));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_OtherDepartment_ThrowsAuthorizationException()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var service = CreateService(context, directory, departmentId);
+
+        var created = await service.CreateAsync(
+            CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
+            actorId);
+
+        var otherService = CreateService(context, directory, otherDepartmentId);
+        var otherCreated = await otherService.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Workflow", [(approverId, 1)]),
+            actorId);
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.UpdateAsync(
+                otherCreated.Id,
+                new UpdateApprovalWorkflowRequest
+                {
+                    Name = "Renamed",
+                    Steps = [Step(approverId, 1)]
+                },
+                actorId));
+    }
+
+    [Fact]
+    public async Task SetStatusAsync_OtherDepartment_ThrowsAuthorizationException()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var service = CreateService(context, directory, departmentId);
+
+        var created = await service.CreateAsync(
+            CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
+            actorId);
+
+        var otherService = CreateService(context, directory, otherDepartmentId);
+        var otherCreated = await otherService.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Workflow", [(approverId, 1)]),
+            actorId);
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.SetStatusAsync(
+                otherCreated.Id,
+                new SetApprovalWorkflowStatusRequest { IsActive = true },
+                actorId));
+    }
+
+    [Fact]
+    public async Task CreateAsync_MissingAccessContext_ThrowsAuthorizationException()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddEmployee(approverId);
+
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(null));
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.CreateAsync(
+                CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
+                actorId));
+    }
+
+    [Fact]
+    public async Task CreateAsync_MissingDepartment_ThrowsAuthorizationException()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddEmployee(approverId);
+
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(actorId, null)));
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.CreateAsync(
+                CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
+                actorId));
+    }
+
     private static ApprovalWorkflowService CreateService(
         ApprovalsDbContext context,
-        FakeOrganizationDirectory directory)
+        FakeOrganizationDirectory directory,
+        Guid? departmentId = null)
     {
         return new ApprovalWorkflowService(
             new ApprovalsRepository(context),
-            directory);
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                departmentId is null
+                    ? null
+                    : ApprovalsTestAccess.Create(Guid.NewGuid(), departmentId.Value)));
     }
 
     private static CreateApprovalWorkflowRequest CreateRequest(

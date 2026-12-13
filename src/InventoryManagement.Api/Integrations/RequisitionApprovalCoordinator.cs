@@ -1,5 +1,6 @@
 ﻿using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
+using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
@@ -44,7 +45,7 @@ public sealed class RequisitionApprovalCoordinator(
                 $"Current status: '{requisition.Status}'.");
 
         var existingApproval =
-            await approvalService.GetByRequisitionIdAsync(
+            await approvalService.GetByRequisitionIdForIntegrationAsync(
                 requisitionId,
                 cancellationToken);
 
@@ -111,7 +112,11 @@ public sealed class RequisitionApprovalCoordinator(
         if (approval.IsCompleted)
         {
             // The approval was saved but the requisition update failed on a
-            // previous attempt. Complete the missing side instead of failing.
+            // previous attempt. Only the approver who recorded the deciding
+            // step may finish that recovery, so the path cannot be used as an
+            // approval command by an unassigned employee.
+            EnsureRecordedDecisionByActor(approval, actorEmployeeId);
+
             var reconciled = await EnsureRequisitionApprovedAsync(
                 requisition,
                 cancellationToken);
@@ -171,7 +176,10 @@ public sealed class RequisitionApprovalCoordinator(
         if (approval.IsRejected)
         {
             // The rejection was saved but the requisition update failed on a
-            // previous attempt. Complete the missing side instead of failing.
+            // previous attempt. Only the approver who recorded the rejection
+            // may finish that recovery.
+            EnsureRecordedDecisionByActor(approval, actorEmployeeId);
+
             var reconciled = await EnsureRequisitionRejectedAsync(
                 requisition,
                 cancellationToken);
@@ -214,11 +222,37 @@ public sealed class RequisitionApprovalCoordinator(
                 "An employee cannot approve or reject their own requisition.");
     }
 
+    /// <summary>
+    /// Reconciliation only repairs the requisition status when a decision was
+    /// already recorded. The actor must be the approver who recorded the most
+    /// recent decision step. This keeps an unassigned employee from using the
+    /// recovery path to approve or reject a requisition, and it never changes
+    /// a recorded decision.
+    /// </summary>
+    private static void EnsureRecordedDecisionByActor(
+        RequisitionApprovalResponse approval,
+        Guid actorEmployeeId)
+    {
+        var decidingStep = approval.Steps
+            .Where(step => step.Status is
+                ApprovalStepStatus.Approved or ApprovalStepStatus.Rejected)
+            .OrderByDescending(step => step.SequenceOrder)
+            .FirstOrDefault();
+
+        if (decidingStep is null ||
+            decidingStep.ApproverEmployeeId != actorEmployeeId)
+        {
+            throw new ApprovalAuthorizationException(
+                "Only the approver who recorded the decision can complete " +
+                "this requisition.");
+        }
+    }
+
     private async Task EnsureActiveWorkflowAsync(
         Guid departmentId,
         CancellationToken cancellationToken)
     {
-        var workflows = await workflowService.GetByDepartmentAsync(
+        var workflows = await workflowService.GetByDepartmentForIntegrationAsync(
             departmentId,
             cancellationToken);
 
@@ -231,7 +265,7 @@ public sealed class RequisitionApprovalCoordinator(
         Guid requisitionId,
         CancellationToken cancellationToken)
     {
-        return await approvalService.GetByRequisitionIdAsync(
+        return await approvalService.GetByRequisitionIdForIntegrationAsync(
             requisitionId,
             cancellationToken)
             ?? throw new KeyNotFoundException(

@@ -3,6 +3,7 @@ using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Entities;
 using Approvals.Infrastructure.Persistence;
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryManagement.UnitTests.Approvals;
@@ -16,6 +17,31 @@ internal static class ApprovalsTestContexts
             .Options;
 
         return new ApprovalsDbContext(options);
+    }
+}
+
+internal sealed class FakeApprovalsAccessContextProvider(
+    AccessContext? accessContext) : IAccessContextProvider
+{
+    public Task<AccessContext?> GetAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(accessContext);
+    }
+}
+
+internal static class ApprovalsTestAccess
+{
+    public static AccessContext Create(
+        Guid employeeId,
+        Guid? departmentId,
+        params string[] permissions)
+    {
+        return new AccessContext(
+            Guid.NewGuid(),
+            employeeId,
+            departmentId,
+            permissions);
     }
 }
 

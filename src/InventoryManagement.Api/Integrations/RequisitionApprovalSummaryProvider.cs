@@ -29,6 +29,17 @@ public sealed class RequisitionApprovalSummaryProvider(
             pair => Map(pair.Key, pair.Value));
     }
 
+    public async Task<bool> IsAssignedApproverAsync(
+        Guid requisitionId,
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        return await approvalService.IsAssignedApproverAsync(
+            requisitionId,
+            employeeId,
+            cancellationToken);
+    }
+
     private static RequisitionApprovalSummary Map(
         Guid requisitionId,
         RequisitionApprovalResponse approval)

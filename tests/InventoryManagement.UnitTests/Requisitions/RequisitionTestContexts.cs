@@ -220,6 +220,7 @@ internal sealed class FakeRequisitionApprovalSummaryProvider
     : IRequisitionApprovalSummaryProvider
 {
     public Dictionary<Guid, RequisitionApprovalSummary> Summaries { get; } = [];
+    public HashSet<(Guid RequisitionId, Guid EmployeeId)> AssignedApprovers { get; } = [];
 
     public Task<IReadOnlyDictionary<Guid, RequisitionApprovalSummary>>
         GetSummariesAsync(
@@ -233,6 +234,15 @@ internal sealed class FakeRequisitionApprovalSummaryProvider
             Summaries
                 .Where(pair => ids.Contains(pair.Key))
                 .ToDictionary(pair => pair.Key, pair => pair.Value));
+    }
+
+    public Task<bool> IsAssignedApproverAsync(
+        Guid requisitionId,
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            AssignedApprovers.Contains((requisitionId, employeeId)));
     }
 }
 

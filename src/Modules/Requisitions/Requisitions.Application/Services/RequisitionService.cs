@@ -594,13 +594,46 @@ public sealed class RequisitionService : IRequisitionService
                 cancellationToken);
         }
 
-        if (access.DepartmentId is null)
-            return null;
+        if (access.DepartmentId is Guid departmentId)
+        {
+            var requisition = await _repository.GetByIdInDepartmentAsync(
+                id,
+                departmentId,
+                cancellationToken);
 
-        return await _repository.GetByIdInDepartmentAsync(
-            id,
-            access.DepartmentId.Value,
-            cancellationToken);
+            if (requisition is not null)
+                return requisition;
+
+            // A cross-department assigned approver may read the specific
+            // requisition they are assigned to act on. This is a narrow
+            // read-access lookup for a single requisition; it never grants
+            // access to requisition lists or other department-owned data.
+            if (await _approvalSummaryProvider.IsAssignedApproverAsync(
+                    id,
+                    access.EmployeeId,
+                    cancellationToken))
+            {
+                return await _repository.GetByIdAsync(
+                    id,
+                    cancellationToken);
+            }
+
+            return null;
+        }
+
+        // Missing department: an assigned approver may still read the
+        // specific requisition they are assigned to act on.
+        if (await _approvalSummaryProvider.IsAssignedApproverAsync(
+                id,
+                access.EmployeeId,
+                cancellationToken))
+        {
+            return await _repository.GetByIdAsync(
+                id,
+                cancellationToken);
+        }
+
+        return null;
     }
 
     /// <summary>

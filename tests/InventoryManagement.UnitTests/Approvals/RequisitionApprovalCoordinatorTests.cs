@@ -212,6 +212,13 @@ public class RequisitionApprovalCoordinatorTests
             Task.FromResult<RequisitionApprovalResponse?>(
                 requisitionId == approval.RequisitionId ? approval : null);
 
+        public Task<RequisitionApprovalResponse?>
+            GetByRequisitionIdForIntegrationAsync(
+                Guid requisitionId,
+                CancellationToken cancellationToken = default) =>
+            Task.FromResult<RequisitionApprovalResponse?>(
+                requisitionId == approval.RequisitionId ? approval : null);
+
         public Task<IReadOnlyDictionary<Guid, RequisitionApprovalResponse>>
             GetByRequisitionIdsAsync(
                 IReadOnlyCollection<Guid> requisitionIds,
@@ -250,6 +257,12 @@ public class RequisitionApprovalCoordinatorTests
             Guid actorEmployeeId,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+
+        public Task<bool> IsAssignedApproverAsync(
+            Guid requisitionId,
+            Guid employeeId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(requisitionId == approval.RequisitionId);
     }
 
     private sealed class FakeWorkflowService : IApprovalWorkflowService
@@ -267,6 +280,12 @@ public class RequisitionApprovalCoordinatorTests
 
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentAsync(
+                Guid departmentId,
+                CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
+
+        public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
+            GetByDepartmentForIntegrationAsync(
                 Guid departmentId,
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
