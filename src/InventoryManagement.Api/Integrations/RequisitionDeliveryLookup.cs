@@ -13,9 +13,9 @@ public sealed class RequisitionDeliveryLookup : IRequisitionDeliveryLookup
         _requisitionService = requisitionService;
     }
 
-    public async Task<RequisitionDeliverySource?> GetRequisitionAsync(
-        Guid requisitionId,
-        CancellationToken cancellationToken = default)
+public async Task<RequisitionDeliverySource?> GetRequisitionAsync(
+    Guid requisitionId,
+    CancellationToken cancellationToken = default)
     {
         // Delivery preparation is a shared, cross-department workflow. The
         // requisition lookup is a trusted integration read; the Delivery
@@ -30,6 +30,7 @@ public sealed class RequisitionDeliveryLookup : IRequisitionDeliveryLookup
                 requisition.Id,
                 requisition.RequisitionNumber,
                 requisition.Status,
+                requisition.DepartmentId,
                 requisition.Items
                     .Select(item => new RequisitionDeliveryItemSource(
                         item.InventoryItemId,

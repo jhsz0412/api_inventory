@@ -1,4 +1,5 @@
-﻿using Delivery.Application.DTOs;
+﻿using BuildingBlocks.Application.Security;
+using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Domain.Entities;
 using Delivery.Domain.Enums;
@@ -21,18 +22,27 @@ public sealed class DeliveryService : IDeliveryService
     private readonly IInventoryService _inventoryService;
     private readonly IRequisitionDeliveryLookup _requisitionLookup;
     private readonly IDeliveryDispatchUnitOfWork _dispatchUnitOfWork;
+    private readonly IAccessContextProvider _accessContextProvider;
 
-    public DeliveryService(
-        IDeliveryRepository repository,
-        IInventoryService inventoryService,
-        IRequisitionDeliveryLookup requisitionLookup,
-        IDeliveryDispatchUnitOfWork dispatchUnitOfWork)
-    {
-        _repository = repository;
-        _inventoryService = inventoryService;
-        _requisitionLookup = requisitionLookup;
-        _dispatchUnitOfWork = dispatchUnitOfWork;
-    }
+public DeliveryService(
+    IDeliveryRepository repository,
+    IInventoryService inventoryService,
+    IRequisitionDeliveryLookup requisitionLookup,
+    IDeliveryDispatchUnitOfWork dispatchUnitOfWork,
+    IAccessContextProvider accessContextProvider)
+{
+    _repository = repository;
+    _inventoryService = inventoryService;
+    _requisitionLookup = requisitionLookup;
+    _dispatchUnitOfWork = dispatchUnitOfWork;
+    _accessContextProvider = accessContextProvider;
+}
+
+private async Task<AccessContext?> GetAccessContextAsync(
+    CancellationToken cancellationToken = default)
+{
+    return await _accessContextProvider.GetAsync(cancellationToken);
+}
 
     public async Task<DeliveryResponse> CreateAsync(
         CreateDeliveryRequest request,
@@ -63,6 +73,23 @@ public sealed class DeliveryService : IDeliveryService
                 $"A delivery can only be prepared for an approved requisition. " +
                 $"Requisition '{requisition.RequisitionNumber}' is currently " +
                 $"'{requisition.Status}'.");
+        }
+
+        // Department ownership: a delivery can only be created for a requisition
+        // belonging to the caller's own department.
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to create a delivery.");
+        }
+
+        if (requisition.DepartmentId != access.DepartmentId.Value)
+        {
+            throw new UnauthorizedAccessException(
+                "A delivery can only be prepared for a requisition belonging to " +
+                "your own department.");
         }
 
         foreach (var item in request.Items)
@@ -159,28 +186,160 @@ public sealed class DeliveryService : IDeliveryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            return null;
+        }
+
         var delivery = await _repository.GetByIdAsync(
             id,
             cancellationToken);
 
-        return delivery is null ? null : MapToResponse(delivery);
+        if (delivery is null)
+        {
+            return null;
+        }
+
+        // Department-scoped read: own department or global read.
+        if (access.HasGlobalAccess)
+        {
+            return MapToResponse(delivery);
+        }
+
+        if (delivery.RequisitionId != Guid.Empty)
+        {
+            var requisition = await _requisitionLookup.GetRequisitionAsync(
+                delivery.RequisitionId,
+                cancellationToken);
+
+            if (requisition is not null &&
+                requisition.DepartmentId == access.DepartmentId.Value)
+            {
+                return MapToResponse(delivery);
+            }
+        }
+
+        return null;
     }
 
     public async Task<IReadOnlyList<DeliveryResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            return [];
+        }
+
         var deliveries = await _repository.GetAllAsync(cancellationToken);
 
-        return deliveries.Select(MapToResponse).ToList();
+        if (access.HasGlobalAccess)
+        {
+            return deliveries.Select(MapToResponse).ToList();
+        }
+
+        if (access.DepartmentId is null)
+        {
+            return [];
+        }
+
+        var departmentId = access.DepartmentId.Value;
+
+        // Filter deliveries by requisition department ownership.
+        // We materialize the deliveries first, then look up requisitions
+        // department information to avoid async lambdas in Where.
+var authorizedDeliveries = await FilterDeliveriesByDepartment(
+                deliveries,
+                departmentId,
+                cancellationToken);
+
+var responses = new List<DeliveryResponse>();
+        foreach (var delivery in authorizedDeliveries)
+        {
+            responses.Add(MapToResponse(delivery));
+        }
+        return responses;
+    }
+
+    private async Task<List<Domain.Entities.Delivery>>
+        FilterDeliveriesByDepartment(
+            IReadOnlyList<Domain.Entities.Delivery> deliveries,
+            Guid departmentId,
+            CancellationToken cancellationToken)
+    {
+        // Extract all requisition IDs that have values
+        var requisitionIds = deliveries
+            .Where(delivery => delivery.RequisitionId != Guid.Empty)
+            .Select(delivery => delivery.RequisitionId)
+            .Distinct()
+            .ToList();
+
+        // Look up all requisitions in one batch
+        var requisitionDtos = new Dictionary<Guid, Application.DTOs.RequisitionDeliverySource>();
+        foreach (var requisitionId in requisitionIds)
+        {
+            var dto = await _requisitionLookup.GetRequisitionAsync(
+                requisitionId,
+                cancellationToken);
+
+            if (dto is not null)
+            {
+                requisitionDtos[requisitionId] = dto;
+            }
+        }
+
+        // Filter deliveries based on requisition department ownership
+        return deliveries.Where(
+            delivery =>
+            {
+                if (delivery.RequisitionId == Guid.Empty)
+                    return false;
+
+                if (requisitionDtos.TryGetValue(
+                        delivery.RequisitionId,
+                        out var requisitionDto))
+                {
+                    return requisitionDto.DepartmentId == departmentId;
+                }
+
+                return false;
+            }).ToList();
     }
 
     public async Task<DeliveryResponse> MarkReadyForDispatchAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to modify a delivery.");
+        }
+
         var delivery = await GetDeliveryOrThrowAsync(
             id,
             cancellationToken);
+
+        // Department check: only the delivery's own department may mark it ready.
+        if (delivery.RequisitionId != Guid.Empty)
+        {
+            var requisition = await _requisitionLookup.GetRequisitionAsync(
+                delivery.RequisitionId,
+                cancellationToken);
+
+            if (requisition is null ||
+                requisition.DepartmentId != access.DepartmentId.Value)
+            {
+                throw new UnauthorizedAccessException(
+                    "You do not have department-scoped access to mark this delivery " +
+                    "ready for dispatch.");
+            }
+        }
 
         delivery.MarkReadyForDispatch();
 
@@ -208,10 +367,17 @@ public sealed class DeliveryService : IDeliveryService
                 nameof(dispatchedByEmployeeId));
         }
 
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to dispatch a delivery.");
+        }
+
         // The status check, the stock deduction and the status save belong to
         // one operation. They are written through two module DbContexts, so
-        // the unit of work puts both into one database transaction. If either
-        // side fails, neither change is committed.
+        // the unit of work puts both into one database transaction.
         return await _dispatchUnitOfWork.ExecuteAsync(
             async token =>
             {
@@ -224,6 +390,22 @@ public sealed class DeliveryService : IDeliveryService
                     token)
                     ?? throw new KeyNotFoundException(
                         $"Delivery '{id}' was not found.");
+
+                // Department check: only the delivery's own department may dispatch.
+                if (delivery.RequisitionId != Guid.Empty)
+                {
+                    var requisition = await _requisitionLookup.GetRequisitionAsync(
+                        delivery.RequisitionId,
+                        token);
+
+                    if (requisition is null ||
+                        requisition.DepartmentId != access.DepartmentId.Value)
+                    {
+                        throw new UnauthorizedAccessException(
+                            "You do not have department-scoped access to dispatch " +
+                            "this delivery.");
+                    }
+                }
 
                 if (delivery.Status != DeliveryStatus.ReadyForDispatch)
                 {
@@ -260,9 +442,32 @@ public sealed class DeliveryService : IDeliveryService
         string? remarks = null,
         CancellationToken cancellationToken = default)
     {
+        var access = await GetAccessContextAsync(cancellationToken);
+
+        if (access is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to cancel a delivery.");
+        }
+
         var delivery = await GetDeliveryOrThrowAsync(
             id,
             cancellationToken);
+
+        // Department check: only the delivery's own department may cancel.
+        if (delivery.RequisitionId != Guid.Empty)
+        {
+            var requisition = await _requisitionLookup.GetRequisitionAsync(
+                delivery.RequisitionId,
+                cancellationToken);
+
+            if (requisition is null ||
+                requisition.DepartmentId != access.DepartmentId.Value)
+            {
+                throw new UnauthorizedAccessException(
+                    "You do not have department-scoped access to cancel this delivery.");
+            }
+        }
 
         delivery.Cancel(remarks);
 

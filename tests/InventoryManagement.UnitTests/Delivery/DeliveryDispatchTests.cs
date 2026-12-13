@@ -1,6 +1,7 @@
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Application.Services;
+using BuildingBlocks.Application.Security;
 using Delivery.Infrastructure.Persistence;
 using Delivery.Infrastructure.Persistence.Repositories;
 using Inventory.Application.DTOs;
@@ -314,7 +315,12 @@ public class DeliveryDispatchTests
                 repository,
                 inventoryService,
                 new ThrowingRequisitionLookup(),
-                new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb));
+                new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb),
+                new FakeAccessContextProvider(
+                    Guid.NewGuid(),
+                    Guid.NewGuid(),
+                    null,
+                    []));
 
             return new DeliveryDispatchTestApp(
                 deliveryDb,
@@ -389,11 +395,43 @@ public class DeliveryDispatchTests
 
     private sealed class ThrowingRequisitionLookup : IRequisitionDeliveryLookup
     {
+        private static readonly Guid TestDepartmentId = Guid.Parse(
+            "00000000-0000-0000-0000-000000000001");
+
         public Task<RequisitionDeliverySource?> GetRequisitionAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException();
+            // Return a dummy requisition source for test compatibility.
+            // Uses the test department ID so the DeliveryService department
+            // checks can succeed.
+            return Task.FromResult<RequisitionDeliverySource?>(
+                new RequisitionDeliverySource(
+                    requisitionId,
+                    $"CS-26-12-001",
+                    "Approved",
+                    TestDepartmentId,
+                    [new RequisitionDeliveryItemSource(Guid.NewGuid(), 5m)]));
+        }
+    }
+
+    private sealed class FakeAccessContextProvider(
+        Guid userId,
+        Guid employeeId,
+        Guid? departmentId,
+        IReadOnlyCollection<string> permissions)
+        : IAccessContextProvider
+    {
+        public Task<AccessContext?> GetAsync(
+            CancellationToken cancellationToken = default)
+        {
+            // Use a fixed department ID for test compatibility with the
+            // new department checks. The test's ThrowingRequisitionLookup
+            // returns a dummy requisition with this department ID.
+            var effectiveDepartmentId = departmentId ?? Guid.Parse(
+                "00000000-0000-0000-0000-000000000001");
+            return Task.FromResult(
+                new AccessContext(userId, employeeId, effectiveDepartmentId, permissions));
         }
     }
 }
