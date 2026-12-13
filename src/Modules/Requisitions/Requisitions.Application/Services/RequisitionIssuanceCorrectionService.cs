@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
@@ -19,6 +20,8 @@ public sealed class RequisitionIssuanceCorrectionService
     private readonly IRequisitionCorrectionNumberSequenceRepository _correctionSequenceRepository;
     private readonly IRequisitionIssuanceInventoryService _inventoryService;
     private readonly IRequisitionIssuanceUnitOfWork _unitOfWork;
+    private readonly IRequisitionRepository _requisitionRepository;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionIssuanceCorrectionService(
         IRequisitionIssuanceRepository issuanceRepository,
@@ -26,7 +29,9 @@ public sealed class RequisitionIssuanceCorrectionService
         IRequisitionIssuanceReturnRepository returnRepository,
         IRequisitionCorrectionNumberSequenceRepository correctionSequenceRepository,
         IRequisitionIssuanceInventoryService inventoryService,
-        IRequisitionIssuanceUnitOfWork unitOfWork)
+        IRequisitionIssuanceUnitOfWork unitOfWork,
+        IRequisitionRepository requisitionRepository,
+        IAccessContextProvider accessContextProvider)
     {
         _issuanceRepository = issuanceRepository;
         _correctionRepository = correctionRepository;
@@ -34,6 +39,8 @@ public sealed class RequisitionIssuanceCorrectionService
         _correctionSequenceRepository = correctionSequenceRepository;
         _inventoryService = inventoryService;
         _unitOfWork = unitOfWork;
+        _requisitionRepository = requisitionRepository;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<RequisitionIssuanceCorrectionResponse> CreateAsync(
@@ -65,6 +72,14 @@ public sealed class RequisitionIssuanceCorrectionService
             cancellationToken)
             ?? throw new KeyNotFoundException(
                 $"Issuance '{issuanceId}' was not found.");
+
+        // Correcting an issuance is a department-scoped write. Resolve the
+        // parent requisition ownership before the issuance state is examined,
+        // so another department's issuance always reports not found regardless
+        // of its status. This prevents existence and state disclosure.
+        await EnsureRequisitionIsWritableAsync(
+            issuance.RequisitionId,
+            cancellationToken);
 
         EnsureIssuanceIsIssued(issuance);
 
@@ -120,6 +135,18 @@ public sealed class RequisitionIssuanceCorrectionService
                 nameof(issuanceId));
         }
 
+        var issuance = await _issuanceRepository.GetByIdAsync(
+            issuanceId,
+            cancellationToken);
+
+        if (issuance is null ||
+            !await CanReadRequisitionAsync(
+                issuance.RequisitionId,
+                cancellationToken))
+        {
+            return [];
+        }
+
         var corrections = await _correctionRepository.GetByIssuanceIdAsync(
             issuanceId,
             cancellationToken);
@@ -142,9 +169,66 @@ public sealed class RequisitionIssuanceCorrectionService
             correctionId,
             cancellationToken);
 
-        return correction is null
-            ? null
-            : MapResponse(correction);
+        if (correction is null ||
+            !await CanReadRequisitionAsync(
+                correction.RequisitionId,
+                cancellationToken))
+        {
+            return null;
+        }
+
+        return MapResponse(correction);
+    }
+
+    /// <summary>
+    /// Resolves read visibility through the parent requisition. A missing
+    /// access context or department denies access; data.global.read allows
+    /// cross-department reads.
+    /// </summary>
+    private async Task<bool> CanReadRequisitionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return false;
+
+        if (access.HasGlobalAccess)
+        {
+            return await _requisitionRepository.GetByIdAsync(
+                requisitionId,
+                cancellationToken) is not null;
+        }
+
+        if (access.DepartmentId is null)
+            return false;
+
+        return await _requisitionRepository.GetByIdInDepartmentAsync(
+            requisitionId,
+            access.DepartmentId.Value,
+            cancellationToken) is not null;
+    }
+
+    /// <summary>
+    /// Warehouse corrections are a shared, cross-department operation.
+    /// Correcting an issuance is allowed when the caller can see the parent
+    /// requisition, meaning their own department or data.global.read. The
+    /// functional correction permission is enforced by the controller policy.
+    /// A missing access context or department, or another department's
+    /// requisition without global read, denies the operation.
+    /// </summary>
+    private async Task EnsureRequisitionIsWritableAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        if (!await CanReadRequisitionAsync(
+                requisitionId,
+                cancellationToken))
+        {
+            throw new KeyNotFoundException(
+                $"Requisition '{requisitionId}' was not found.");
+        }
     }
 
     private async Task<RequisitionIssuanceCorrection> CreateCorrectionAsync(

@@ -1,4 +1,5 @@
-﻿using Requisitions.Application.Contracts;
+﻿using BuildingBlocks.Application.Security;
+using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 using Requisitions.Domain.Entities;
@@ -15,19 +16,22 @@ public sealed class RequisitionService : IRequisitionService
     private readonly IRequisitionPpmpService _ppmpService;
     private readonly IRequisitionOrganizationDirectory _organizationDirectory;
     private readonly IRequisitionApprovalSummaryProvider _approvalSummaryProvider;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionService(
         IRequisitionRepository repository,
         IRequisitionInventoryService inventoryService,
         IRequisitionPpmpService ppmpService,
         IRequisitionOrganizationDirectory organizationDirectory,
-        IRequisitionApprovalSummaryProvider approvalSummaryProvider)
+        IRequisitionApprovalSummaryProvider approvalSummaryProvider,
+        IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
         _inventoryService = inventoryService;
         _ppmpService = ppmpService;
         _organizationDirectory = organizationDirectory;
         _approvalSummaryProvider = approvalSummaryProvider;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<RequisitionResponse> CreateAsync(
@@ -41,6 +45,24 @@ public sealed class RequisitionService : IRequisitionService
             throw new ArgumentException(
                 "The authenticated employee is required to create a requisition.",
                 nameof(requestedByEmployeeId));
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        // A requisition belongs to a department. Creating one is a
+        // department-scoped write, so a missing context or a missing
+        // department must deny the request. The client-supplied department is
+        // accepted only when it matches the caller's own department.
+        if (access?.DepartmentId is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to create a requisition.");
+        }
+
+        if (request.DepartmentId != access.DepartmentId.Value)
+        {
+            throw new UnauthorizedAccessException(
+                "A requisition can only be created for your own department.");
+        }
 
         var isFiscalYearOpen = await _ppmpService.IsFiscalYearOpenAsync(
             request.FiscalYearId,
@@ -92,6 +114,23 @@ public sealed class RequisitionService : IRequisitionService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        var requisition = await GetVisibleRequisitionAsync(
+            id,
+            cancellationToken);
+
+        return requisition is null
+            ? null
+            : await MapToResponseAsync(requisition, cancellationToken);
+    }
+
+    public async Task<RequisitionResponse?> GetByIdForIntegrationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        // Trusted cross-module integration read (approval inbox and approval
+        // coordinator). The caller's own authorization model decides access,
+        // for example the approver assigned to the workflow step. Requisition
+        // HTTP endpoints must keep using the department-scoped GetByIdAsync.
         var requisition = await _repository.GetByIdAsync(
             id,
             cancellationToken);
@@ -104,8 +143,28 @@ public sealed class RequisitionService : IRequisitionService
     public async Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var requisitions = await _repository.GetAllAsync(
-            cancellationToken);
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        // A missing access context means the request must not see any
+        // department-scoped data. It never means "see everything".
+        if (access is null)
+            return [];
+
+        IReadOnlyCollection<Requisition> requisitions;
+
+        if (access.HasGlobalAccess)
+        {
+            requisitions = await _repository.GetAllAsync(cancellationToken);
+        }
+        else
+        {
+            if (access.DepartmentId is null)
+                return [];
+
+            requisitions = await _repository.GetAllInDepartmentAsync(
+                access.DepartmentId.Value,
+                cancellationToken);
+        }
 
         if (requisitions.Count == 0)
             return [];
@@ -126,7 +185,7 @@ public sealed class RequisitionService : IRequisitionService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -157,11 +216,21 @@ public sealed class RequisitionService : IRequisitionService
             request.InventoryItemId,
             request.QuantityRequested);
 
+        // Reject an unauthorized or missing requisition before acquiring the
+        // PPMP allocation lock. The lock is a SQL Server transaction, so this
+        // also keeps denial cheap and side-effect free.
+        if (await GetWritableRequisitionAsync(
+                requisitionId,
+                cancellationToken) is null)
+        {
+            return null;
+        }
+
         return await _repository.ExecuteWithPpmpAllocationLocksAsync(
             [request.PPMPItemId],
             async lockedCancellationToken =>
             {
-                var requisition = await _repository.GetByIdAsync(
+                var requisition = await GetWritableRequisitionAsync(
                     requisitionId,
                     lockedCancellationToken);
 
@@ -229,7 +298,7 @@ public sealed class RequisitionService : IRequisitionService
                 nameof(request.QuantityRequested),
                 "Requested quantity must be greater than zero.");
 
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -251,7 +320,7 @@ public sealed class RequisitionService : IRequisitionService
             [existingItem.PPMPItemId],
             async lockedCancellationToken =>
             {
-                var trackedRequisition = await _repository.GetByIdAsync(
+                var trackedRequisition = await GetWritableRequisitionAsync(
                     requisitionId,
                     lockedCancellationToken);
 
@@ -299,7 +368,7 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionItemId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -321,7 +390,7 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -342,7 +411,7 @@ public sealed class RequisitionService : IRequisitionService
             ppmpItemIds,
             async lockedCancellationToken =>
             {
-                var trackedRequisition = await _repository.GetByIdAsync(
+                var trackedRequisition = await GetWritableRequisitionAsync(
                     requisitionId,
                     lockedCancellationToken);
 
@@ -382,6 +451,11 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
+        // Approval is a trusted approval-workflow transition, not a
+        // department-scoped authoring write. It is invoked only by the
+        // RequisitionApprovalCoordinator after the Approvals module has
+        // verified that the actor is the assigned approver, so an approver may
+        // belong to a different department than the requisition.
         var requisition = await _repository.GetByIdAsync(
             requisitionId,
             cancellationToken);
@@ -400,6 +474,8 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
+        // See ApproveAsync: rejection is authorized by the approval workflow,
+        // not by the caller's department.
         var requisition = await _repository.GetByIdAsync(
             requisitionId,
             cancellationToken);
@@ -418,7 +494,7 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -436,7 +512,7 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await _repository.GetByIdAsync(
+        var requisition = await GetWritableRequisitionAsync(
             requisitionId,
             cancellationToken);
 
@@ -459,6 +535,10 @@ public sealed class RequisitionService : IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
+        // This is the trusted Delivery integration that keeps the requisition
+        // lifecycle in sync after a delivery is dispatched. It is not a
+        // caller-facing operation, so it is deliberately not department-scoped:
+        // the delivery workflow may run in a different department's context.
         var requisition = await _repository.GetByIdAsync(
             requisitionId,
             cancellationToken);
@@ -491,6 +571,58 @@ public sealed class RequisitionService : IRequisitionService
         await _repository.SaveChangesAsync(cancellationToken);
 
         return await MapToResponseAsync(requisition, cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns a requisition the caller may read. A missing access context or
+    /// a missing department denies access instead of widening it. Only
+    /// data.global.read allows cross-department reads.
+    /// </summary>
+    private async Task<Requisition?> GetVisibleRequisitionAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return null;
+
+        if (access.HasGlobalAccess)
+        {
+            return await _repository.GetByIdAsync(
+                id,
+                cancellationToken);
+        }
+
+        if (access.DepartmentId is null)
+            return null;
+
+        return await _repository.GetByIdInDepartmentAsync(
+            id,
+            access.DepartmentId.Value,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns a requisition the caller may change through a department-owned
+    /// authoring operation (items, submit, cancel, received-by, fulfill).
+    /// Authoring writes are always limited to the caller's own department;
+    /// data.global.read widens read visibility only and never authorizes these
+    /// mutations.
+    /// </summary>
+    private async Task<Requisition?> GetWritableRequisitionAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access?.DepartmentId is null)
+            return null;
+
+        return await _repository.GetByIdInDepartmentForUpdateAsync(
+            id,
+            access.DepartmentId.Value,
+            cancellationToken);
     }
 
     private async Task ValidateReceivedByEmployeeAsync(

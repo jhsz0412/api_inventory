@@ -15,7 +15,7 @@ public sealed class ApprovalRequisitionLookup(
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await requisitionService.GetByIdAsync(
+        var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId, cancellationToken);
 
         return requisition is null

@@ -17,7 +17,10 @@ public sealed class RequisitionDeliveryLookup : IRequisitionDeliveryLookup
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await _requisitionService.GetByIdAsync(
+        // Delivery preparation is a shared, cross-department workflow. The
+        // requisition lookup is a trusted integration read; the Delivery
+        // functional permissions decide who may prepare a delivery.
+        var requisition = await _requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
             cancellationToken);
 

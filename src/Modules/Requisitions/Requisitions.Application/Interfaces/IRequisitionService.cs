@@ -18,6 +18,17 @@ public interface IRequisitionService
         Guid id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns a requisition without applying departmental visibility. This is
+    /// reserved for trusted cross-module integrations, such as the approval
+    /// workflow, whose own authorization rules decide access. It must never be
+    /// called from a caller-facing HTTP endpoint; those must use
+    /// <see cref="GetByIdAsync"/>.
+    /// </summary>
+    Task<RequisitionResponse?> GetByIdForIntegrationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default);
 

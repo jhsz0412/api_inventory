@@ -13,7 +13,31 @@ public interface IRequisitionRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns one requisition only when it belongs to the department.
+    /// Read-only queries use this overload so another department's requisition
+    /// is treated as not found.
+    /// </summary>
+    Task<Requisition?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns one tracked requisition only when it belongs to the department.
+    /// Mutations use this overload so a caller can never change another
+    /// department's requisition.
+    /// </summary>
+    Task<Requisition?> GetByIdInDepartmentForUpdateAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<Requisition>> GetAllAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<Requisition>> GetAllInDepartmentAsync(
+        Guid departmentId,
         CancellationToken cancellationToken = default);
 
     Task<bool> IsInventoryItemOnOpenRequisitionAsync(

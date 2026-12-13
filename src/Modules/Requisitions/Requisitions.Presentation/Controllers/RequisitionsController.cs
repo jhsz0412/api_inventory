@@ -25,6 +25,7 @@ public sealed class RequisitionsController : ControllerBase
     [Authorize(Policy = "permission:requisitions.create")]
     [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<RequisitionResponse>> Create(
         [FromBody] CreateRequisitionRequest request,
         CancellationToken cancellationToken)
@@ -45,6 +46,12 @@ public sealed class RequisitionsController : ControllerBase
                 nameof(GetById),
                 new { id = requisition.Id },
                 requisition);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (ArgumentException exception)
         {

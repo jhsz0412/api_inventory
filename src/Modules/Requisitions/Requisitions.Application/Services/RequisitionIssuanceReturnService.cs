@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
@@ -18,6 +19,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
     private readonly IRequisitionReturnNumberSequenceRepository _returnSequenceRepository;
     private readonly IRequisitionIssuanceInventoryService _inventoryService;
     private readonly IRequisitionIssuanceUnitOfWork _unitOfWork;
+    private readonly IRequisitionRepository _requisitionRepository;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionIssuanceReturnService(
         IRequisitionIssuanceRepository issuanceRepository,
@@ -25,7 +28,9 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         IRequisitionIssuanceCorrectionRepository correctionRepository,
         IRequisitionReturnNumberSequenceRepository returnSequenceRepository,
         IRequisitionIssuanceInventoryService inventoryService,
-        IRequisitionIssuanceUnitOfWork unitOfWork)
+        IRequisitionIssuanceUnitOfWork unitOfWork,
+        IRequisitionRepository requisitionRepository,
+        IAccessContextProvider accessContextProvider)
     {
         _issuanceRepository = issuanceRepository;
         _returnRepository = returnRepository;
@@ -33,6 +38,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         _returnSequenceRepository = returnSequenceRepository;
         _inventoryService = inventoryService;
         _unitOfWork = unitOfWork;
+        _requisitionRepository = requisitionRepository;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<RequisitionIssuanceReturnResponse> CreateAsync(
@@ -64,6 +71,14 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             cancellationToken)
             ?? throw new KeyNotFoundException(
                 $"Issuance '{issuanceId}' was not found.");
+
+        // Receiving returned stock is a department-scoped write. Resolve the
+        // parent requisition ownership before the issuance state is examined,
+        // so another department's issuance always reports not found regardless
+        // of its status. This prevents existence and state disclosure.
+        await EnsureRequisitionIsWritableAsync(
+            issuance.RequisitionId,
+            cancellationToken);
 
         EnsureIssuanceIsIssued(issuance);
 
@@ -119,6 +134,18 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
                 nameof(issuanceId));
         }
 
+        var issuance = await _issuanceRepository.GetByIdAsync(
+            issuanceId,
+            cancellationToken);
+
+        if (issuance is null ||
+            !await CanReadRequisitionAsync(
+                issuance.RequisitionId,
+                cancellationToken))
+        {
+            return [];
+        }
+
         var returns = await _returnRepository.GetByIssuanceIdAsync(
             issuanceId,
             cancellationToken);
@@ -141,9 +168,66 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             returnId,
             cancellationToken);
 
-        return returnDocument is null
-            ? null
-            : MapResponse(returnDocument);
+        if (returnDocument is null ||
+            !await CanReadRequisitionAsync(
+                returnDocument.RequisitionId,
+                cancellationToken))
+        {
+            return null;
+        }
+
+        return MapResponse(returnDocument);
+    }
+
+    /// <summary>
+    /// Resolves read visibility through the parent requisition. A missing
+    /// access context or department denies access; data.global.read allows
+    /// cross-department reads.
+    /// </summary>
+    private async Task<bool> CanReadRequisitionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return false;
+
+        if (access.HasGlobalAccess)
+        {
+            return await _requisitionRepository.GetByIdAsync(
+                requisitionId,
+                cancellationToken) is not null;
+        }
+
+        if (access.DepartmentId is null)
+            return false;
+
+        return await _requisitionRepository.GetByIdInDepartmentAsync(
+            requisitionId,
+            access.DepartmentId.Value,
+            cancellationToken) is not null;
+    }
+
+    /// <summary>
+    /// Warehouse returns are a shared, cross-department operation. Receiving
+    /// returned stock is allowed when the caller can see the parent
+    /// requisition, meaning their own department or data.global.read. The
+    /// functional return permission is enforced by the controller policy. A
+    /// missing access context or department, or another department's
+    /// requisition without global read, denies the operation.
+    /// </summary>
+    private async Task EnsureRequisitionIsWritableAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        if (!await CanReadRequisitionAsync(
+                requisitionId,
+                cancellationToken))
+        {
+            throw new KeyNotFoundException(
+                $"Requisition '{requisitionId}' was not found.");
+        }
     }
 
     private async Task<RequisitionIssuanceReturn> CreateReturnAsync(

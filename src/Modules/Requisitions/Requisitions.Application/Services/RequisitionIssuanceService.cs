@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
@@ -19,6 +20,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     private readonly IRequisitionIssuanceUnitOfWork _unitOfWork;
     private readonly IRequisitionOrganizationDirectory _organizationDirectory;
     private readonly IRequisitionApprovalSummaryProvider _approvalSummaryProvider;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionIssuanceService(
         IRequisitionRepository requisitionRepository,
@@ -26,7 +28,8 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         IRequisitionIssuanceInventoryService inventoryService,
         IRequisitionIssuanceUnitOfWork unitOfWork,
         IRequisitionOrganizationDirectory organizationDirectory,
-        IRequisitionApprovalSummaryProvider approvalSummaryProvider)
+        IRequisitionApprovalSummaryProvider approvalSummaryProvider,
+        IAccessContextProvider accessContextProvider)
     {
         _requisitionRepository = requisitionRepository;
         _issuanceRepository = issuanceRepository;
@@ -34,6 +37,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         _unitOfWork = unitOfWork;
         _organizationDirectory = organizationDirectory;
         _approvalSummaryProvider = approvalSummaryProvider;
+        _accessContextProvider = accessContextProvider;
     }
 
     public async Task<RequisitionIssuanceDetailResponse> CreateAsync(
@@ -55,6 +59,12 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                 nameof(issuedByEmployeeId));
 
         ValidateRequestShape(request);
+
+        // Issuing stock is a department-scoped write. Reject before the replay
+        // check so another department's requisition is treated as not found.
+        await EnsureRequisitionIsWritableAsync(
+            requisitionId,
+            cancellationToken);
 
         // Replaying the same request must return the already-issued document
         // without deducting stock again.
@@ -106,6 +116,13 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                 "Requisition ID is required.",
                 nameof(requisitionId));
 
+        if (!await CanReadRequisitionAsync(
+                requisitionId,
+                cancellationToken))
+        {
+            return [];
+        }
+
         var issuances = await _issuanceRepository.GetByRequisitionIdAsync(
             requisitionId,
             cancellationToken);
@@ -126,9 +143,19 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
             issuanceId,
             cancellationToken);
 
-        return issuance is null
-            ? null
-            : await MapDetailAsync(issuance, cancellationToken);
+        if (issuance is null)
+            return null;
+
+        // Resolve ownership through the parent requisition. Another
+        // department's issuance is reported as not found.
+        if (!await CanReadRequisitionAsync(
+                issuance.RequisitionId,
+                cancellationToken))
+        {
+            return null;
+        }
+
+        return await MapDetailAsync(issuance, cancellationToken);
     }
 
     public Task<bool> HasIssuedDocumentAsync(
@@ -140,9 +167,64 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                 "Requisition ID is required.",
                 nameof(requisitionId));
 
+        // This is a trusted cross-module read used by the Delivery integration
+        // to prevent double deduction. It is not a caller-facing lookup, so it
+        // stays intentionally unscoped; callers never see the result directly
+        // as requisition data.
         return _issuanceRepository.HasIssuedDocumentAsync(
             requisitionId,
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Resolves read visibility through the parent requisition. A missing
+    /// access context or department denies access; data.global.read allows
+    /// cross-department reads.
+    /// </summary>
+    private async Task<bool> CanReadRequisitionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return false;
+
+        if (access.HasGlobalAccess)
+        {
+            return await _requisitionRepository.GetByIdAsync(
+                requisitionId,
+                cancellationToken) is not null;
+        }
+
+        if (access.DepartmentId is null)
+            return false;
+
+        return await _requisitionRepository.GetByIdInDepartmentAsync(
+            requisitionId,
+            access.DepartmentId.Value,
+            cancellationToken) is not null;
+    }
+
+    /// <summary>
+    /// Warehouse work is a shared, cross-department operation. Issuing stock is
+    /// allowed when the caller can see the requisition, meaning their own
+    /// department or data.global.read. The functional issuance permission is
+    /// enforced by the controller policy. A missing access context or
+    /// department, or another department's requisition without global read,
+    /// denies the operation.
+    /// </summary>
+    private async Task EnsureRequisitionIsWritableAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        if (!await CanReadRequisitionAsync(
+                requisitionId,
+                cancellationToken))
+        {
+            throw new KeyNotFoundException(
+                $"Requisition '{requisitionId}' was not found.");
+        }
     }
 
     private async Task<RequisitionIssuance> CreateIssuanceAsync(

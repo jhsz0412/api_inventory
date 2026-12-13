@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Delivery.Infrastructure.Persistence;
 using Delivery.Infrastructure.Persistence.Repositories;
 using Inventory.Application.DTOs;
@@ -369,16 +370,41 @@ public class RequisitionReturnAndCorrectionTests
 
             var employeeId = Guid.NewGuid();
 
+            // Returns and corrections resolve visibility through the parent
+            // requisition, so the test must seed a real requisition in the
+            // caller's department.
+            var departmentId = Guid.NewGuid();
+
+            var requisition = new Requisition(
+                Guid.NewGuid(),
+                departmentId,
+                Guid.NewGuid(),
+                "Warehouse return test");
+
+            requisition.AssignRequisitionNumber("CS-26-12-001");
+
+            var requisitionItem = new RequisitionItem(
+                requisition.Id,
+                Guid.NewGuid(),
+                item.Id,
+                5m,
+                10m);
+
+            requisition.AddItem(requisitionItem);
+            requisition.Submit();
+
+            requisitionsDb.Requisitions.Add(requisition);
+
             var issuance = new RequisitionIssuance(
                 "ISS-202612-0001",
-                Guid.NewGuid(),
+                requisition.Id,
                 employeeId,
                 Guid.NewGuid(),
                 "Issued by the warehouse.");
 
             issuance.AddItem(new RequisitionIssuanceItem(
                 issuance.Id,
-                Guid.NewGuid(),
+                requisitionItem.Id,
                 item.Id,
                 location.Id,
                 5m));
@@ -390,6 +416,16 @@ public class RequisitionReturnAndCorrectionTests
 
             var issuanceRepository =
                 new RequisitionIssuanceRepository(requisitionsDb);
+
+            var requisitionRepository =
+                new RequisitionRepository(requisitionsDb);
+
+            var accessContextProvider = new FakeAccessContextProvider(
+                new AccessContext(
+                    Guid.NewGuid(),
+                    employeeId,
+                    departmentId,
+                    []));
 
             var inventoryAdapter = new RequisitionIssuanceInventoryService(
                 inventoryService,
@@ -403,7 +439,9 @@ public class RequisitionReturnAndCorrectionTests
                 new RequisitionIssuanceCorrectionRepository(requisitionsDb),
                 new RequisitionReturnNumberSequenceRepository(requisitionsDb),
                 inventoryAdapter,
-                unitOfWork);
+                unitOfWork,
+                requisitionRepository,
+                accessContextProvider);
 
             var correctionService =
                 new RequisitionIssuanceCorrectionService(
@@ -414,7 +452,9 @@ public class RequisitionReturnAndCorrectionTests
                     new RequisitionCorrectionNumberSequenceRepository(
                         requisitionsDb),
                     inventoryAdapter,
-                    unitOfWork);
+                    unitOfWork,
+                    requisitionRepository,
+                    accessContextProvider);
 
             return new ReturnCorrectionTestApp(
                 requisitionsDb,

@@ -31,7 +31,7 @@ public sealed class RequisitionApprovalCoordinator(
         Guid actorEmployeeId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await requisitionService.GetByIdAsync(
+        var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
             cancellationToken);
 
@@ -91,7 +91,7 @@ public sealed class RequisitionApprovalCoordinator(
         ApprovalActionRequest request,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await requisitionService.GetByIdAsync(
+        var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
             cancellationToken);
 
@@ -151,7 +151,7 @@ public sealed class RequisitionApprovalCoordinator(
         ApprovalActionRequest request,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await requisitionService.GetByIdAsync(
+        var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
             cancellationToken);
 

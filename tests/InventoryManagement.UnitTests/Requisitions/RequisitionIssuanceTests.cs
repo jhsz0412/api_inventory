@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Domain.Enums;
@@ -1074,7 +1075,13 @@ public class RequisitionIssuanceTests
                     new DeliveryRepository(deliveryDb)),
                 new FakeRequisitionIssuanceUnitOfWork(),
                 organization,
-                approvals);
+                approvals,
+                new FakeAccessContextProvider(
+                    new AccessContext(
+                        Guid.NewGuid(),
+                        issuerId,
+                        departmentId,
+                        [])));
 
             return new RequisitionIssuanceTestApp(
                 requisitionsDb,
@@ -1367,6 +1374,11 @@ public class RequisitionIssuanceTests
             throw new NotSupportedException();
 
         public Task<RequisitionResponse?> GetByIdAsync(
+            Guid id,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> GetByIdForIntegrationAsync(
             Guid id,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

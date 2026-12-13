@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
@@ -86,7 +87,13 @@ internal sealed class RequisitionTestApp : IAsyncDisposable
             inventory,
             ppmp,
             organization,
-            approvals);
+            approvals,
+            new FakeAccessContextProvider(
+                new AccessContext(
+                    Guid.NewGuid(),
+                    requesterId,
+                    departmentId,
+                    [])));
 
         var app = new RequisitionTestApp(
             db,
@@ -119,6 +126,17 @@ internal sealed class RequisitionTestApp : IAsyncDisposable
                 purpose,
                 receivedByEmployeeId),
             RequesterId);
+    }
+
+    public RequisitionService CreateService(AccessContext? accessContext)
+    {
+        return new RequisitionService(
+            Repository,
+            Inventory,
+            Ppmp,
+            Organization,
+            Approvals,
+            new FakeAccessContextProvider(accessContext));
     }
 
     public ValueTask DisposeAsync()
@@ -296,5 +314,15 @@ internal sealed class FakeRequisitionInventoryService
         CancellationToken cancellationToken = default)
     {
         return Task.FromResult<decimal?>(0m);
+    }
+}
+
+internal sealed class FakeAccessContextProvider(AccessContext? accessContext)
+    : IAccessContextProvider
+{
+    public Task<AccessContext?> GetAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(accessContext);
     }
 }

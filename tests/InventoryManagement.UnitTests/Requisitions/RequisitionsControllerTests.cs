@@ -50,6 +50,35 @@ public class RequisitionsControllerTests
         Assert.Null(service.CapturedRequesterId);
     }
 
+    [Fact]
+    public async Task Create_OtherDepartment_ReturnsForbidden()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService
+        {
+            CreateException = new UnauthorizedAccessException(
+                "A requisition can only be created for your own department.")
+        };
+        var controller = CreateController(service, Guid.NewGuid());
+
+        var request = new CreateRequisitionRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Other department requisition");
+
+        // Act
+        var result = await controller.Create(request, CancellationToken.None);
+
+        // Assert
+        var forbidden = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(403, forbidden.StatusCode);
+
+        var message = Assert.IsType<string>(
+            forbidden.Value!.GetType().GetProperty("message")!.GetValue(
+                forbidden.Value));
+        Assert.Contains("own department", message);
+    }
+
     private static RequisitionsController CreateController(
         IRequisitionService service,
         Guid? employeeId,
@@ -180,6 +209,8 @@ public class RequisitionsControllerTests
     {
         public Guid? CapturedRequesterId { get; private set; }
 
+        public Exception? CreateException { get; set; }
+
         public Func<Task<RequisitionResponse?>>? FulfillResult { get; set; }
 
         public Task<RequisitionResponse> CreateAsync(
@@ -187,6 +218,9 @@ public class RequisitionsControllerTests
             Guid requestedByEmployeeId,
             CancellationToken cancellationToken = default)
         {
+            if (CreateException is not null)
+                return Task.FromException<RequisitionResponse>(CreateException);
+
             CapturedRequesterId = requestedByEmployeeId;
 
             return Task.FromResult(new RequisitionResponse(
@@ -208,6 +242,11 @@ public class RequisitionsControllerTests
             throw new NotSupportedException();
 
         public Task<RequisitionResponse?> GetByIdAsync(
+            Guid id,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> GetByIdForIntegrationAsync(
             Guid id,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

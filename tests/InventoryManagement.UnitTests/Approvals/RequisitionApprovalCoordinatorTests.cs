@@ -127,6 +127,12 @@ public class RequisitionApprovalCoordinatorTests
             Task.FromResult<RequisitionResponse?>(
                 id == requisition.Id ? requisition : null);
 
+        public Task<RequisitionResponse?> GetByIdForIntegrationAsync(
+            Guid id,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<RequisitionResponse?>(
+                id == requisition.Id ? requisition : null);
+
         public Task<RequisitionResponse> CreateAsync(
             CreateRequisitionRequest request,
             Guid requestedByEmployeeId,

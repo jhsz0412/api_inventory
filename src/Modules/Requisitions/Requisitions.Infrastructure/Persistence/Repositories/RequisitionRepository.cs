@@ -50,12 +50,49 @@ public sealed class RequisitionRepository : IRequisitionRepository
                 cancellationToken);
     }
 
+    public async Task<Requisition?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Requisitions
+            .Include(x => x.Items)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.Id == id && x.DepartmentId == departmentId,
+                cancellationToken);
+    }
+
+    public async Task<Requisition?> GetByIdInDepartmentForUpdateAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Requisitions
+            .Include(x => x.Items)
+            .FirstOrDefaultAsync(
+                x => x.Id == id && x.DepartmentId == departmentId,
+                cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<Requisition>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
         return await _context.Requisitions
             .Include(x => x.Items)
             .AsNoTracking()
+            .OrderByDescending(x => x.RequestedAtUtc)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<Requisition>> GetAllInDepartmentAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Requisitions
+            .Include(x => x.Items)
+            .AsNoTracking()
+            .Where(x => x.DepartmentId == departmentId)
             .OrderByDescending(x => x.RequestedAtUtc)
             .ToListAsync(cancellationToken);
     }
