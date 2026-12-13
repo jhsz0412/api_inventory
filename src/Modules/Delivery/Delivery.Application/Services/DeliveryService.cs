@@ -20,15 +20,18 @@ public sealed class DeliveryService : IDeliveryService
     private readonly IDeliveryRepository _repository;
     private readonly IInventoryService _inventoryService;
     private readonly IRequisitionDeliveryLookup _requisitionLookup;
+    private readonly IDeliveryDispatchUnitOfWork _dispatchUnitOfWork;
 
     public DeliveryService(
         IDeliveryRepository repository,
         IInventoryService inventoryService,
-        IRequisitionDeliveryLookup requisitionLookup)
+        IRequisitionDeliveryLookup requisitionLookup,
+        IDeliveryDispatchUnitOfWork dispatchUnitOfWork)
     {
         _repository = repository;
         _inventoryService = inventoryService;
         _requisitionLookup = requisitionLookup;
+        _dispatchUnitOfWork = dispatchUnitOfWork;
     }
 
     public async Task<DeliveryResponse> CreateAsync(
@@ -191,9 +194,12 @@ public sealed class DeliveryService : IDeliveryService
         Guid dispatchedByEmployeeId,
         CancellationToken cancellationToken = default)
     {
-        var delivery = await GetDeliveryOrThrowAsync(
-            id,
-            cancellationToken);
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "Delivery ID cannot be empty.",
+                nameof(id));
+        }
 
         if (dispatchedByEmployeeId == Guid.Empty)
         {
@@ -202,32 +208,51 @@ public sealed class DeliveryService : IDeliveryService
                 nameof(dispatchedByEmployeeId));
         }
 
-        if (delivery.Status != DeliveryStatus.ReadyForDispatch)
-        {
-            throw new InvalidOperationException(
-                "Only deliveries ready for dispatch can be dispatched.");
-        }
+        // The status check, the stock deduction and the status save belong to
+        // one operation. They are written through two module DbContexts, so
+        // the unit of work puts both into one database transaction. If either
+        // side fails, neither change is committed.
+        return await _dispatchUnitOfWork.ExecuteAsync(
+            async token =>
+            {
+                // Read the delivery while its row is locked. A second
+                // dispatch of the same delivery waits here until this
+                // transaction commits or rolls back, so it sees the new
+                // status and does not deduct stock twice.
+                var delivery = await _repository.GetByIdForDispatchAsync(
+                    id,
+                    token)
+                    ?? throw new KeyNotFoundException(
+                        $"Delivery '{id}' was not found.");
 
-        var stockIssueRequest = new IssueStockAtLocationBatchRequest(
-            ReferenceNumber: delivery.DeliveryNumber,
-            Items: delivery.Items.Select(item =>
-                new IssueStockAtLocationBatchItemRequest(
-                    item.InventoryItemId,
-                    item.StorageLocationId,
-                    item.QuantityPrepared)).ToArray(),
-            Remarks: $"Stock issued for delivery {delivery.DeliveryNumber}");
+                if (delivery.Status != DeliveryStatus.ReadyForDispatch)
+                {
+                    throw new InvalidOperationException(
+                        "Only deliveries ready for dispatch can be dispatched.");
+                }
 
-        // Deduct stock from the specified storage locations.
-        await _inventoryService.IssueStockAtLocationBatchAsync(
-            stockIssueRequest,
+                var stockIssueRequest = new IssueStockAtLocationBatchRequest(
+                    ReferenceNumber: delivery.DeliveryNumber,
+                    Items: delivery.Items.Select(item =>
+                        new IssueStockAtLocationBatchItemRequest(
+                            item.InventoryItemId,
+                            item.StorageLocationId,
+                            item.QuantityPrepared)).ToArray(),
+                    Remarks: $"Stock issued for delivery {delivery.DeliveryNumber}");
+
+                // Deduct stock from the specified storage locations.
+                await _inventoryService.IssueStockAtLocationBatchAsync(
+                    stockIssueRequest,
+                    token);
+
+                // Update delivery status only after the stock issue succeeds.
+                delivery.Dispatch(dispatchedByEmployeeId);
+
+                await _repository.SaveChangesAsync(token);
+
+                return MapToResponse(delivery);
+            },
             cancellationToken);
-
-        // Update delivery status only after the stock issue succeeds.
-        delivery.Dispatch(dispatchedByEmployeeId);
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return MapToResponse(delivery);
     }
 
     public async Task CancelAsync(

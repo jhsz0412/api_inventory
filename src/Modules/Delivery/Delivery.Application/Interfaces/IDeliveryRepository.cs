@@ -13,6 +13,15 @@ public interface IDeliveryRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads a delivery for dispatching. On a relational provider the
+    /// delivery row is locked for the current transaction, so a concurrent
+    /// dispatch of the same delivery waits until this transaction ends.
+    /// </summary>
+    Task<DeliveryEntity?> GetByIdForDispatchAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<DeliveryEntity>> GetAllAsync(
         CancellationToken cancellationToken = default);
 

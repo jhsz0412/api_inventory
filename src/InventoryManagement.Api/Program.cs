@@ -236,6 +236,10 @@ builder.Services.AddScoped<
     DeliveryDispatchService>();
 
 builder.Services.AddScoped<
+    Delivery.Application.Interfaces.IDeliveryDispatchUnitOfWork,
+    DeliveryDispatchUnitOfWork>();
+
+builder.Services.AddScoped<
     IRequisitionDeliveryLookup,
     RequisitionDeliveryLookup>();
 

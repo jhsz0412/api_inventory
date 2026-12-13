@@ -1,0 +1,399 @@
+using Delivery.Application.DTOs;
+using Delivery.Application.Interfaces;
+using Delivery.Application.Services;
+using Delivery.Infrastructure.Persistence;
+using Delivery.Infrastructure.Persistence.Repositories;
+using Inventory.Application.DTOs;
+using Inventory.Application.Interfaces;
+using Inventory.Application.Services;
+using Inventory.Domain.Entities;
+using Inventory.Infrastructure.Persistence;
+using Inventory.Infrastructure.Persistence.Repositories;
+using InventoryManagement.Api.Integrations;
+using Microsoft.EntityFrameworkCore;
+using DeliveryEntity = Delivery.Domain.Entities.Delivery;
+using DeliveryItemEntity = Delivery.Domain.Entities.DeliveryItem;
+using DeliveryStatus = Delivery.Domain.Enums.DeliveryStatus;
+
+namespace InventoryManagement.UnitTests.Delivery;
+
+public class DeliveryDispatchTests
+{
+    [Fact]
+    public async Task DispatchAsync_ReadyDeliveryWithStock_DeductsStockAndMarksDispatched()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m);
+
+        // Act
+        var response = await app.Service.DispatchAsync(
+            app.Delivery.Id,
+            app.DispatchedByEmployeeId);
+
+        // Assert
+        Assert.Equal(DeliveryStatus.Dispatched, response.Status);
+        Assert.Equal(
+            app.DispatchedByEmployeeId,
+            response.DispatchedByEmployeeId);
+
+        var locationBalance = await app.GetLocationBalanceAsync();
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(2m, locationBalance!.QuantityOnHand);
+        Assert.Equal(2m, aggregateBalance!.QuantityOnHand);
+
+        var stored = await app.GetDeliveryStatusAsync();
+
+        Assert.Equal(DeliveryStatus.Dispatched, stored);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_InsufficientStock_DoesNotMarkDeliveryDispatched()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 6m,
+            stockQuantity: 5m);
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.DispatchAsync(
+                app.Delivery.Id,
+                app.DispatchedByEmployeeId));
+
+        Assert.Contains("Insufficient stock", exception.Message);
+
+        Assert.Equal(
+            DeliveryStatus.ReadyForDispatch,
+            await app.GetDeliveryStatusAsync());
+
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_DeliveryNotReadyForDispatch_DoesNotDeductStock()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false);
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.DispatchAsync(
+                app.Delivery.Id,
+                app.DispatchedByEmployeeId));
+
+        Assert.Contains("ready for dispatch", exception.Message);
+
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+
+        Assert.Equal(
+            DeliveryStatus.Preparing,
+            await app.GetDeliveryStatusAsync());
+    }
+
+    [Fact]
+    public async Task DispatchAsync_CancelledDelivery_DoesNotDeductStock()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false);
+
+        await app.Service.CancelAsync(app.Delivery.Id, "No longer needed");
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.DispatchAsync(
+                app.Delivery.Id,
+                app.DispatchedByEmployeeId));
+
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+
+        Assert.Equal(
+            DeliveryStatus.Cancelled,
+            await app.GetDeliveryStatusAsync());
+    }
+
+    [Fact]
+    public async Task DispatchAsync_RepeatedRequest_DoesNotDeductStockTwice()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m);
+
+        await app.Service.DispatchAsync(
+            app.Delivery.Id,
+            app.DispatchedByEmployeeId);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.DispatchAsync(
+                app.Delivery.Id,
+                app.DispatchedByEmployeeId));
+
+        var locationBalance = await app.GetLocationBalanceAsync();
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(3m, locationBalance!.QuantityOnHand);
+        Assert.Equal(3m, aggregateBalance!.QuantityOnHand);
+
+        var stockOutTransactions = await app.GetStockOutTransactionsAsync();
+
+        Assert.Single(stockOutTransactions);
+        Assert.Equal(2m, stockOutTransactions[0].Quantity);
+    }
+
+    [Fact]
+    public async Task MarkReadyForDispatchAsync_PreparingDelivery_MarksReady()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false);
+
+        // Act
+        var response = await app.Service.MarkReadyForDispatchAsync(
+            app.Delivery.Id);
+
+        // Assert
+        Assert.Equal(DeliveryStatus.ReadyForDispatch, response.Status);
+        Assert.NotNull(response.ReadyForDispatchAtUtc);
+
+        // No stock moved just by preparing the delivery.
+        var aggregateBalance = await app.GetAggregateBalanceAsync();
+
+        Assert.Equal(5m, aggregateBalance!.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task CancelAsync_DispatchedDelivery_IsRejected()
+    {
+        // Arrange
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m);
+
+        await app.Service.DispatchAsync(
+            app.Delivery.Id,
+            app.DispatchedByEmployeeId);
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CancelAsync(app.Delivery.Id, "Too late"));
+
+        Assert.Contains("dispatched delivery cannot be cancelled", exception.Message);
+
+        Assert.Equal(
+            DeliveryStatus.Dispatched,
+            await app.GetDeliveryStatusAsync());
+    }
+
+    private sealed class DeliveryDispatchTestApp : IAsyncDisposable
+    {
+        private readonly Guid _inventoryItemId;
+
+        private DeliveryDispatchTestApp(
+            DeliveryDbContext deliveryDb,
+            InventoryDbContext inventoryDb,
+            DeliveryService service,
+            DeliveryEntity delivery,
+            Guid inventoryItemId,
+            StorageLocation location,
+            Guid dispatchedByEmployeeId)
+        {
+            DeliveryDb = deliveryDb;
+            InventoryDb = inventoryDb;
+            Service = service;
+            Delivery = delivery;
+            _inventoryItemId = inventoryItemId;
+            Location = location;
+            DispatchedByEmployeeId = dispatchedByEmployeeId;
+        }
+
+        public DeliveryDbContext DeliveryDb { get; }
+
+        public InventoryDbContext InventoryDb { get; }
+
+        public DeliveryService Service { get; }
+
+        public DeliveryEntity Delivery { get; }
+
+        public StorageLocation Location { get; }
+
+        public Guid DispatchedByEmployeeId { get; }
+
+        public static async Task<DeliveryDispatchTestApp> CreateAsync(
+            decimal quantityPrepared,
+            decimal stockQuantity,
+            bool markReadyForDispatch = true)
+        {
+            var deliveryOptions =
+                new DbContextOptionsBuilder<DeliveryDbContext>()
+                    .UseInMemoryDatabase($"delivery-dispatch-{Guid.NewGuid():N}")
+                    .Options;
+
+            var inventoryOptions =
+                new DbContextOptionsBuilder<InventoryDbContext>()
+                    .UseInMemoryDatabase($"delivery-inventory-{Guid.NewGuid():N}")
+                    .Options;
+
+            var deliveryDb = new DeliveryDbContext(deliveryOptions);
+            var inventoryDb = new InventoryDbContext(inventoryOptions);
+
+            var inventoryRepository = new InventoryRepository(inventoryDb);
+            var inventoryService = new InventoryService(
+                inventoryRepository,
+                new FakeItemUsageLookup());
+
+            var warehouse = await inventoryService.CreateWarehouseAsync(
+                new CreateWarehouseRequest("WH-001", "Main Warehouse"));
+
+            var category = new InventoryCategory("CAT-001", "Category");
+            var unit = new UnitOfMeasure("PCS", "Pieces");
+
+            inventoryDb.InventoryCategories.Add(category);
+            inventoryDb.UnitsOfMeasure.Add(unit);
+            await inventoryDb.SaveChangesAsync();
+
+            var item = await inventoryService.CreateItemAsync(
+                new CreateInventoryItemRequest(
+                    "ITEM-001",
+                    "Item",
+                    category.Id,
+                    unit.Id,
+                    null,
+                    0m));
+
+            var location = await inventoryService.CreateStorageLocationAsync(
+                new CreateStorageLocationRequest(
+                    warehouse.Id,
+                    "LOC-A",
+                    "Location A"));
+
+            await inventoryService.ReceiveStockAtLocationAsync(
+                new ReceiveStockAtLocationRequest(
+                    item.Id,
+                    location.Id,
+                    stockQuantity,
+                    "OPEN-A"));
+
+            var delivery = new DeliveryEntity(
+                $"DEL-{Guid.NewGuid():N}",
+                Guid.NewGuid(),
+                Guid.NewGuid());
+
+            delivery.AddItem(new DeliveryItemEntity(
+                item.Id,
+                location.Id,
+                quantityPrepared));
+
+            if (markReadyForDispatch)
+            {
+                delivery.MarkReadyForDispatch();
+            }
+
+            var repository = new DeliveryRepository(deliveryDb);
+            await repository.AddAsync(delivery);
+            await repository.SaveChangesAsync();
+
+            var service = new DeliveryService(
+                repository,
+                inventoryService,
+                new ThrowingRequisitionLookup(),
+                new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb));
+
+            return new DeliveryDispatchTestApp(
+                deliveryDb,
+                inventoryDb,
+                service,
+                delivery,
+                item.Id,
+                location,
+                Guid.NewGuid());
+        }
+
+        public Task<InventoryLocationStockBalance?> GetLocationBalanceAsync()
+        {
+            return InventoryDb.InventoryLocationStockBalances
+                .AsNoTracking()
+                .SingleOrDefaultAsync(x =>
+                    x.InventoryItemId == _inventoryItemId &&
+                    x.StorageLocationId == Location.Id);
+        }
+
+        public Task<InventoryStockBalance?> GetAggregateBalanceAsync()
+        {
+            return InventoryDb.InventoryStockBalances
+                .AsNoTracking()
+                .SingleOrDefaultAsync(x => x.InventoryItemId == _inventoryItemId);
+        }
+
+        public async Task<DeliveryStatus> GetDeliveryStatusAsync()
+        {
+            return await DeliveryDb.Deliveries
+                .AsNoTracking()
+                .Where(x => x.Id == Delivery.Id)
+                .Select(x => x.Status)
+                .SingleAsync();
+        }
+
+        public async Task<IReadOnlyList<InventoryStockTransaction>>
+            GetStockOutTransactionsAsync()
+        {
+            return await InventoryDb.InventoryStockTransactions
+                .AsNoTracking()
+                .Where(x =>
+                    x.InventoryItemId == _inventoryItemId &&
+                    x.TransactionType ==
+                        InventoryStockTransactionType.StockOut)
+                .ToListAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await DeliveryDb.DisposeAsync();
+            await InventoryDb.DisposeAsync();
+        }
+    }
+
+    private sealed class FakeItemUsageLookup : IInventoryItemUsageLookup
+    {
+        public Task<bool> IsItemOnOpenRequisitionAsync(
+            Guid inventoryItemId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        public Task<bool> IsItemReferencedByHistoryAsync(
+            Guid inventoryItemId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(false);
+        }
+    }
+
+    private sealed class ThrowingRequisitionLookup : IRequisitionDeliveryLookup
+    {
+        public Task<RequisitionDeliverySource?> GetRequisitionAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+    }
+}

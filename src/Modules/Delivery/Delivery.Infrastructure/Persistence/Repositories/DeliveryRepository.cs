@@ -37,6 +37,41 @@ public sealed class DeliveryRepository : IDeliveryRepository
                 cancellationToken);
     }
 
+    public async Task<DeliveryEntity?> GetByIdForDispatchAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (_context.Database.IsRelational())
+        {
+            // UPDLOCK makes a second dispatch of this delivery wait, and
+            // HOLDLOCK keeps the lock until the surrounding transaction ends.
+            // This is a query hint, so the schema stays unchanged.
+            await _context.Deliveries
+                .FromSql(
+                    $"SELECT * FROM [Deliveries] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {id}")
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+
+            // An earlier read in the same request may already track a copy
+            // that was loaded before the lock was taken. Detach it so the
+            // caller validates the current status, not the stale one.
+            var tracked = _context.ChangeTracker
+                .Entries<DeliveryEntity>()
+                .FirstOrDefault(entry =>
+                    entry.State != EntityState.Detached &&
+                    entry.Entity.Id == id);
+
+            if (tracked is not null)
+                tracked.State = EntityState.Detached;
+        }
+
+        return await _context.Deliveries
+            .Include(x => x.Items)
+            .FirstOrDefaultAsync(
+                x => x.Id == id,
+                cancellationToken);
+    }
+
     public async Task<IReadOnlyList<DeliveryEntity>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
