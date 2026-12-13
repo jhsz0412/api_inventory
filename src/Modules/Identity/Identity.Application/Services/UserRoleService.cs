@@ -6,7 +6,8 @@ using Identity.Domain.Entities;
 namespace Identity.Application.Services.UserRoles;
 
 public sealed class UserRoleService(
-    IUserRoleRepository repository) : IUserRoleService
+    IUserRoleRepository repository,
+    ISessionInvalidator sessionInvalidator) : IUserRoleService
 {
     public async Task<IReadOnlyCollection<RoleResponse>> AssignRoleAsync(
         Guid userId,
@@ -26,16 +27,27 @@ public sealed class UserRoleService(
                 "This role is already assigned to the user.");
         }
 
-        await repository.AddAsync(
-            new UserRole
+        await repository.ExecuteInTransactionAsync(
+            async transactionToken =>
             {
-                UserId = userId,
-                RoleId = roleId,
-                AssignedUtc = DateTimeOffset.UtcNow
+                await repository.AddAsync(
+                    new UserRole
+                    {
+                        UserId = userId,
+                        RoleId = roleId,
+                        AssignedUtc = DateTimeOffset.UtcNow
+                    },
+                    transactionToken);
+
+                await repository.SaveChangesAsync(transactionToken);
+
+                await sessionInvalidator.InvalidateUserAsync(
+                    userId,
+                    transactionToken);
+
+                return true;
             },
             cancellationToken);
-
-        await repository.SaveChangesAsync(cancellationToken);
 
         return await GetRolesForUserAsync(userId, cancellationToken);
     }
@@ -51,14 +63,30 @@ public sealed class UserRoleService(
         await EnsureUserExistsAsync(userId, cancellationToken);
         await EnsureRoleExistsAsync(roleId, cancellationToken);
 
-        if (!await repository.RemoveAsync(
-                userId, roleId, cancellationToken))
+        var removed = await repository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                if (!await repository.RemoveAsync(
+                        userId, roleId, transactionToken))
+                {
+                    return false;
+                }
+
+                await repository.SaveChangesAsync(transactionToken);
+
+                await sessionInvalidator.InvalidateUserAsync(
+                    userId,
+                    transactionToken);
+
+                return true;
+            },
+            cancellationToken);
+
+        if (!removed)
         {
             throw new KeyNotFoundException(
                 "This role is not assigned to the user.");
         }
-
-        await repository.SaveChangesAsync(cancellationToken);
 
         return await GetRolesForUserAsync(userId, cancellationToken);
     }
@@ -112,6 +140,10 @@ public sealed class UserRoleService(
                     roleIdsToAdd.Length > 0)
                 {
                     await repository.SaveChangesAsync(
+                        transactionToken);
+
+                    await sessionInvalidator.InvalidateUserAsync(
+                        userId,
                         transactionToken);
                 }
 

@@ -1,3 +1,4 @@
+using Identity.Application.Authorization;
 using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
 using Identity.Application.Services;
@@ -854,23 +855,79 @@ public class UserServiceTests
         Assert.NotEqual(previousSecurityStamp, user.SecurityStamp);
     }
 
+    [Fact]
+    public async Task LoginAsync_UsesEffectiveResolverForRolesAndPermissions()
+    {
+        // Arrange
+        var service = CreateService(
+            out var repository,
+            out _,
+            out _,
+            out var jwtTokenService,
+            out var permissionResolver);
+
+        var user = SeedUser(
+            repository, "admin.user", "admin.user@example.com");
+
+        permissionResolver.Permissions = new EffectivePermissions(
+            ["System Administrator"],
+            ["data.global.read", "identity.users.manage"]);
+
+        // Act
+        await service.LoginAsync(new LoginRequest
+        {
+            UserNameOrEmail = "admin.user",
+            Password = "SuperSecret123!"
+        });
+
+        // Assert
+        Assert.Equal(user.Id, permissionResolver.LastUserId);
+        Assert.NotNull(jwtTokenService.LastRoles);
+        Assert.NotNull(jwtTokenService.LastPermissions);
+        Assert.Equal(
+            ["System Administrator"],
+            jwtTokenService.LastRoles);
+        Assert.Contains(
+            "data.global.read",
+            jwtTokenService.LastPermissions);
+        Assert.Contains(
+            "identity.users.manage",
+            jwtTokenService.LastPermissions);
+    }
+
     private static UserService CreateService(
         out FakeUserRepository userRepository,
         out FakePasswordHashingService passwordHashingService,
         out FakeEmployeeAccountLookup employeeAccountLookup)
     {
+        return CreateService(
+            out userRepository,
+            out passwordHashingService,
+            out employeeAccountLookup,
+            out _,
+            out _);
+    }
+
+    private static UserService CreateService(
+        out FakeUserRepository userRepository,
+        out FakePasswordHashingService passwordHashingService,
+        out FakeEmployeeAccountLookup employeeAccountLookup,
+        out FakeJwtTokenService jwtTokenService,
+        out FakeEffectivePermissionResolver permissionResolver)
+    {
         userRepository = new FakeUserRepository();
         passwordHashingService = new FakePasswordHashingService();
         employeeAccountLookup = new FakeEmployeeAccountLookup(
             ActiveEmployeeId, OtherActiveEmployeeId);
+        jwtTokenService = new FakeJwtTokenService();
+        permissionResolver = new FakeEffectivePermissionResolver();
 
         return new UserService(
             userRepository,
             employeeAccountLookup,
             passwordHashingService,
-            new FakeJwtTokenService(),
-            new FakeUserRoleRepository(),
-            new FakeRolePermissionRepository());
+            jwtTokenService,
+            permissionResolver);
     }
 
     private static User SeedUser(
@@ -1015,6 +1072,8 @@ public class UserServiceTests
     private sealed class FakeEmployeeAccountLookup(
         params Guid[] activeEmployeeIds) : IEmployeeAccountLookup
     {
+        private static readonly Guid DepartmentId = Guid.NewGuid();
+
         private readonly HashSet<Guid> _activeEmployeeIds =
             [.. activeEmployeeIds];
 
@@ -1024,6 +1083,16 @@ public class UserServiceTests
         {
             return Task.FromResult(
                 _activeEmployeeIds.Contains(employeeId));
+        }
+
+        public Task<Guid?> GetActiveDepartmentIdAsync(
+            Guid employeeId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(
+                _activeEmployeeIds.Contains(employeeId)
+                    ? (Guid?)DepartmentId
+                    : null);
         }
     }
 
@@ -1043,16 +1112,41 @@ public class UserServiceTests
 
     private sealed class FakeJwtTokenService : IJwtTokenService
     {
+        public IReadOnlyCollection<string>? LastRoles { get; private set; }
+
+        public IReadOnlyCollection<string>? LastPermissions { get; private set; }
+
         public JwtAccessToken GenerateAccessToken(
             User user,
             IReadOnlyCollection<string> roles,
             IReadOnlyCollection<string> permissions)
         {
+            LastRoles = roles.ToArray();
+            LastPermissions = permissions.ToArray();
+
             return new JwtAccessToken
             {
                 AccessToken = "test-token",
                 ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(15)
             };
+        }
+    }
+
+    private sealed class FakeEffectivePermissionResolver
+        : IEffectivePermissionResolver
+    {
+        public EffectivePermissions Permissions { get; set; } =
+            new([], []);
+
+        public Guid? LastUserId { get; private set; }
+
+        public Task<EffectivePermissions> ResolveForUserAsync(
+            Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            LastUserId = userId;
+
+            return Task.FromResult(Permissions);
         }
     }
 

@@ -6,7 +6,8 @@ using Identity.Domain.Entities;
 namespace Identity.Application.Services;
 
 public sealed class RolePermissionService(
-    IRolePermissionRepository rolePermissionRepository)
+    IRolePermissionRepository rolePermissionRepository,
+    ISessionInvalidator sessionInvalidator)
     : IRolePermissionService
 {
     public async Task<IReadOnlyCollection<PermissionResponse>>
@@ -48,6 +49,10 @@ public sealed class RolePermissionService(
                         transactionToken);
 
                     await rolePermissionRepository.SaveChangesAsync(
+                        transactionToken);
+
+                    await sessionInvalidator.InvalidateForRoleAsync(
+                        roleId,
                         transactionToken);
                 }
 
@@ -112,6 +117,10 @@ public sealed class RolePermissionService(
                 {
                     await rolePermissionRepository.SaveChangesAsync(
                         transactionToken);
+
+                    await sessionInvalidator.InvalidateForRoleAsync(
+                        roleId,
+                        transactionToken);
                 }
 
                 return true;
@@ -144,15 +153,31 @@ public sealed class RolePermissionService(
                 $"Permission '{permissionId}' was not found.");
         }
 
-        if (!await rolePermissionRepository.RemoveAsync(
-                roleId, permissionId, cancellationToken))
+        var removed = await rolePermissionRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                if (!await rolePermissionRepository.RemoveAsync(
+                        roleId, permissionId, transactionToken))
+                {
+                    return false;
+                }
+
+                await rolePermissionRepository.SaveChangesAsync(
+                    transactionToken);
+
+                await sessionInvalidator.InvalidateForRoleAsync(
+                    roleId,
+                    transactionToken);
+
+                return true;
+            },
+            cancellationToken);
+
+        if (!removed)
         {
             throw new KeyNotFoundException(
                 "This permission is not assigned to the role.");
         }
-
-        await rolePermissionRepository.SaveChangesAsync(
-            cancellationToken);
 
         return await GetPermissionsAsync(roleId, cancellationToken);
     }
@@ -173,6 +198,10 @@ public sealed class RolePermissionService(
                     roleId, transactionToken);
 
                 await rolePermissionRepository.SaveChangesAsync(
+                    transactionToken);
+
+                await sessionInvalidator.InvalidateForRoleAsync(
+                    roleId,
                     transactionToken);
 
                 return true;

@@ -12,7 +12,7 @@ public class PermissionServiceTests
     {
         // Arrange
         var repository = new FakePermissionRepository();
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         var request = new CreatePermissionRequest
         {
@@ -38,7 +38,7 @@ public class PermissionServiceTests
     public async Task CreateAsync_CodeWithWhitespace_ThrowsArgumentException()
     {
         // Arrange
-        var service = new PermissionService(new FakePermissionRepository());
+        var service = CreateService(new FakePermissionRepository());
 
         var request = new CreatePermissionRequest
         {
@@ -62,7 +62,7 @@ public class PermissionServiceTests
             Name = "Read Inventory Items"
         });
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         var request = new CreatePermissionRequest
         {
@@ -93,7 +93,7 @@ public class PermissionServiceTests
             Name = "Read Inventory Items"
         });
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.GetAllAsync();
@@ -117,7 +117,7 @@ public class PermissionServiceTests
         };
         repository.Permissions.Add(permission);
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var response = await service.GetByIdAsync(permission.Id);
@@ -133,7 +133,7 @@ public class PermissionServiceTests
     public async Task GetByIdAsync_UnknownPermission_ReturnsNull()
     {
         // Arrange
-        var service = new PermissionService(
+        var service = CreateService(
             new FakePermissionRepository());
 
         // Act
@@ -156,7 +156,7 @@ public class PermissionServiceTests
         };
         repository.Permissions.Add(permission);
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         var request = new UpdatePermissionRequest
         {
@@ -180,7 +180,7 @@ public class PermissionServiceTests
     public async Task UpdateAsync_UnknownPermission_ReturnsNull()
     {
         // Arrange
-        var service = new PermissionService(
+        var service = CreateService(
             new FakePermissionRepository());
 
         var request = new UpdatePermissionRequest
@@ -214,7 +214,7 @@ public class PermissionServiceTests
             Name = "Update Inventory Items"
         });
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         var request = new UpdatePermissionRequest
         {
@@ -239,7 +239,7 @@ public class PermissionServiceTests
         };
         repository.Permissions.Add(permission);
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         var request = new UpdatePermissionRequest
         {
@@ -267,7 +267,7 @@ public class PermissionServiceTests
         };
         repository.Permissions.Add(permission);
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var deleted = await service.DeleteAsync(permission.Id);
@@ -291,7 +291,7 @@ public class PermissionServiceTests
         repository.Permissions.Add(permission);
         repository.AssignedToRoles.Add(permission.Id);
 
-        var service = new PermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -305,7 +305,7 @@ public class PermissionServiceTests
     public async Task DeleteAsync_UnknownPermission_ReturnsFalse()
     {
         // Arrange
-        var service = new PermissionService(
+        var service = CreateService(
             new FakePermissionRepository());
 
         // Act
@@ -315,6 +315,174 @@ public class PermissionServiceTests
         Assert.False(deleted);
     }
 
+    [Fact]
+    public async Task UpdateAsync_ChangingCode_InvalidatesAffectedUsers()
+    {
+        // Arrange
+        var repository = new FakePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var permission = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Permissions.Add(permission);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.UpdateAsync(
+            permission.Id,
+            new UpdatePermissionRequest
+            {
+                Code = "data.global.view",
+                Name = permission.Name,
+                Description = permission.Description
+            });
+
+        // Assert
+        Assert.Equal(
+            [permission.Id],
+            invalidator.InvalidatedPermissionIds);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_KeepingCode_DoesNotInvalidateSessions()
+    {
+        // Arrange
+        var repository = new FakePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var permission = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Permissions.Add(permission);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.UpdateAsync(
+            permission.Id,
+            new UpdatePermissionRequest
+            {
+                Code = permission.Code,
+                Name = "Global Data Read Updated",
+                Description = "Updated description."
+            });
+
+        // Assert
+        Assert.Empty(invalidator.InvalidatedPermissionIds);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ChangingCode_RunsInsideTransaction()
+    {
+        // Arrange
+        var repository = new FakePermissionRepository();
+        var permission = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Permissions.Add(permission);
+
+        var service = CreateService(repository);
+
+        // Act
+        await service.UpdateAsync(
+            permission.Id,
+            new UpdatePermissionRequest
+            {
+                Code = "data.global.view",
+                Name = permission.Name,
+                Description = permission.Description
+            });
+
+        // Assert
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(1, repository.CommitCount);
+        Assert.Equal(0, repository.RollbackCount);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_SaveFailure_RollsBackTransaction()
+    {
+        // Arrange
+        var repository = new FakePermissionRepository
+        {
+            FailOnSave = true
+        };
+        var permission = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Permissions.Add(permission);
+
+        var service = CreateService(repository);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.UpdateAsync(
+                permission.Id,
+                new UpdatePermissionRequest
+                {
+                    Code = "data.global.view",
+                    Name = permission.Name,
+                    Description = permission.Description
+                }));
+
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(0, repository.CommitCount);
+        Assert.Equal(1, repository.RollbackCount);
+    }
+
+    private static PermissionService CreateService(
+        FakePermissionRepository repository,
+        FakeSessionInvalidator? sessionInvalidator = null)
+    {
+        return new PermissionService(
+            repository,
+            sessionInvalidator ?? new FakeSessionInvalidator());
+    }
+
+    private sealed class FakeSessionInvalidator : ISessionInvalidator
+    {
+        public List<Guid> InvalidatedUserIds { get; } = [];
+
+        public List<Guid> InvalidatedRoleIds { get; } = [];
+
+        public List<Guid> InvalidatedPermissionIds { get; } = [];
+
+        public Task InvalidateUserAsync(
+            Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedUserIds.Add(userId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForRoleAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedRoleIds.Add(roleId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForPermissionAsync(
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedPermissionIds.Add(permissionId);
+
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class FakePermissionRepository : IPermissionRepository
     {
         public List<Permission> Permissions { get; } = [];
@@ -322,6 +490,14 @@ public class PermissionServiceTests
         public HashSet<Guid> AssignedToRoles { get; } = [];
 
         public int SaveChangesCount { get; private set; }
+
+        public int TransactionCount { get; private set; }
+
+        public int CommitCount { get; private set; }
+
+        public int RollbackCount { get; private set; }
+
+        public bool FailOnSave { get; init; }
 
         public Task<bool> ExistsByCodeAsync(
             string code,
@@ -398,9 +574,37 @@ public class PermissionServiceTests
             return Task.CompletedTask;
         }
 
+        public async Task<T> ExecuteInTransactionAsync<T>(
+            Func<CancellationToken, Task<T>> operation,
+            CancellationToken cancellationToken = default)
+        {
+            TransactionCount++;
+
+            try
+            {
+                var result = await operation(cancellationToken);
+
+                CommitCount++;
+
+                return result;
+            }
+            catch
+            {
+                RollbackCount++;
+
+                throw;
+            }
+        }
+
         public Task SaveChangesAsync(
             CancellationToken cancellationToken = default)
         {
+            if (FailOnSave)
+            {
+                throw new InvalidOperationException(
+                    "Simulated save failure.");
+            }
+
             SaveChangesCount++;
             return Task.CompletedTask;
         }

@@ -36,6 +36,10 @@ public interface IPermissionRepository
         Permission permission,
         CancellationToken cancellationToken = default);
 
+    Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(
         CancellationToken cancellationToken = default);
 }

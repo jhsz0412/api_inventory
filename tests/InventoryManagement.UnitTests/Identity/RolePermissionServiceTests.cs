@@ -25,7 +25,7 @@ public class RolePermissionServiceTests
         repository.Roles.Add(role);
         repository.Permissions.AddRange([read, update]);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.AssignPermissionsAsync(
@@ -65,7 +65,7 @@ public class RolePermissionServiceTests
             PermissionId = read.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.AssignPermissionsAsync(
@@ -93,7 +93,7 @@ public class RolePermissionServiceTests
         repository.Roles.Add(role);
         repository.Permissions.Add(permission);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         await service.AssignPermissionsAsync(
@@ -122,7 +122,7 @@ public class RolePermissionServiceTests
             PermissionId = permission.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.AssignPermissionsAsync(role.Id, []);
@@ -138,7 +138,7 @@ public class RolePermissionServiceTests
     public async Task AssignPermissionsAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -161,7 +161,7 @@ public class RolePermissionServiceTests
         repository.Roles.Add(role);
         repository.Permissions.Add(permission);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -180,7 +180,7 @@ public class RolePermissionServiceTests
         var role = new Role { Name = "Inventory Manager" };
         repository.Roles.Add(role);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<ArgumentException>(
@@ -205,7 +205,7 @@ public class RolePermissionServiceTests
         repository.Roles.Add(role);
         repository.Permissions.Add(permission);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -222,7 +222,7 @@ public class RolePermissionServiceTests
     public async Task RoleOperations_EmptyRoleId_ThrowArgumentException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -243,7 +243,7 @@ public class RolePermissionServiceTests
     public async Task GetRolesForPermissionAsync_EmptyPermissionId_ThrowsArgumentException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -285,7 +285,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.GetPermissionsAsync(role.Id);
@@ -300,7 +300,7 @@ public class RolePermissionServiceTests
     public async Task GetPermissionsAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -343,7 +343,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.GetRolesForPermissionAsync(read.Id);
@@ -358,7 +358,7 @@ public class RolePermissionServiceTests
     public async Task GetRolesForPermissionAsync_UnknownPermission_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -400,7 +400,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.ReplacePermissionsAsync(
@@ -448,7 +448,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.ReplacePermissionsAsync(role.Id, []);
@@ -478,7 +478,7 @@ public class RolePermissionServiceTests
             PermissionId = read.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -519,7 +519,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions = await service.RemovePermissionAsync(
@@ -539,7 +539,7 @@ public class RolePermissionServiceTests
     public async Task RemovePermissionAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
@@ -556,7 +556,7 @@ public class RolePermissionServiceTests
         var role = new Role { Name = "Inventory Manager" };
         repository.Roles.Add(role);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -578,7 +578,7 @@ public class RolePermissionServiceTests
         repository.Roles.Add(role);
         repository.Permissions.Add(permission);
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -615,7 +615,7 @@ public class RolePermissionServiceTests
             PermissionId = update.Id
         });
 
-        var service = new RolePermissionService(repository);
+        var service = CreateService(repository);
 
         // Act
         var permissions =
@@ -635,12 +635,200 @@ public class RolePermissionServiceTests
     public async Task RemoveAllPermissionsAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new RolePermissionService(
+        var service = CreateService(
             new FakeRolePermissionRepository());
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
             () => service.RemoveAllPermissionsAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_GlobalReadPermission_InvalidatesRoleUsers()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var role = new Role { Name = "Admin2" };
+        var globalRead = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(globalRead);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.AssignPermissionsAsync(role.Id, [globalRead.Id]);
+
+        // Assert
+        Assert.Equal([role.Id], invalidator.InvalidatedRoleIds);
+    }
+
+    [Fact]
+    public async Task RemovePermissionAsync_RevokingGlobalRead_InvalidatesRoleUsers()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var role = new Role { Name = "Admin2" };
+        var globalRead = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(globalRead);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = globalRead.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        var permissions = await service.RemovePermissionAsync(
+            role.Id, globalRead.Id);
+
+        // Assert
+        Assert.Empty(permissions);
+        Assert.Equal([role.Id], invalidator.InvalidatedRoleIds);
+    }
+
+    [Fact]
+    public async Task AssignPermissionsAsync_EmptyList_DoesNotInvalidateSessions()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var role = new Role { Name = "Admin2" };
+        repository.Roles.Add(role);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.AssignPermissionsAsync(role.Id, []);
+
+        // Assert
+        Assert.Empty(invalidator.InvalidatedRoleIds);
+    }
+
+    [Fact]
+    public async Task RemovePermissionAsync_Success_RunsInsideTransaction()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var role = new Role { Name = "Admin2" };
+        var globalRead = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(globalRead);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = globalRead.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.RemovePermissionAsync(role.Id, globalRead.Id);
+
+        // Assert
+        Assert.Empty(repository.Assignments);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(1, repository.CommitCount);
+        Assert.Equal(0, repository.RollbackCount);
+        Assert.Equal([role.Id], invalidator.InvalidatedRoleIds);
+    }
+
+    [Fact]
+    public async Task RemovePermissionAsync_SaveFailure_RollsBackAndDoesNotInvalidate()
+    {
+        // Arrange
+        var repository = new FakeRolePermissionRepository
+        {
+            FailOnSave = true
+        };
+        var invalidator = new FakeSessionInvalidator();
+        var role = new Role { Name = "Admin2" };
+        var globalRead = new Permission
+        {
+            Code = "data.global.read",
+            Name = "Global Data Read"
+        };
+        repository.Roles.Add(role);
+        repository.Permissions.Add(globalRead);
+        repository.Assignments.Add(new RolePermission
+        {
+            RoleId = role.Id,
+            PermissionId = globalRead.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RemovePermissionAsync(role.Id, globalRead.Id));
+
+        var assignment = Assert.Single(repository.Assignments);
+        Assert.Equal(globalRead.Id, assignment.PermissionId);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(0, repository.CommitCount);
+        Assert.Equal(1, repository.RollbackCount);
+        Assert.Empty(invalidator.InvalidatedRoleIds);
+    }
+
+    private static RolePermissionService CreateService(
+        FakeRolePermissionRepository repository,
+        FakeSessionInvalidator? sessionInvalidator = null)
+    {
+        return new RolePermissionService(
+            repository,
+            sessionInvalidator ?? new FakeSessionInvalidator());
+    }
+
+    private sealed class FakeSessionInvalidator : ISessionInvalidator
+    {
+        public List<Guid> InvalidatedUserIds { get; } = [];
+
+        public List<Guid> InvalidatedRoleIds { get; } = [];
+
+        public List<Guid> InvalidatedPermissionIds { get; } = [];
+
+        public Task InvalidateUserAsync(
+            Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedUserIds.Add(userId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForRoleAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedRoleIds.Add(roleId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForPermissionAsync(
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedPermissionIds.Add(permissionId);
+
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeRolePermissionRepository

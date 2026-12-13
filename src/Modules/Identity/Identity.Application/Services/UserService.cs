@@ -1,4 +1,5 @@
-﻿using Identity.Application.DTOs.Users;
+﻿using Identity.Application.Authorization;
+using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -9,8 +10,7 @@ public sealed class UserService(
     IEmployeeAccountLookup employeeAccountLookup,
     IPasswordHashingService passwordHashingService,
     IJwtTokenService jwtTokenService,
-    IUserRoleRepository userRoleRepository,
-    IRolePermissionRepository rolePermissionRepository)
+    IEffectivePermissionResolver effectivePermissionResolver)
     : IUserService
 {
     public async Task<IReadOnlyCollection<UserResponse>> GetAllAsync(
@@ -250,35 +250,15 @@ public sealed class UserService(
                 "Invalid username/email or password.");
         }
 
-        var roles = await userRoleRepository.GetRolesForUserAsync(
-        user.Id,
-        cancellationToken);
-
-        var roleNames = roles
-            .Select(role => role.Name)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        var permissionCodes = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
-
-        foreach (var role in roles)
-        {
-            var permissions =
-                await rolePermissionRepository.GetPermissionsForRoleAsync(
-                    role.Id,
-                    cancellationToken);
-
-            foreach (var permission in permissions)
-            {
-                permissionCodes.Add(permission.Code);
-            }
-        }
+        var effectivePermissions =
+            await effectivePermissionResolver.ResolveForUserAsync(
+                user.Id,
+                cancellationToken);
 
         var accessToken = jwtTokenService.GenerateAccessToken(
             user,
-            roleNames,
-            permissionCodes.ToArray());
+            effectivePermissions.Roles,
+            effectivePermissions.PermissionCodes);
 
         return new LoginResponse
         {

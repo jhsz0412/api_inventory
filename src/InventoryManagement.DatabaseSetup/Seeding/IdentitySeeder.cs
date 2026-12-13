@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Security;
 using Identity.Domain.Entities;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Security;
@@ -16,6 +17,8 @@ public static class IdentitySeeder
 
     private static readonly string[] PermissionCodes =
     [
+        AccessPermissions.DataGlobalRead,
+
         "identity.users.manage",
         "identity.roles.manage",
         "identity.users.roles.manage",

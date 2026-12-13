@@ -18,4 +18,20 @@ public sealed class EmployeeAccountLookup(
                     && employee.IsActive,
                 cancellationToken);
     }
+
+    public Task<Guid?> GetActiveDepartmentIdAsync(
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        return organizationDbContext.Employees
+            .Where(employee => employee.Id == employeeId
+                && employee.IsActive)
+            .Join(
+                organizationDbContext.Departments.Where(
+                    department => department.IsActive),
+                employee => employee.DepartmentId,
+                department => department.Id,
+                (employee, department) => (Guid?)department.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
 }

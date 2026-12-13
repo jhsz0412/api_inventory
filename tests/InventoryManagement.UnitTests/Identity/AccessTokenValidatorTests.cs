@@ -267,6 +267,8 @@ public class AccessTokenValidatorTests
     private sealed class FakeEmployeeAccountLookup(
         params Guid[] activeEmployeeIds) : IEmployeeAccountLookup
     {
+        private static readonly Guid DepartmentId = Guid.NewGuid();
+
         public HashSet<Guid> ActiveEmployeeIds { get; } =
             [.. activeEmployeeIds];
 
@@ -276,6 +278,16 @@ public class AccessTokenValidatorTests
         {
             return Task.FromResult(
                 ActiveEmployeeIds.Contains(employeeId));
+        }
+
+        public Task<Guid?> GetActiveDepartmentIdAsync(
+            Guid employeeId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(
+                ActiveEmployeeIds.Contains(employeeId)
+                    ? (Guid?)DepartmentId
+                    : null);
         }
     }
 

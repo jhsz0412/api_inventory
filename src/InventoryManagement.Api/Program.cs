@@ -26,6 +26,7 @@ using System.Security.Claims;
 using Approvals.Application.Contracts;
 using Approvals.Infrastructure;
 using Approvals.Presentation.Controllers;
+using BuildingBlocks.Application.Security;
 using Navigation.Infrastructure;
 using Navigation.Presentation.Controllers;
 
@@ -104,6 +105,12 @@ builder.Services.AddReportingInfrastructure(builder.Configuration);
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddApprovalsInfrastructure(builder.Configuration);
 builder.Services.AddNavigationInfrastructure(builder.Configuration);
+
+builder.Services.AddHttpContextAccessor();
+
+builder.Services.AddScoped<
+    ICurrentUserAccessor,
+    InventoryManagement.Api.Authorization.HttpContextCurrentUserAccessor>();
 
 
 var jwtSecretKey = builder.Configuration["Jwt:SecretKey"]

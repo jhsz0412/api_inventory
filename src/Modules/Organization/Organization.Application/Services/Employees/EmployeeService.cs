@@ -125,7 +125,17 @@ public sealed class EmployeeService(
             return false;
 
         if (employee.IsActive == isActive)
+        {
+            if (!isActive)
+            {
+                // Re-run invalidation so a retry after a failed invalidation
+                // still revokes previously issued sessions.
+                await userAccountSynchronizer.InvalidateSessionsAsync(
+                    id, cancellationToken);
+            }
+
             return true;
+        }
 
         if (isActive)
             employee.Activate();

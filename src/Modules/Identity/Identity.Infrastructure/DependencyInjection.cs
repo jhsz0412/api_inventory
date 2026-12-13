@@ -1,4 +1,7 @@
-﻿using Identity.Application.Interfaces;
+﻿using BuildingBlocks.Application.Security;
+using Identity.Application.Access;
+using Identity.Application.Authorization;
+using Identity.Application.Interfaces;
 using Identity.Application.Services;
 using Identity.Application.Services.UserRoles;
 using Identity.Infrastructure.Persistence;
@@ -38,6 +41,11 @@ public static class DependencyInjection
         services.AddScoped<IUserRoleService, UserRoleService>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
         services.AddScoped<IAccessTokenValidator, AccessTokenValidator>();
+        services.AddScoped<
+            IEffectivePermissionResolver,
+            EffectivePermissionResolver>();
+        services.AddScoped<IAccessContextProvider, AccessContextProvider>();
+        services.AddScoped<ISessionInvalidator, SessionInvalidator>();
 
         return services;
 

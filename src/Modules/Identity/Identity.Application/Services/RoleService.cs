@@ -5,7 +5,8 @@ using Identity.Domain.Entities;
 namespace Identity.Application.Services;
 
 public sealed class RoleService(
-    IRoleRepository roleRepository) : IRoleService
+    IRoleRepository roleRepository,
+    ISessionInvalidator sessionInvalidator) : IRoleService
 {
     public async Task<RoleResponse> CreateAsync(
         CreateRoleRequest request,
@@ -86,10 +87,29 @@ public sealed class RoleService(
                 $"A role named '{name}' already exists.");
         }
 
-        role.Name = name;
-        role.Description = description;
+        var nameChanged = !string.Equals(
+            role.Name,
+            name,
+            StringComparison.Ordinal);
 
-        await roleRepository.SaveChangesAsync(cancellationToken);
+        await roleRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                role.Name = name;
+                role.Description = description;
+
+                await roleRepository.SaveChangesAsync(transactionToken);
+
+                if (nameChanged)
+                {
+                    await sessionInvalidator.InvalidateForRoleAsync(
+                        role.Id,
+                        transactionToken);
+                }
+
+                return true;
+            },
+            cancellationToken);
 
         return MapToResponse(role);
     }

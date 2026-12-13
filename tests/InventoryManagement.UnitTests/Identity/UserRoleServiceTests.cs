@@ -17,7 +17,7 @@ public class UserRoleServiceTests
         repository.Users.Add(user);
         repository.Roles.Add(role);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.AssignRoleAsync(user.Id, role.Id);
@@ -47,7 +47,7 @@ public class UserRoleServiceTests
             RoleId = role.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -58,7 +58,7 @@ public class UserRoleServiceTests
     public async Task AssignRoleAsync_UnknownUser_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -75,7 +75,7 @@ public class UserRoleServiceTests
         var user = CreateUser("jdoe");
         repository.Users.Add(user);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -86,7 +86,7 @@ public class UserRoleServiceTests
     public async Task AssignRoleAsync_EmptyIds_ThrowArgumentException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -118,7 +118,7 @@ public class UserRoleServiceTests
             RoleId = approver.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.GetRolesForUserAsync(user.Id);
@@ -133,7 +133,7 @@ public class UserRoleServiceTests
     public async Task GetRolesForUserAsync_UnknownUser_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -162,7 +162,7 @@ public class UserRoleServiceTests
             RoleId = approver.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.RemoveRoleAsync(user.Id, manager.Id);
@@ -188,7 +188,7 @@ public class UserRoleServiceTests
         repository.Users.Add(user);
         repository.Roles.Add(role);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -199,7 +199,7 @@ public class UserRoleServiceTests
     public async Task RemoveRoleAsync_UnknownUser_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -216,7 +216,7 @@ public class UserRoleServiceTests
         var user = CreateUser("jdoe");
         repository.Users.Add(user);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -245,7 +245,7 @@ public class UserRoleServiceTests
             RoleId = approver.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.ReplaceRolesAsync(
@@ -286,7 +286,7 @@ public class UserRoleServiceTests
             RoleId = approver.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var roles = await service.ReplaceRolesAsync(user.Id, []);
@@ -309,7 +309,7 @@ public class UserRoleServiceTests
         repository.Users.Add(user);
         repository.Roles.Add(role);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         await service.ReplaceRolesAsync(
@@ -323,7 +323,7 @@ public class UserRoleServiceTests
     public async Task ReplaceRolesAsync_UnknownUser_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -347,7 +347,7 @@ public class UserRoleServiceTests
             RoleId = role.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<KeyNotFoundException>(
@@ -367,7 +367,7 @@ public class UserRoleServiceTests
         var user = CreateUser("jdoe");
         repository.Users.Add(user);
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<ArgumentException>(
@@ -394,7 +394,7 @@ public class UserRoleServiceTests
             RoleId = manager.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -430,7 +430,7 @@ public class UserRoleServiceTests
             RoleId = role.Id
         });
 
-        var service = new UserRoleService(repository);
+        var service = CreateService(repository);
 
         // Act
         var users = await service.GetUsersForRoleAsync(role.Id);
@@ -448,7 +448,7 @@ public class UserRoleServiceTests
     public async Task GetUsersForRoleAsync_UnknownRole_ThrowsKeyNotFoundException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -460,7 +460,7 @@ public class UserRoleServiceTests
     public async Task GetUsersForRoleAsync_EmptyRoleId_ThrowsArgumentException()
     {
         // Arrange
-        var service = new UserRoleService(
+        var service = CreateService(
             new FakeUserRoleRepository());
 
         // Act and assert
@@ -474,6 +474,210 @@ public class UserRoleServiceTests
         Assert.Null(typeof(UserResponse).GetProperty("PasswordHash"));
         Assert.Null(typeof(UserResponse).GetProperty("SecurityStamp"));
         Assert.Null(typeof(UserResponse).GetProperty("AccessToken"));
+    }
+
+    [Fact]
+    public async Task AssignRoleAsync_InvalidatesUserSessions()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Admin2" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.AssignRoleAsync(user.Id, role.Id);
+
+        // Assert
+        Assert.Equal([user.Id], invalidator.InvalidatedUserIds);
+    }
+
+    [Fact]
+    public async Task RemoveRoleAsync_InvalidatesUserSessions()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Admin2" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+        repository.Assignments.Add(new UserRole
+        {
+            UserId = user.Id,
+            RoleId = role.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.RemoveRoleAsync(user.Id, role.Id);
+
+        // Assert
+        Assert.Empty(repository.Assignments);
+        Assert.Equal([user.Id], invalidator.InvalidatedUserIds);
+    }
+
+    [Fact]
+    public async Task ReplaceRolesAsync_NoChanges_DoesNotInvalidateSessions()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Inventory Manager" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+        repository.Assignments.Add(new UserRole
+        {
+            UserId = user.Id,
+            RoleId = role.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.ReplaceRolesAsync(user.Id, [role.Id]);
+
+        // Assert
+        Assert.Empty(invalidator.InvalidatedUserIds);
+    }
+
+    [Fact]
+    public async Task RemoveRoleAsync_Success_RunsInsideTransaction()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository();
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Admin2" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+        repository.Assignments.Add(new UserRole
+        {
+            UserId = user.Id,
+            RoleId = role.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act
+        await service.RemoveRoleAsync(user.Id, role.Id);
+
+        // Assert
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(1, repository.CommitCount);
+        Assert.Equal(0, repository.RollbackCount);
+        Assert.Equal([user.Id], invalidator.InvalidatedUserIds);
+    }
+
+    [Fact]
+    public async Task RemoveRoleAsync_SaveFailure_RollsBackAndDoesNotInvalidate()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository
+        {
+            FailOnSave = true
+        };
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Admin2" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+        repository.Assignments.Add(new UserRole
+        {
+            UserId = user.Id,
+            RoleId = role.Id
+        });
+
+        var service = CreateService(repository, invalidator);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RemoveRoleAsync(user.Id, role.Id));
+
+        var assignment = Assert.Single(repository.Assignments);
+        Assert.Equal(role.Id, assignment.RoleId);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(0, repository.CommitCount);
+        Assert.Equal(1, repository.RollbackCount);
+        Assert.Empty(invalidator.InvalidatedUserIds);
+    }
+
+    [Fact]
+    public async Task AssignRoleAsync_SaveFailure_RollsBackAndDoesNotInvalidate()
+    {
+        // Arrange
+        var repository = new FakeUserRoleRepository
+        {
+            FailOnSave = true
+        };
+        var invalidator = new FakeSessionInvalidator();
+        var user = CreateUser("jdoe");
+        var role = new Role { Name = "Admin2" };
+        repository.Users.Add(user);
+        repository.Roles.Add(role);
+
+        var service = CreateService(repository, invalidator);
+
+        // Act and assert
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.AssignRoleAsync(user.Id, role.Id));
+
+        Assert.Empty(repository.Assignments);
+        Assert.Equal(1, repository.TransactionCount);
+        Assert.Equal(0, repository.CommitCount);
+        Assert.Equal(1, repository.RollbackCount);
+        Assert.Empty(invalidator.InvalidatedUserIds);
+    }
+
+    private static UserRoleService CreateService(
+        FakeUserRoleRepository repository,
+        FakeSessionInvalidator? sessionInvalidator = null)
+    {
+        return new UserRoleService(
+            repository,
+            sessionInvalidator ?? new FakeSessionInvalidator());
+    }
+
+    private sealed class FakeSessionInvalidator : ISessionInvalidator
+    {
+        public List<Guid> InvalidatedUserIds { get; } = [];
+
+        public List<Guid> InvalidatedRoleIds { get; } = [];
+
+        public List<Guid> InvalidatedPermissionIds { get; } = [];
+
+        public Task InvalidateUserAsync(
+            Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedUserIds.Add(userId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForRoleAsync(
+            Guid roleId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedRoleIds.Add(roleId);
+
+            return Task.CompletedTask;
+        }
+
+        public Task InvalidateForPermissionAsync(
+            Guid permissionId,
+            CancellationToken cancellationToken = default)
+        {
+            InvalidatedPermissionIds.Add(permissionId);
+
+            return Task.CompletedTask;
+        }
     }
 
     private static User CreateUser(string userName)

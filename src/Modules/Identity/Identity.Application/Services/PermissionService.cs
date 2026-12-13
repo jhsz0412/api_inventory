@@ -5,7 +5,8 @@ using Identity.Domain.Entities;
 namespace Identity.Application.Services;
 
 public sealed class PermissionService(
-    IPermissionRepository permissionRepository) : IPermissionService
+    IPermissionRepository permissionRepository,
+    ISessionInvalidator sessionInvalidator) : IPermissionService
 {
     public async Task<PermissionResponse> CreateAsync(
         CreatePermissionRequest request,
@@ -92,11 +93,31 @@ public sealed class PermissionService(
                 $"A permission with code '{code}' already exists.");
         }
 
-        permission.Code = code;
-        permission.Name = name;
-        permission.Description = description;
+        var codeChanged = !string.Equals(
+            permission.Code,
+            code,
+            StringComparison.Ordinal);
 
-        await permissionRepository.SaveChangesAsync(cancellationToken);
+        await permissionRepository.ExecuteInTransactionAsync(
+            async transactionToken =>
+            {
+                permission.Code = code;
+                permission.Name = name;
+                permission.Description = description;
+
+                await permissionRepository.SaveChangesAsync(
+                    transactionToken);
+
+                if (codeChanged)
+                {
+                    await sessionInvalidator.InvalidateForPermissionAsync(
+                        permission.Id,
+                        transactionToken);
+                }
+
+                return true;
+            },
+            cancellationToken);
 
         return MapToResponse(permission);
     }
