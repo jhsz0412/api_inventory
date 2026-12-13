@@ -562,7 +562,8 @@ public class InventoryItemCrudTests
 
             var service = new InventoryService(
                 new InventoryRepository(db),
-                usage);
+                usage,
+                InventoryAccessTestData.Provider());
 
             var warehouse = await service.CreateWarehouseAsync(
                 new CreateWarehouseRequest("WH-001", "Main Warehouse"));

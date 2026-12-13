@@ -10,6 +10,7 @@ using Inventory.Application.Services;
 using Inventory.Domain.Entities;
 using Inventory.Infrastructure.Persistence;
 using Inventory.Infrastructure.Persistence.Repositories;
+using InventoryManagement.UnitTests.Inventory;
 using InventoryManagement.Api.Integrations;
 using Microsoft.EntityFrameworkCore;
 using DeliveryEntity = Delivery.Domain.Entities.Delivery;
@@ -258,7 +259,8 @@ public class DeliveryDispatchTests
             var inventoryRepository = new InventoryRepository(inventoryDb);
             var inventoryService = new InventoryService(
                 inventoryRepository,
-                new FakeItemUsageLookup());
+                new FakeItemUsageLookup(),
+                InventoryAccessTestData.Provider());
 
             var warehouse = await inventoryService.CreateWarehouseAsync(
                 new CreateWarehouseRequest("WH-001", "Main Warehouse"));

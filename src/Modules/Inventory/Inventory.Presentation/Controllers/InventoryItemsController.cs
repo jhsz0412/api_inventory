@@ -1,6 +1,7 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -21,8 +22,19 @@ public sealed class InventoryItemsController : ControllerBase
     public async Task<IActionResult> GetItems(
         CancellationToken cancellationToken)
     {
-        var items = await _inventoryService.GetItemsAsync(cancellationToken);
-        return Ok(items);
+        try
+        {
+            var items = await _inventoryService.GetItemsAsync(
+                cancellationToken);
+
+            return Ok(items);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [Authorize(Policy = "permission:inventory.items.read")]
@@ -38,6 +50,12 @@ public sealed class InventoryItemsController : ControllerBase
                 cancellationToken);
 
             return item is null ? NotFound() : Ok(item);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (ArgumentException ex)
         {
@@ -61,6 +79,12 @@ public sealed class InventoryItemsController : ControllerBase
                 nameof(GetItemById),
                 new { id = item.Id },
                 item);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -94,6 +118,12 @@ public sealed class InventoryItemsController : ControllerBase
 
             return item is null ? NotFound() : Ok(item);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(new { message = ex.Message });
@@ -122,6 +152,12 @@ public sealed class InventoryItemsController : ControllerBase
 
             return deleted ? NoContent() : NotFound();
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(new { message = ex.Message });
@@ -149,6 +185,12 @@ public sealed class InventoryItemsController : ControllerBase
                 ? NoContent()
                 : NotFound();
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(new { message = ex.Message });
@@ -174,6 +216,12 @@ public sealed class InventoryItemsController : ControllerBase
                     cancellationToken);
 
             return deleted ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

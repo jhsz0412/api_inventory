@@ -300,7 +300,8 @@ public class WarehouseCrudTests
                 db,
                 new InventoryService(
                     new InventoryRepository(db),
-                    new FakeItemUsageLookup()));
+                    new FakeItemUsageLookup(),
+                    InventoryAccessTestData.Provider()));
         }
 
         public Task<Warehouse> CreateWarehouseAsync(string code)

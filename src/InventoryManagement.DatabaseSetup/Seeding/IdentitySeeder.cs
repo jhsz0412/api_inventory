@@ -11,7 +11,7 @@ namespace InventoryManagement.DatabaseSetup.Seeding;
 
 public static class IdentitySeeder
 {
-    private const string AdminUserName = "Administrator";
+    internal const string AdminUserName = "Administrator";
     private const string AdminEmail = "administrator@inventory.local";
     private const string AdminRoleName = "System Administrator";
 

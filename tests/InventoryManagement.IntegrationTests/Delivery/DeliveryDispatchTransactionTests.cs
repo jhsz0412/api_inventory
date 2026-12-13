@@ -438,7 +438,8 @@ public class DeliveryDispatchTransactionTests
             var inventoryRepository = new InventoryRepository(inventoryDb);
             var inventoryService = new InventoryService(
                 inventoryRepository,
-                new FakeItemUsageLookup());
+                new FakeItemUsageLookup(),
+                InventoryAccessTestData.Provider());
 
             var suffix = Guid.NewGuid().ToString("N")[..8];
 
@@ -535,7 +536,8 @@ public class DeliveryDispatchTransactionTests
             var inventoryRepository = new InventoryRepository(inventoryDb);
             var inventoryService = new InventoryService(
                 inventoryRepository,
-                new FakeItemUsageLookup());
+                new FakeItemUsageLookup(),
+                InventoryAccessTestData.Provider());
 
             var service = new DeliveryService(
                 repository,

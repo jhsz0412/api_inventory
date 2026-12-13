@@ -404,7 +404,8 @@ public class InventoryStockTests
             var db = new InventoryDbContext(options);
             var service = new InventoryService(
                 new InventoryRepository(db),
-                new FakeItemUsageLookup());
+                new FakeItemUsageLookup(),
+                InventoryAccessTestData.Provider());
 
             var category = new InventoryCategory("CAT-001", "Category");
             var unit = new UnitOfMeasure("PCS", "Pieces");

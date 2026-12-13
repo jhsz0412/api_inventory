@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Security;
 using Inventory.Application.DTOs;
 using Inventory.Application.Interfaces;
 using Inventory.Domain.Entities;
@@ -11,19 +12,48 @@ public sealed class InventoryService : IInventoryService
 
     private readonly IInventoryRepository _repository;
     private readonly IInventoryItemUsageLookup _itemUsageLookup;
+    private readonly IAccessContextProvider _accessContextProvider;
 
     public InventoryService(
         IInventoryRepository repository,
-        IInventoryItemUsageLookup itemUsageLookup)
+        IInventoryItemUsageLookup itemUsageLookup,
+        IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
         _itemUsageLookup = itemUsageLookup;
+        _accessContextProvider = accessContextProvider;
+    }
+
+    /// <summary>
+    /// Fails closed when the request has no access context.
+    /// </summary>
+    /// <remarks>
+    /// Inventory records are shared operational data, so access never depends
+    /// on the caller's department and this method does not read
+    /// <see cref="AccessContext.DepartmentId"/>. Functional permissions are
+    /// enforced by the API permission policies. This check only makes sure a
+    /// protected Inventory operation can never run without an authenticated
+    /// access context, even when a caller reaches the service without a
+    /// controller policy.
+    /// </remarks>
+    private async Task EnsureAccessContextAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+        {
+            throw new UnauthorizedAccessException(
+                "Inventory operations require an authenticated access context.");
+        }
     }
 
     public async Task<InventoryCategory> CreateCategoryAsync(
         CreateInventoryCategoryRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         var code = request.Code?.Trim().ToUpperInvariant()
@@ -49,17 +79,21 @@ public sealed class InventoryService : IInventoryService
         return category;
     }
 
-    public Task<IReadOnlyCollection<InventoryCategory>>
+        public async Task<IReadOnlyCollection<InventoryCategory>>
         GetCategoriesAsync(
-            CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
-        return _repository.GetCategoriesAsync(cancellationToken);
+        await EnsureAccessContextAsync(cancellationToken);
+
+        return await _repository.GetCategoriesAsync(cancellationToken);
     }
 
     public async Task<InventoryCategory?> GetCategoryByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
             throw new ArgumentException(
                 "Category ID is required.",
@@ -74,6 +108,8 @@ public sealed class InventoryService : IInventoryService
         UpdateInventoryCategoryRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (id == Guid.Empty)
@@ -100,6 +136,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
             throw new ArgumentException(
                 "Category ID is required.",
@@ -132,6 +170,8 @@ public sealed class InventoryService : IInventoryService
         CreateUnitOfMeasureRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         var code = request.Code?.Trim().ToUpperInvariant()
@@ -156,17 +196,21 @@ public sealed class InventoryService : IInventoryService
         return unit;
     }
 
-    public Task<IReadOnlyCollection<UnitOfMeasure>>
+        public async Task<IReadOnlyCollection<UnitOfMeasure>>
         GetUnitsOfMeasureAsync(
-            CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default)
     {
-        return _repository.GetUnitsOfMeasureAsync(cancellationToken);
+        await EnsureAccessContextAsync(cancellationToken);
+
+        return await _repository.GetUnitsOfMeasureAsync(cancellationToken);
     }
 
     public async Task<UnitOfMeasure?> GetUnitOfMeasureByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
             throw new ArgumentException(
                 "Unit of measure ID is required.",
@@ -181,6 +225,8 @@ public sealed class InventoryService : IInventoryService
         UpdateUnitOfMeasureRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (id == Guid.Empty)
@@ -207,6 +253,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
             throw new ArgumentException(
                 "Unit of measure ID is required.",
@@ -239,6 +287,8 @@ public sealed class InventoryService : IInventoryService
         CreateInventoryItemRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (request.CategoryId == Guid.Empty)
@@ -314,25 +364,31 @@ public sealed class InventoryService : IInventoryService
         return item;
     }
 
-    public Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
+    public async Task<IReadOnlyCollection<InventoryItem>> GetItemsAsync(
         CancellationToken cancellationToken = default)
     {
-        return _repository.GetItemsAsync(cancellationToken);
+        await EnsureAccessContextAsync(cancellationToken);
+
+        return await _repository.GetItemsAsync(cancellationToken);
     }
 
-    public Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
+    public async Task<IReadOnlyCollection<InventoryItem>> GetItemsByIdsAsync(
         IReadOnlyCollection<Guid> ids,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(ids);
 
-        return _repository.GetItemsByIdsAsync(ids, cancellationToken);
+        return await _repository.GetItemsByIdsAsync(ids, cancellationToken);
     }
 
-    public Task<InventoryItem?> GetItemByIdAsync(
+    public async Task<InventoryItem?> GetItemByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -340,13 +396,15 @@ public sealed class InventoryService : IInventoryService
                 nameof(id));
         }
 
-        return _repository.GetItemByIdAsync(id, cancellationToken);
+        return await _repository.GetItemByIdAsync(id, cancellationToken);
     }
 
     public async Task<InventoryStockBalance?> GetStockBalanceAsync(
     Guid inventoryItemId,
     CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         return await _repository.GetStockBalanceByItemIdAsync(
             inventoryItemId,
             cancellationToken);
@@ -356,6 +414,8 @@ public sealed class InventoryService : IInventoryService
         Guid inventoryItemId,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         var balance = await _repository.GetStockBalanceByItemIdAsync(
             inventoryItemId,
             cancellationToken);
@@ -376,9 +436,11 @@ public sealed class InventoryService : IInventoryService
     public async Task<IReadOnlyCollection<InventoryStockBalanceSummaryResponse>>
         GetStockBalanceSummariesAsync(
             Guid? inventoryItemId,
-            string? status,
-            CancellationToken cancellationToken = default)
+                    string? status,
+        CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (inventoryItemId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -425,6 +487,8 @@ public sealed class InventoryService : IInventoryService
         int pageSize = 20,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ValidateStockCardRequest(
             inventoryItemId,
             stockNumber,
@@ -737,6 +801,8 @@ public sealed class InventoryService : IInventoryService
         Guid inventoryItemId,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         var item = await _repository.GetItemByIdAsync(
             inventoryItemId,
             cancellationToken);
@@ -757,6 +823,8 @@ public sealed class InventoryService : IInventoryService
         CreateWarehouseRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         var code = request.Code?.Trim().ToUpperInvariant()
@@ -785,16 +853,20 @@ public sealed class InventoryService : IInventoryService
         return warehouse;
     }
 
-    public Task<IReadOnlyCollection<Warehouse>> GetWarehousesAsync(
+    public async Task<IReadOnlyCollection<Warehouse>> GetWarehousesAsync(
         CancellationToken cancellationToken = default)
     {
-        return _repository.GetWarehousesAsync(cancellationToken);
+        await EnsureAccessContextAsync(cancellationToken);
+
+        return await _repository.GetWarehousesAsync(cancellationToken);
     }
 
-    public Task<Warehouse?> GetWarehouseByIdAsync(
+    public async Task<Warehouse?> GetWarehouseByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -802,7 +874,7 @@ public sealed class InventoryService : IInventoryService
                 nameof(id));
         }
 
-        return _repository.GetWarehouseByIdAsync(
+        return await _repository.GetWarehouseByIdAsync(
             id, cancellationToken);
     }
 
@@ -811,6 +883,8 @@ public sealed class InventoryService : IInventoryService
         UpdateWarehouseRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (id == Guid.Empty)
@@ -842,6 +916,8 @@ public sealed class InventoryService : IInventoryService
         bool isActive,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -869,6 +945,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -908,6 +986,8 @@ public sealed class InventoryService : IInventoryService
         CreateStorageLocationRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (request.WarehouseId == Guid.Empty)
@@ -970,6 +1050,8 @@ public sealed class InventoryService : IInventoryService
             Guid warehouseId,
             CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         var warehouse = await _repository.GetWarehouseByIdAsync(
             warehouseId,
             cancellationToken);
@@ -990,6 +1072,8 @@ public sealed class InventoryService : IInventoryService
             Guid? warehouseId,
             CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (warehouseId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1015,10 +1099,12 @@ public sealed class InventoryService : IInventoryService
             cancellationToken);
     }
 
-    public Task<StorageLocation?> GetStorageLocationByIdAsync(
+        public async Task<StorageLocation?> GetStorageLocationByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1026,8 +1112,9 @@ public sealed class InventoryService : IInventoryService
                 nameof(id));
         }
 
-        return _repository.GetStorageLocationByIdAsync(
-            id, cancellationToken);
+        return await _repository.GetStorageLocationByIdAsync(
+            id,
+            cancellationToken);
     }
 
     public async Task<StorageLocation?> UpdateStorageLocationAsync(
@@ -1035,6 +1122,8 @@ public sealed class InventoryService : IInventoryService
         UpdateStorageLocationRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (id == Guid.Empty)
@@ -1069,6 +1158,8 @@ public sealed class InventoryService : IInventoryService
         bool isActive,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1118,6 +1209,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1164,6 +1257,8 @@ public sealed class InventoryService : IInventoryService
             Guid storageLocationId,
             CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (inventoryItemId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1189,6 +1284,8 @@ public sealed class InventoryService : IInventoryService
             Guid inventoryItemId,
             CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (inventoryItemId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -1205,6 +1302,8 @@ public sealed class InventoryService : IInventoryService
         ReceiveStockAtLocationRequest request,
         CancellationToken cancellationToken = default)
         {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
 
@@ -1331,6 +1430,8 @@ public sealed class InventoryService : IInventoryService
         IssueStockAtLocationRequest request,
         CancellationToken cancellationToken = default)
         {
+            await EnsureAccessContextAsync(cancellationToken);
+
             ArgumentNullException.ThrowIfNull(request);
 
             if (request.InventoryItemId == Guid.Empty)
@@ -1436,6 +1537,8 @@ public sealed class InventoryService : IInventoryService
         TransferStockRequest request,
         CancellationToken cancellationToken = default)
         {
+            await EnsureAccessContextAsync(cancellationToken);
+
             ArgumentNullException.ThrowIfNull(request);
 
         if (string.IsNullOrWhiteSpace(request.ReferenceNumber))
@@ -1576,6 +1679,8 @@ public sealed class InventoryService : IInventoryService
             Guid storageLocationId,
             CancellationToken cancellationToken = default)
         {
+            await EnsureAccessContextAsync(cancellationToken);
+
             if (inventoryItemId == Guid.Empty)
                 throw new ArgumentException("Inventory item ID is required.");
 
@@ -1609,6 +1714,8 @@ public sealed class InventoryService : IInventoryService
             Guid inventoryItemId,
             CancellationToken cancellationToken = default)
         {
+            await EnsureAccessContextAsync(cancellationToken);
+
             if (inventoryItemId == Guid.Empty)
                 throw new ArgumentException("Inventory item ID is required.");
 
@@ -1643,6 +1750,8 @@ public sealed class InventoryService : IInventoryService
             AdjustStockAtLocationRequest request,
             CancellationToken cancellationToken = default)
         {
+            await EnsureAccessContextAsync(cancellationToken);
+
             ArgumentNullException.ThrowIfNull(request);
 
             if (request.InventoryItemId == Guid.Empty)
@@ -1778,6 +1887,8 @@ public sealed class InventoryService : IInventoryService
     IssueStockAtLocationBatchRequest request,
     CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (string.IsNullOrWhiteSpace(request.ReferenceNumber))
@@ -1990,6 +2101,8 @@ public sealed class InventoryService : IInventoryService
         UpdateInventoryItemRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         ArgumentNullException.ThrowIfNull(request);
 
         if (id == Guid.Empty)
@@ -2111,6 +2224,8 @@ public sealed class InventoryService : IInventoryService
     Guid id,
     CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -2173,6 +2288,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(
@@ -2229,6 +2346,8 @@ public sealed class InventoryService : IInventoryService
         Guid id,
         CancellationToken cancellationToken = default)
     {
+        await EnsureAccessContextAsync(cancellationToken);
+
         if (id == Guid.Empty)
         {
             throw new ArgumentException(

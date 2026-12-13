@@ -258,7 +258,8 @@ public class InventoryStockNumberTests
                 db,
                 new InventoryService(
                     new InventoryRepository(db),
-                    new FakeItemUsageLookup()),
+                    new FakeItemUsageLookup(),
+                    InventoryAccessTestData.Provider()),
                 category,
                 unit);
         }

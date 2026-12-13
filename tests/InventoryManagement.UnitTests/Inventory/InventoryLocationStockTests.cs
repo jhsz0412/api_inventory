@@ -459,7 +459,8 @@ public class InventoryLocationStockTests
             var db = new InventoryDbContext(options);
             var service = new InventoryService(
                 new InventoryRepository(db),
-                new FakeItemUsageLookup());
+                new FakeItemUsageLookup(),
+                InventoryAccessTestData.Provider());
 
             var warehouse = await service.CreateWarehouseAsync(
                 new CreateWarehouseRequest("WH-001", "Main Warehouse"));

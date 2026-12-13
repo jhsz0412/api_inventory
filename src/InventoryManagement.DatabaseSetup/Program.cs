@@ -1,6 +1,7 @@
 ﻿
 using Approvals.Infrastructure;
 using Approvals.Infrastructure.Persistence;
+using BuildingBlocks.Application.Security;
 using Delivery.Infrastructure;
 using Delivery.Infrastructure.Persistence;
 using Identity.Infrastructure;
@@ -50,6 +51,14 @@ services.AddLogging(logging =>
 
 services.AddIdentityInfrastructure(configuration);
 services.AddOrganizationInfrastructure(configuration);
+
+// DatabaseSetup has no HTTP request. Opening-stock seeding calls the
+// Inventory application service, which requires an access context, so this
+// trusted seeding principal replaces the request-based provider in this host
+// only. The API host keeps using the real request-based provider.
+services.AddScoped<
+    IAccessContextProvider,
+    InventoryManagement.DatabaseSetup.Seeding.SeedingAccessContextProvider>();
 services.AddPlanningInfrastructure(configuration);
 services.AddRequisitionsInfrastructure(configuration);
 services.AddInventoryInfrastructure(configuration);

@@ -1,6 +1,7 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -33,6 +34,12 @@ public sealed class WarehousesController : ControllerBase
                 new { id = warehouse.Id },
                 warehouse);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -48,11 +55,20 @@ public sealed class WarehousesController : ControllerBase
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
     {
-        var warehouses =
-            await _inventoryService.GetWarehousesAsync(
-                cancellationToken);
+        try
+        {
+            var warehouses =
+                await _inventoryService.GetWarehousesAsync(
+                    cancellationToken);
 
-        return Ok(warehouses);
+            return Ok(warehouses);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]
@@ -68,6 +84,12 @@ public sealed class WarehousesController : ControllerBase
                     id, cancellationToken);
 
             return warehouse is null ? NotFound() : Ok(warehouse);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (ArgumentException ex)
         {
@@ -90,6 +112,12 @@ public sealed class WarehousesController : ControllerBase
 
             return warehouse is null ? NotFound() : Ok(warehouse);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -111,6 +139,12 @@ public sealed class WarehousesController : ControllerBase
 
             return warehouse is null ? NotFound() : Ok(warehouse);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -129,6 +163,12 @@ public sealed class WarehousesController : ControllerBase
                 id, cancellationToken);
 
             return deleted ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

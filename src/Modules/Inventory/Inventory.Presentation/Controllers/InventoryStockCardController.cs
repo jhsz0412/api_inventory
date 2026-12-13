@@ -1,5 +1,6 @@
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -38,6 +39,12 @@ public sealed class InventoryStockCardController : ControllerBase
                 cancellationToken);
 
             return Ok(stockCard);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (KeyNotFoundException ex)
         {

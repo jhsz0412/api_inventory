@@ -1,6 +1,7 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -21,10 +22,19 @@ public sealed class UnitsOfMeasureController : ControllerBase
     public async Task<IActionResult> GetUnitsOfMeasure(
         CancellationToken cancellationToken)
     {
-        var units = await _inventoryService.GetUnitsOfMeasureAsync(
-            cancellationToken);
+        try
+        {
+            var units = await _inventoryService.GetUnitsOfMeasureAsync(
+                cancellationToken);
 
-        return Ok(units);
+            return Ok(units);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]
@@ -33,10 +43,19 @@ public sealed class UnitsOfMeasureController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var unit = await _inventoryService.GetUnitOfMeasureByIdAsync(
-            id, cancellationToken);
+        try
+        {
+            var unit = await _inventoryService.GetUnitOfMeasureByIdAsync(
+                id, cancellationToken);
 
-        return unit is null ? NotFound() : Ok(unit);
+            return unit is null ? NotFound() : Ok(unit);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [HttpPost]
@@ -55,6 +74,12 @@ public sealed class UnitsOfMeasureController : ControllerBase
                 nameof(GetUnitOfMeasureById),
                 new { id = unit.Id },
                 unit);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -80,6 +105,12 @@ public sealed class UnitsOfMeasureController : ControllerBase
 
             return unit is null ? NotFound() : Ok(unit);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -98,6 +129,12 @@ public sealed class UnitsOfMeasureController : ControllerBase
                 id, cancellationToken);
 
             return deleted ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

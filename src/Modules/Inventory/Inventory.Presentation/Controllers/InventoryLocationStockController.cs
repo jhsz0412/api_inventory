@@ -2,6 +2,7 @@
 using Inventory.Application.Interfaces;
 using Inventory.Domain.Entities;
 using Inventory.Application.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -19,6 +20,7 @@ public sealed class InventoryLocationStockController : ControllerBase
         _inventoryService = inventoryService;
     }
 
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}/locations/{storageLocationId:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -45,12 +47,19 @@ public sealed class InventoryLocationStockController : ControllerBase
 
             return Ok(balance);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException exception)
         {
             return BadRequest(new { message = exception.Message });
         }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}/locations")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -67,11 +76,19 @@ public sealed class InventoryLocationStockController : ControllerBase
 
             return Ok(balances);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException exception)
         {
             return BadRequest(new { message = exception.Message });
         }
     }
+
+    [Authorize(Policy = "permission:inventory.stock.receive")]
     [HttpPost("receive")]
     [ProducesResponseType(typeof(InventoryLocationStockBalance), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -79,28 +96,36 @@ public sealed class InventoryLocationStockController : ControllerBase
     public async Task<IActionResult> ReceiveStockAtLocation(
         [FromBody] ReceiveStockAtLocationRequest request,
         CancellationToken cancellationToken)
+    {
+        try
         {
-            try
-            {
-                var balance = await _inventoryService.ReceiveStockAtLocationAsync(
-                    request,
-                    cancellationToken);
+            var balance = await _inventoryService.ReceiveStockAtLocationAsync(
+                request,
+                cancellationToken);
 
-                return Ok(balance);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { message = ex.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
+            return Ok(balance);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
+
+    [Authorize(Policy = "permission:inventory.stock.issue")]
     [HttpPost("issue")]
     [ProducesResponseType(typeof(InventoryLocationStockBalance), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -108,29 +133,40 @@ public sealed class InventoryLocationStockController : ControllerBase
     public async Task<IActionResult> IssueStockAtLocation(
         [FromBody] IssueStockAtLocationRequest request,
         CancellationToken cancellationToken)
+    {
+        try
         {
-            try
-            {
-                var balance = await _inventoryService.IssueStockAtLocationAsync(
-                    request,
-                    cancellationToken);
+            var balance = await _inventoryService.IssueStockAtLocationAsync(
+                request,
+                cancellationToken);
 
-                return Ok(balance);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { message = ex.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
+            return Ok(balance);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
+    // A transfer removes stock from one location and adds it to another, so
+    // it needs both the issue and the receive permission. Moving stock between
+    // locations never creates or destroys stock.
+    [Authorize(Policy = "permission:inventory.stock.issue")]
+    [Authorize(Policy = "permission:inventory.stock.receive")]
     [HttpPost("transfer")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -138,29 +174,36 @@ public sealed class InventoryLocationStockController : ControllerBase
     public async Task<IActionResult> TransferStockBetweenLocations(
         [FromBody] TransferStockRequest request,
         CancellationToken cancellationToken)
+    {
+        try
         {
-            try
-            {
-                await _inventoryService.TransferStockBetweenLocationsAsync(
-                    request,
-                    cancellationToken);
+            await _inventoryService.TransferStockBetweenLocationsAsync(
+                request,
+                cancellationToken);
 
-                return NoContent();
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { message = ex.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
+            return NoContent();
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}/locations/{storageLocationId:guid}/transactions")]
     [ProducesResponseType(
         typeof(IReadOnlyCollection<InventoryStockTransaction>),
@@ -171,27 +214,34 @@ public sealed class InventoryLocationStockController : ControllerBase
         Guid inventoryItemId,
         Guid storageLocationId,
         CancellationToken cancellationToken)
+    {
+        try
         {
-            try
-            {
-                var transactions =
-                    await _inventoryService.GetLocationStockTransactionsAsync(
-                        inventoryItemId,
-                        storageLocationId,
-                        cancellationToken);
+            var transactions =
+                await _inventoryService.GetLocationStockTransactionsAsync(
+                    inventoryItemId,
+                    storageLocationId,
+                    cancellationToken);
 
-                return Ok(transactions);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { message = ex.Message });
-            }
+            return Ok(transactions);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}/summary")]
     [ProducesResponseType(
         typeof(InventoryLocationStockSummaryResponse),
@@ -200,6 +250,8 @@ public sealed class InventoryLocationStockController : ControllerBase
         GetInventoryLocationStockSummary(
             Guid inventoryItemId,
             CancellationToken cancellationToken)
+    {
+        try
         {
             var summary = await _inventoryService
                 .GetInventoryLocationStockSummaryAsync(
@@ -207,8 +259,28 @@ public sealed class InventoryLocationStockController : ControllerBase
                     cancellationToken);
 
             return Ok(summary);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentNullException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.adjust")]
     [HttpPost("adjust")]
     [ProducesResponseType(
         typeof(InventoryLocationStockBalance),
@@ -217,6 +289,8 @@ public sealed class InventoryLocationStockController : ControllerBase
         AdjustStockAtLocation(
             [FromBody] AdjustStockAtLocationRequest request,
             CancellationToken cancellationToken)
+    {
+        try
         {
             var balance = await _inventoryService
                 .AdjustStockAtLocationAsync(
@@ -225,5 +299,23 @@ public sealed class InventoryLocationStockController : ControllerBase
 
             return Ok(balance);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
 }
-

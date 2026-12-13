@@ -1,6 +1,7 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -34,6 +35,12 @@ public sealed class StorageLocationsController : ControllerBase
                 new { id = location.Id },
                 location);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -62,6 +69,12 @@ public sealed class StorageLocationsController : ControllerBase
 
             return Ok(locations);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -87,6 +100,12 @@ public sealed class StorageLocationsController : ControllerBase
 
             return Ok(locations);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -106,6 +125,12 @@ public sealed class StorageLocationsController : ControllerBase
                     id, cancellationToken);
 
             return location is null ? NotFound() : Ok(location);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (ArgumentException ex)
         {
@@ -128,6 +153,12 @@ public sealed class StorageLocationsController : ControllerBase
 
             return location is null ? NotFound() : Ok(location);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -148,6 +179,12 @@ public sealed class StorageLocationsController : ControllerBase
                     id, request.IsActive, cancellationToken);
 
             return location is null ? NotFound() : Ok(location);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (KeyNotFoundException ex)
         {
@@ -175,6 +212,12 @@ public sealed class StorageLocationsController : ControllerBase
                 id, cancellationToken);
 
             return deleted ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

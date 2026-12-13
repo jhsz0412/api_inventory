@@ -2,6 +2,7 @@
 using Inventory.Application.Interfaces;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -22,10 +23,19 @@ public sealed class InventoryCategoriesController : ControllerBase
     public async Task<IActionResult> GetCategories(
         CancellationToken cancellationToken)
     {
-        var categories = await _inventoryService.GetCategoriesAsync(
-            cancellationToken);
+        try
+        {
+            var categories = await _inventoryService.GetCategoriesAsync(
+                cancellationToken);
 
-        return Ok(categories);
+            return Ok(categories);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [Authorize(Policy = "permission:inventory.categories.read")]
@@ -34,10 +44,19 @@ public sealed class InventoryCategoriesController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var category = await _inventoryService.GetCategoryByIdAsync(
-            id, cancellationToken);
+        try
+        {
+            var category = await _inventoryService.GetCategoryByIdAsync(
+                id, cancellationToken);
 
-        return category is null ? NotFound() : Ok(category);
+            return category is null ? NotFound() : Ok(category);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [Authorize(Policy = "permission:inventory.categories.create")]
@@ -56,6 +75,12 @@ public sealed class InventoryCategoriesController : ControllerBase
                 nameof(GetCategoryById),
                 new { id = category.Id },
                 category);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {
@@ -81,6 +106,12 @@ public sealed class InventoryCategoriesController : ControllerBase
 
             return category is null ? NotFound() : Ok(category);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { message = ex.Message });
@@ -99,6 +130,12 @@ public sealed class InventoryCategoriesController : ControllerBase
                 id, cancellationToken);
 
             return deleted ? NoContent() : NotFound();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (InvalidOperationException ex)
         {

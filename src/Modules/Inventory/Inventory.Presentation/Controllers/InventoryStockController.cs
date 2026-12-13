@@ -1,6 +1,7 @@
 ﻿using Inventory.Application.DTOs;
 using Inventory.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Inventory.Presentation.Controllers;
@@ -33,6 +34,12 @@ public sealed class InventoryStockController : ControllerBase
 
             return Ok(balances);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -49,11 +56,20 @@ public sealed class InventoryStockController : ControllerBase
         Guid inventoryItemId,
         CancellationToken cancellationToken)
     {
-        var balance = await _inventoryService.GetStockBalanceOrEmptyAsync(
-            inventoryItemId,
-            cancellationToken);
+        try
+        {
+            var balance = await _inventoryService.GetStockBalanceOrEmptyAsync(
+                inventoryItemId,
+                cancellationToken);
 
-        return balance is null ? NotFound() : Ok(balance);
+            return balance is null ? NotFound() : Ok(balance);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
     }
 
     [Authorize(Policy = "permission:inventory.stock.receive")]
@@ -75,6 +91,12 @@ public sealed class InventoryStockController : ControllerBase
                 cancellationToken);
 
             return Ok(balance);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (KeyNotFoundException ex)
         {
@@ -110,6 +132,12 @@ public sealed class InventoryStockController : ControllerBase
 
             return Ok(balance);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -139,6 +167,12 @@ public sealed class InventoryStockController : ControllerBase
 
             return Ok(transactions);
         }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -164,6 +198,12 @@ public sealed class InventoryStockController : ControllerBase
                         cancellationToken);
 
                 return Ok(balance);
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                return StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    new { message = exception.Message });
             }
             catch (KeyNotFoundException ex)
             {
