@@ -47,6 +47,37 @@ public sealed class PpmpRepository(
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
     }
 
+    public async Task<Ppmp?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Ppmps
+            .Include(x => x.Items)
+            .Include(x => x.ApprovalHistory)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x =>
+                    x.Id == id &&
+                    x.DepartmentId == departmentId,
+                cancellationToken);
+    }
+
+    public async Task<Ppmp?> GetByIdInDepartmentForUpdateAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Ppmps
+            .Include(x => x.Items)
+            .Include(x => x.ApprovalHistory)
+            .FirstOrDefaultAsync(
+                x =>
+                    x.Id == id &&
+                    x.DepartmentId == departmentId,
+                cancellationToken);
+    }
+
     public async Task<PpmpItem?> GetItemByIdAsync(
         Guid ppmpItemId,
         CancellationToken cancellationToken = default)

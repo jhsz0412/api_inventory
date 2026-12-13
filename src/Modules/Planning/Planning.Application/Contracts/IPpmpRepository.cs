@@ -17,6 +17,16 @@ public interface IPpmpRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<Ppmp?> GetByIdInDepartmentAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default);
+
+    Task<Ppmp?> GetByIdInDepartmentForUpdateAsync(
+        Guid id,
+        Guid departmentId,
+        CancellationToken cancellationToken = default);
+
     Task<PpmpItem?> GetItemByIdAsync(
         Guid ppmpItemId,
         CancellationToken cancellationToken = default);

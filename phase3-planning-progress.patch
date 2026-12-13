@@ -1,0 +1,116 @@
+diff --git a/src/Modules/Planning/Planning.Application/Contracts/IPpmpRepository.cs b/src/Modules/Planning/Planning.Application/Contracts/IPpmpRepository.cs
+index e4015ab..36a5396 100644
+--- a/src/Modules/Planning/Planning.Application/Contracts/IPpmpRepository.cs
++++ b/src/Modules/Planning/Planning.Application/Contracts/IPpmpRepository.cs
+@@ -17,6 +17,11 @@ public interface IPpmpRepository
+         Guid id,
+         CancellationToken cancellationToken = default);
+ 
++    Task<Ppmp?> GetByIdInDepartmentAsync(
++        Guid id,
++        Guid departmentId,
++        CancellationToken cancellationToken = default);
++
+     Task<PpmpItem?> GetItemByIdAsync(
+         Guid ppmpItemId,
+         CancellationToken cancellationToken = default);
+diff --git a/src/Modules/Planning/Planning.Application/Planning.Application.csproj b/src/Modules/Planning/Planning.Application/Planning.Application.csproj
+index e2596a4..7b72520 100644
+--- a/src/Modules/Planning/Planning.Application/Planning.Application.csproj
++++ b/src/Modules/Planning/Planning.Application/Planning.Application.csproj
+@@ -2,6 +2,7 @@
+ 
+   <ItemGroup>
+     <ProjectReference Include="..\Planning.Domain\Planning.Domain.csproj" />
++    <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
+   </ItemGroup>
+ 
+   <PropertyGroup>
+diff --git a/src/Modules/Planning/Planning.Application/Services/Ppmps/PpmpService.cs b/src/Modules/Planning/Planning.Application/Services/Ppmps/PpmpService.cs
+index 0a9d3a9..b586556 100644
+--- a/src/Modules/Planning/Planning.Application/Services/Ppmps/PpmpService.cs
++++ b/src/Modules/Planning/Planning.Application/Services/Ppmps/PpmpService.cs
+@@ -1,3 +1,4 @@
++using BuildingBlocks.Application.Security;
+ using Planning.Application.Contracts;
+ using Planning.Application.DTOs.Ppmps;
+ using Planning.Domain.Entities;
+@@ -10,7 +11,8 @@ public sealed class PpmpService(
+     IFiscalYearRepository fiscalYearRepository,
+     IPlanningDepartmentLookup departmentLookup,
+     IPlanningInventoryLookup inventoryLookup,
+-    IPpmpUsageProvider usageProvider) : IPpmpService
++    IPpmpUsageProvider usageProvider,
++    IAccessContextProvider accessContextProvider) : IPpmpService
+ {
+     public async Task<PpmpResponse> CreateAsync(
+         CreatePpmpRequest request,
+@@ -83,8 +85,31 @@ public sealed class PpmpService(
+ 
+         var status = ParseStatus(filter.Status);
+ 
++        var access = await accessContextProvider.GetAsync(cancellationToken);
++
++        // A missing access context means the request must not see any
++        // department-scoped data. It never means "see everything".
++        if (access is null)
++            return [];
++
++        var departmentId = filter.DepartmentId;
++
++        if (!access.HasGlobalAccess)
++        {
++            if (access.DepartmentId is null)
++                return [];
++
++            if (departmentId.HasValue &&
++                departmentId.Value != access.DepartmentId.Value)
++            {
++                return [];
++            }
++
++            departmentId = access.DepartmentId.Value;
++        }
++
+         var ppmps = await repository.GetAllAsync(
+-            new PpmpFilter(filter.FiscalYearId, filter.DepartmentId, status),
++            new PpmpFilter(filter.FiscalYearId, departmentId, status),
+             cancellationToken);
+ 
+         var responses = new List<PpmpResponse>(ppmps.Count);
+@@ -99,7 +124,7 @@ public sealed class PpmpService(
+         Guid id,
+         CancellationToken cancellationToken = default)
+     {
+-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
++        var ppmp = await GetVisiblePpmpAsync(id, cancellationToken);
+         return ppmp is null
+             ? null
+             : await MapToResponseAsync(ppmp, cancellationToken);
+diff --git a/src/Modules/Planning/Planning.Infrastructure/Repositories/PpmpRepository.cs b/src/Modules/Planning/Planning.Infrastructure/Repositories/PpmpRepository.cs
+index a8d5355..c1cc2cf 100644
+--- a/src/Modules/Planning/Planning.Infrastructure/Repositories/PpmpRepository.cs
++++ b/src/Modules/Planning/Planning.Infrastructure/Repositories/PpmpRepository.cs
+@@ -47,6 +47,22 @@ public sealed class PpmpRepository(
+             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+     }
+ 
++    public async Task<Ppmp?> GetByIdInDepartmentAsync(
++        Guid id,
++        Guid departmentId,
++        CancellationToken cancellationToken = default)
++    {
++        return await dbContext.Ppmps
++            .Include(x => x.Items)
++            .Include(x => x.ApprovalHistory)
++            .AsNoTracking()
++            .FirstOrDefaultAsync(
++                x =>
++                    x.Id == id &&
++                    x.DepartmentId == departmentId,
++                cancellationToken);
++    }
++
+     public async Task<PpmpItem?> GetItemByIdAsync(
+         Guid ppmpItemId,
+         CancellationToken cancellationToken = default)

@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.Ppmps;
 using Planning.Domain.Entities;
@@ -10,7 +11,8 @@ public sealed class PpmpService(
     IFiscalYearRepository fiscalYearRepository,
     IPlanningDepartmentLookup departmentLookup,
     IPlanningInventoryLookup inventoryLookup,
-    IPpmpUsageProvider usageProvider) : IPpmpService
+    IPpmpUsageProvider usageProvider,
+    IAccessContextProvider accessContextProvider) : IPpmpService
 {
     public async Task<PpmpResponse> CreateAsync(
         CreatePpmpRequest request,
@@ -18,6 +20,24 @@ public sealed class PpmpService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        // A PPMP belongs to a department. Creating one is a department-scoped
+        // write, so a missing context or a missing department must deny the
+        // request. data.global.read widens read visibility only and never
+        // grants the right to create PPMPs for another department.
+        if (access?.DepartmentId is null)
+        {
+            throw new UnauthorizedAccessException(
+                "You do not have department-scoped access to create a PPMP.");
+        }
+
+        if (request.DepartmentId != access.DepartmentId.Value)
+        {
+            throw new UnauthorizedAccessException(
+                "A PPMP can only be created for your own department.");
+        }
 
         var fiscalYear = await fiscalYearRepository.GetByIdAsync(
             request.FiscalYearId, cancellationToken)
@@ -83,8 +103,31 @@ public sealed class PpmpService(
 
         var status = ParseStatus(filter.Status);
 
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        // A missing access context means the request must not see any
+        // department-scoped data. It never means "see everything".
+        if (access is null)
+            return [];
+
+        var departmentId = filter.DepartmentId;
+
+        if (!access.HasGlobalAccess)
+        {
+            if (access.DepartmentId is null)
+                return [];
+
+            if (departmentId.HasValue &&
+                departmentId.Value != access.DepartmentId.Value)
+            {
+                return [];
+            }
+
+            departmentId = access.DepartmentId.Value;
+        }
+
         var ppmps = await repository.GetAllAsync(
-            new PpmpFilter(filter.FiscalYearId, filter.DepartmentId, status),
+            new PpmpFilter(filter.FiscalYearId, departmentId, status),
             cancellationToken);
 
         var responses = new List<PpmpResponse>(ppmps.Count);
@@ -99,7 +142,7 @@ public sealed class PpmpService(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetVisiblePpmpAsync(id, cancellationToken);
         return ppmp is null
             ? null
             : await MapToResponseAsync(ppmp, cancellationToken);
@@ -113,7 +156,7 @@ public sealed class PpmpService(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(id, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -148,7 +191,7 @@ public sealed class PpmpService(
         string? comments = null,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(id, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -168,7 +211,7 @@ public sealed class PpmpService(
         string? comments = null,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(id, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -217,7 +260,7 @@ public sealed class PpmpService(
         string? comments = null,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(id, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -234,7 +277,7 @@ public sealed class PpmpService(
         string? comments = null,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(id, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -253,7 +296,7 @@ public sealed class PpmpService(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(ppmpId, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -296,7 +339,7 @@ public sealed class PpmpService(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(ppmpId, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -325,7 +368,7 @@ public sealed class PpmpService(
         Guid? actorEmployeeId = null,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        var ppmp = await GetWritablePpmpAsync(ppmpId, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -349,7 +392,7 @@ public sealed class PpmpService(
         Guid ppmpId,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        var ppmp = await GetVisiblePpmpAsync(ppmpId, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -361,7 +404,7 @@ public sealed class PpmpService(
         Guid ppmpItemId,
         CancellationToken cancellationToken = default)
     {
-        var ppmp = await repository.GetByIdAsync(ppmpId, cancellationToken);
+        var ppmp = await GetVisiblePpmpAsync(ppmpId, cancellationToken);
         if (ppmp is null)
             return null;
 
@@ -383,6 +426,10 @@ public sealed class PpmpService(
         if (item is null)
             return null;
 
+        // This method backs the Requisitions module contract, not an HTTP
+        // endpoint. Its visibility is intentionally not department-scoped:
+        // Requisitions validates the PPMP item against the requisition's
+        // department before using the snapshot. Keep the contract unchanged.
         var ppmp = await repository.GetByIdAsync(item.PpmpId, cancellationToken);
         if (ppmp is null)
             return null;
@@ -541,6 +588,44 @@ public sealed class PpmpService(
             ppmp.UpdatedAtUtc,
             items,
             history);
+    }
+
+    private async Task<Ppmp?> GetVisiblePpmpAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return null;
+
+        if (access.HasGlobalAccess)
+        {
+            return await repository.GetByIdAsync(
+                id, cancellationToken);
+        }
+
+        if (access.DepartmentId is null)
+            return null;
+
+        return await repository.GetByIdInDepartmentAsync(
+            id, access.DepartmentId.Value, cancellationToken);
+    }
+
+    private async Task<Ppmp?> GetWritablePpmpAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        // Writes are always limited to the caller's own department.
+        // data.global.read only widens read visibility; it never grants
+        // create, update, delete, submit, approve, return, or reject rights.
+        if (access?.DepartmentId is null)
+            return null;
+
+        return await repository.GetByIdInDepartmentForUpdateAsync(
+            id, access.DepartmentId.Value, cancellationToken);
     }
 
     private async Task EnsureFiscalYearOpenAsync(

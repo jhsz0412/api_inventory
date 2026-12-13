@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.Ppmps;
@@ -276,6 +277,11 @@ public class PpmpItemAdditionTests
             var otherInventoryItemId = Guid.NewGuid();
 
             var repository = new PpmpRepository(db);
+            var accessContext = new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                departmentId,
+                []);
             var service = new PpmpService(
                 repository,
                 new FiscalYearRepository(db),
@@ -283,7 +289,8 @@ public class PpmpItemAdditionTests
                 new FakeInventoryLookup(
                     inventoryItemId,
                     otherInventoryItemId),
-                new FakeUsageProvider());
+                new FakeUsageProvider(),
+                new FakeAccessContextProvider(accessContext));
 
             return new PpmpTestApp(
                 db,
@@ -392,6 +399,16 @@ public class PpmpItemAdditionTests
                 new Dictionary<Guid, PpmpItemUsageInfo>();
 
             return Task.FromResult(result);
+        }
+    }
+
+    private sealed class FakeAccessContextProvider(AccessContext? accessContext)
+        : IAccessContextProvider
+    {
+        public Task<AccessContext?> GetAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(accessContext);
         }
     }
 }

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.Ppmps;
@@ -58,6 +59,12 @@ public sealed class PpmpsController(
                 nameof(GetById),
                 new { id = ppmp.Id },
                 ppmp);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (ArgumentException exception)
         {
