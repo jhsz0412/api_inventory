@@ -210,24 +210,44 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
     }
 
     /// <summary>
-    /// Warehouse returns are a shared, cross-department operation. Receiving
-    /// returned stock is allowed when the caller can see the parent
-    /// requisition, meaning their own department or data.global.read. The
+    /// Warehouse returns are a department-scoped write. The caller must belong
+    /// to the parent requisition's own department. Read visibility from
+    /// data.global.read never authorizes receiving returned stock. The
     /// functional return permission is enforced by the controller policy. A
     /// missing access context or department, or another department's
-    /// requisition without global read, denies the operation.
+    /// requisition, denies the operation.
     /// </summary>
     private async Task EnsureRequisitionIsWritableAsync(
         Guid requisitionId,
         CancellationToken cancellationToken)
     {
-        if (!await CanReadRequisitionAsync(
+        if (!await CanWriteRequisitionAsync(
                 requisitionId,
                 cancellationToken))
         {
             throw new KeyNotFoundException(
                 $"Requisition '{requisitionId}' was not found.");
         }
+    }
+
+    /// <summary>
+    /// Resolves write authorization through the parent requisition. Only the
+    /// caller's own department qualifies; data.global.read widens read
+    /// visibility only and is intentionally ignored here.
+    /// </summary>
+    private async Task<bool> CanWriteRequisitionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access?.DepartmentId is null)
+            return false;
+
+        return await _requisitionRepository.GetByIdInDepartmentAsync(
+            requisitionId,
+            access.DepartmentId.Value,
+            cancellationToken) is not null;
     }
 
     private async Task<RequisitionIssuanceReturn> CreateReturnAsync(

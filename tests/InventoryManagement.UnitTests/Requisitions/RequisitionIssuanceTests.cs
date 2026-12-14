@@ -1385,6 +1385,11 @@ public class RequisitionIssuanceTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<bool> IsWritableByCurrentUserAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

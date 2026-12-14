@@ -140,6 +140,18 @@ public sealed class RequisitionService : IRequisitionService
             : await MapToResponseAsync(requisition, cancellationToken);
     }
 
+    public async Task<bool> IsWritableByCurrentUserAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (requisitionId == Guid.Empty)
+            return false;
+
+        return await GetWritableRequisitionAsync(
+            requisitionId,
+            cancellationToken) is not null;
+    }
+
     public async Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {

@@ -28,6 +28,12 @@ public static class IdentitySeeder
         "departments.create",
         "departments.update",
 
+        "groups.read",
+        "groups.manage",
+
+        "positions.read",
+        "positions.manage",
+
         "employees.read",
         "employees.manage",
 

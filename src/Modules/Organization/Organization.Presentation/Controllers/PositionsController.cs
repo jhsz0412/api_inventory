@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Organization.Application.DTOs.Positions;
 using Organization.Application.Services.Positions;
 
@@ -6,10 +7,12 @@ namespace Organization.Presentation.Controllers;
 
 [ApiController]
 [Route("api/positions")]
+[Authorize]
 public sealed class PositionsController(
     IPositionService positionService) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "permission:positions.read")]
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
     {
@@ -20,6 +23,7 @@ public sealed class PositionsController(
     }
 
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = "permission:positions.read")]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)
@@ -31,6 +35,7 @@ public sealed class PositionsController(
     }
 
     [HttpPost]
+    [Authorize(Policy = "permission:positions.manage")]
     public async Task<IActionResult> Create(
         [FromBody] CreatePositionRequest request,
         CancellationToken cancellationToken)
@@ -56,6 +61,7 @@ public sealed class PositionsController(
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = "permission:positions.manage")]
     public async Task<IActionResult> Update(
         Guid id,
         [FromBody] UpdatePositionRequest request,
@@ -79,6 +85,7 @@ public sealed class PositionsController(
     }
 
     [HttpPatch("{id:guid}/status")]
+    [Authorize(Policy = "permission:positions.manage")]
     public async Task<IActionResult> UpdateStatus(
         Guid id,
         [FromBody] UpdatePositionStatusRequest request,

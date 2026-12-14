@@ -29,6 +29,16 @@ public interface IRequisitionService
         Guid id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns true when the current caller may author the requisition.
+    /// Authoring writes are limited to the caller's own department.
+    /// Read visibility granted by data.global.read or by an approval
+    /// assignment never qualifies.
+    /// </summary>
+    Task<bool> IsWritableByCurrentUserAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default);
 

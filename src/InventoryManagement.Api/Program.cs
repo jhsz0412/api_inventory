@@ -196,7 +196,14 @@ builder.Services.AddScoped<
     IAuthorizationHandler,
     PermissionAuthorizationHandler>();
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    // Every endpoint requires an authenticated user unless it explicitly opts
+    // out with [AllowAnonymous] (for example the login and health endpoints).
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
 
 builder.Services.AddScoped<
     IRequisitionInventoryService,
@@ -302,7 +309,8 @@ app.MapGet("/health", () => Results.Ok(new
     Status = "Healthy",
     Application = "InventoryManagement.Api",
     TimestampUtc = DateTime.UtcNow
-}));
+}))
+.AllowAnonymous();
 
 app.MapControllers();
 

@@ -708,6 +708,11 @@ public class ApprovalDepartmentVisibilityTests
             Task.FromResult<RequisitionResponse?>(
                 id == requisition.Id ? requisition : null);
 
+        public Task<bool> IsWritableByCurrentUserAsync(
+            Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(requisitionId == requisition.Id);
+
         public Task<RequisitionResponse?> ApproveAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default)

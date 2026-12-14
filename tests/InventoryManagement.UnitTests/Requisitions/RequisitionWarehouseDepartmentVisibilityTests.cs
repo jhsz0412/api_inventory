@@ -118,24 +118,38 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task CreateAsync_GlobalReadAcrossDepartments_IsAllowedForSharedWarehouse()
+    public async Task CreateAsync_GlobalReadAcrossDepartments_ThrowsKeyNotFound()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
 
-        // A shared warehouse user may process another department's approved
-        // requisition when they can see it (data.global.read). The functional
-        // issuance permission is enforced by the controller policy.
+        // data.global.read widens read visibility only. It must never
+        // authorize issuing stock for another department's requisition.
         var service = app.CreateIssuanceService(
             app.GlobalReadAccessContext);
 
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.CreateAsync(
+                app.OtherRequisition.Id,
+                app.CreateIssuanceRequest(app.OtherRequisition),
+                app.EmployeeId));
+    }
+
+    [Fact]
+    public async Task CreateAsync_OwnDepartment_CreatesIssuance()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        var service = app.CreateIssuanceService(
+            app.StandardAccessContext);
+
         var result = await service.CreateAsync(
-            app.OtherRequisition.Id,
-            app.CreateIssuanceRequest(app.OtherRequisition),
+            app.OwnRequisition.Id,
+            app.CreateIssuanceRequest(app.OwnRequisition),
             app.EmployeeId);
 
         Assert.Equal("Issued", result.Status);
         Assert.Equal(
-            app.OtherRequisition.RequisitionNumber,
+            app.OwnRequisition.RequisitionNumber,
             result.RequisitionNumber);
     }
 
@@ -242,23 +256,38 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task CreateReturnAsync_GlobalReadAcrossDepartments_IsAllowedForSharedWarehouse()
+    public async Task CreateReturnAsync_GlobalReadAcrossDepartments_ThrowsKeyNotFound()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
 
-        // A shared warehouse user may receive returns for another department's
-        // requisition when they can see it (data.global.read).
+        // data.global.read widens read visibility only. It must never
+        // authorize receiving returned stock for another department.
         var service = app.CreateReturnService(
             app.GlobalReadAccessContext);
 
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.CreateAsync(
+                app.OtherUncorrectedIssuance.Id,
+                app.CreateReturnRequest(app.OtherUncorrectedIssuance),
+                app.EmployeeId));
+    }
+
+    [Fact]
+    public async Task CreateReturnAsync_OwnDepartment_CreatesReturn()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        var service = app.CreateReturnService(
+            app.StandardAccessContext);
+
         var result = await service.CreateAsync(
-            app.OtherUncorrectedIssuance.Id,
-            app.CreateReturnRequest(app.OtherUncorrectedIssuance),
+            app.OwnUncorrectedIssuance.Id,
+            app.CreateReturnRequest(app.OwnUncorrectedIssuance),
             app.EmployeeId);
 
         Assert.NotNull(result);
         Assert.Equal(
-            app.OtherUncorrectedIssuance.Id,
+            app.OwnUncorrectedIssuance.Id,
             result.IssuanceDocumentId);
     }
 
@@ -350,23 +379,38 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task CreateCorrectionAsync_GlobalReadAcrossDepartments_IsAllowedForSharedWarehouse()
+    public async Task CreateCorrectionAsync_GlobalReadAcrossDepartments_ThrowsKeyNotFound()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
 
-        // A shared warehouse user may correct another department's issuance
-        // when they can see the parent requisition (data.global.read).
+        // data.global.read widens read visibility only. It must never
+        // authorize correcting another department's issuance.
         var service = app.CreateCorrectionService(
             app.GlobalReadAccessContext);
 
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.CreateAsync(
+                app.OtherUncorrectedIssuance.Id,
+                app.CreateCorrectionRequest(app.OtherUncorrectedIssuance),
+                app.EmployeeId));
+    }
+
+    [Fact]
+    public async Task CreateCorrectionAsync_OwnDepartment_CreatesCorrection()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        var service = app.CreateCorrectionService(
+            app.StandardAccessContext);
+
         var result = await service.CreateAsync(
-            app.OtherUncorrectedIssuance.Id,
-            app.CreateCorrectionRequest(app.OtherUncorrectedIssuance),
+            app.OwnUncorrectedIssuance.Id,
+            app.CreateCorrectionRequest(app.OwnUncorrectedIssuance),
             app.EmployeeId);
 
         Assert.NotNull(result);
         Assert.Equal(
-            app.OtherUncorrectedIssuance.Id,
+            app.OwnUncorrectedIssuance.Id,
             result.IssuanceDocumentId);
     }
 
@@ -414,6 +458,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             Requisition ownRequisition,
             Requisition otherRequisition,
             RequisitionIssuance ownIssuance,
+            RequisitionIssuance ownUncorrectedIssuance,
             RequisitionIssuance otherIssuance,
             RequisitionIssuance otherUncorrectedIssuance,
             RequisitionIssuance otherDraftIssuance,
@@ -438,6 +483,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             OwnRequisition = ownRequisition;
             OtherRequisition = otherRequisition;
             OwnIssuance = ownIssuance;
+            OwnUncorrectedIssuance = ownUncorrectedIssuance;
             OtherIssuance = otherIssuance;
             OtherUncorrectedIssuance = otherUncorrectedIssuance;
             OtherDraftIssuance = otherDraftIssuance;
@@ -458,6 +504,13 @@ public class RequisitionWarehouseDepartmentVisibilityTests
         public Requisition OtherRequisition { get; }
 
         public RequisitionIssuance OwnIssuance { get; }
+
+        /// <summary>
+        /// A second issuance for the caller's own department that has no return
+        /// or correction yet, used to prove owned-department warehouse
+        /// operations remain functional.
+        /// </summary>
+        public RequisitionIssuance OwnUncorrectedIssuance { get; }
 
         public RequisitionIssuance OtherIssuance { get; }
 
@@ -532,6 +585,10 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 ownRequisition,
                 employeeId,
                 "ISS-202612-0001");
+            var ownUncorrectedIssuance = CreateIssuance(
+                ownRequisition,
+                employeeId,
+                "ISS-202612-0005");
             var otherIssuance = CreateIssuance(
                 otherRequisition,
                 otherEmployeeId,
@@ -566,6 +623,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             db.Requisitions.AddRange(ownRequisition, otherRequisition);
             db.RequisitionIssuances.AddRange(
                 ownIssuance,
+                ownUncorrectedIssuance,
                 otherIssuance,
                 otherUncorrectedIssuance,
                 otherDraftIssuance);
@@ -593,6 +651,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 ownRequisition,
                 otherRequisition,
                 ownIssuance,
+                ownUncorrectedIssuance,
                 otherIssuance,
                 otherUncorrectedIssuance,
                 otherDraftIssuance,

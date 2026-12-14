@@ -32,7 +32,11 @@ public sealed class RequisitionApprovalCoordinator(
         Guid actorEmployeeId,
         CancellationToken cancellationToken = default)
     {
-        var requisition = await requisitionService.GetByIdForIntegrationAsync(
+        // Submission retries return requisition and approval details, so the
+        // initial lookup must use the caller-facing, department-scoped read.
+        // It also preserves assigned-approver and data.global.read visibility.
+        // Unauthorized callers see the same result as a missing requisition.
+        var requisition = await requisitionService.GetByIdAsync(
             requisitionId,
             cancellationToken);
 
@@ -51,6 +55,16 @@ public sealed class RequisitionApprovalCoordinator(
 
         if (requisition.Status == DraftStatus)
         {
+            // Submitting is a department-scoped authoring write. Read
+            // visibility from data.global.read or an approval assignment
+            // never authorizes it.
+            if (!await requisitionService.IsWritableByCurrentUserAsync(
+                    requisitionId,
+                    cancellationToken))
+            {
+                return null;
+            }
+
             // Verify the workflow before changing any state, so a missing
             // workflow does not leave the requisition stuck in Submitted.
             await EnsureActiveWorkflowAsync(
@@ -70,7 +84,16 @@ public sealed class RequisitionApprovalCoordinator(
         {
             // A previous submit saved the requisition but failed to start the
             // approval. Retrying initializes the approval instead of failing
-            // because the requisition is no longer a draft.
+            // because the requisition is no longer a draft. Starting the
+            // approval is still part of the submission write, so it is
+            // limited to the requisition's own department.
+            if (!await requisitionService.IsWritableByCurrentUserAsync(
+                    requisitionId,
+                    cancellationToken))
+            {
+                return null;
+            }
+
             await EnsureActiveWorkflowAsync(
                 requisition.DepartmentId,
                 cancellationToken);

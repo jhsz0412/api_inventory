@@ -1,4 +1,5 @@
 ﻿
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Organization.Application.DTOs.GroupMembers;
 using Organization.Application.Services.GroupMembers;
@@ -7,10 +8,12 @@ namespace Organization.Presentation.Controllers;
 
 [ApiController]
 [Route("api/groups/{groupId:guid}/members")]
+[Authorize]
 public sealed class GroupMembersController(
     IGroupMemberService service) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "permission:groups.read")]
     public async Task<IActionResult> GetMembers(
         Guid groupId,
         CancellationToken cancellationToken)
@@ -27,6 +30,7 @@ public sealed class GroupMembersController(
     }
 
     [HttpPost]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> AddMembers(
         Guid groupId,
         [FromBody] AddGroupMembersRequest request,
@@ -54,6 +58,7 @@ public sealed class GroupMembersController(
     }
 
     [HttpPost("copy-from/{sourceGroupId:guid}")]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> CopyMembers(
         Guid groupId,
         Guid sourceGroupId,
@@ -81,6 +86,7 @@ public sealed class GroupMembersController(
     }
 
     [HttpDelete("{employeeId:guid}")]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> RemoveMember(
         Guid groupId,
         Guid employeeId,

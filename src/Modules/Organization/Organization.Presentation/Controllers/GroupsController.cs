@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Organization.Application.DTOs.Groups;
 using Organization.Application.Services.Groups;
 
@@ -6,10 +7,12 @@ namespace Organization.Presentation.Controllers;
 
 [ApiController]
 [Route("api/groups")]
+[Authorize]
 public sealed class GroupsController(
     IGroupService groupService) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = "permission:groups.read")]
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
     {
@@ -18,6 +21,7 @@ public sealed class GroupsController(
     }
 
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = "permission:groups.read")]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)
@@ -29,6 +33,7 @@ public sealed class GroupsController(
     }
 
     [HttpPost]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> Create(
         [FromBody] CreateGroupRequest request,
         CancellationToken cancellationToken)
@@ -54,6 +59,7 @@ public sealed class GroupsController(
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> Update(
         Guid id,
         [FromBody] UpdateGroupRequest request,
@@ -77,6 +83,7 @@ public sealed class GroupsController(
     }
 
     [HttpPatch("{id:guid}/status")]
+    [Authorize(Policy = "permission:groups.manage")]
     public async Task<IActionResult> UpdateStatus(
         Guid id,
         [FromBody] UpdateGroupStatusRequest request,
