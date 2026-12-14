@@ -193,7 +193,7 @@ var navigationDb = scope.ServiceProvider
 await InventoryManagement.DatabaseSetup.Seeding.NavigationSeeder
     .SeedAsync(
         navigationDb,
-        identityDb);
+        organizationDb);
 
 Console.WriteLine("Default Navigation data seeded.");
 

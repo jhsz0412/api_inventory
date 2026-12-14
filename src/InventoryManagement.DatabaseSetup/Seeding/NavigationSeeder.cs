@@ -1,8 +1,8 @@
 ﻿
-using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Navigation.Domain.Entities;
 using Navigation.Infrastructure.Persistence;
+using Organization.Infrastructure.Persistence;
 
 namespace InventoryManagement.DatabaseSetup.Seeding;
 
@@ -10,31 +10,53 @@ public static class NavigationSeeder
 {
     public static async Task SeedAsync(
         NavigationDbContext navigationDb,
-        IdentityDbContext identityDb,
+        OrganizationDbContext organizationDb,
         CancellationToken cancellationToken = default)
     {
-        // Resolve existing Identity permissions by code.
-        var permissionCodes = new[]
-        {
-            "inventory.items.read",
-            "inventory.categories.read",
-            "inventory.units.read",
-            "inventory.warehouses.read",
-            "inventory.storage-locations.read",
-            "inventory.stock.read"
-        };
-
-        var permissions = await identityDb.Permissions
-            .Where(p => permissionCodes.Contains(p.Code))
-            .ToDictionaryAsync(
-                p => p.Code,
-                p => p.Id,
+        // 1. Find the active System Administrators group.
+        var adminGroup = await organizationDb.Groups
+            .SingleOrDefaultAsync(
+                group => group.Code == "SYSADMIN" && group.IsActive,
                 cancellationToken);
 
-        // Create or reuse the Inventory parent menu.
+        if (adminGroup is null)
+        {
+            throw new InvalidOperationException(
+                "The active SYSADMIN group was not found. " +
+                "Run OrganizationSeeder first.");
+        }
+
+        // 2. Verify that ADMIN-001 belongs to the SYSADMIN group.
+        var adminEmployee = await organizationDb.Employees
+            .SingleOrDefaultAsync(
+                employee => employee.EmployeeNumber == "ADMIN-001",
+                cancellationToken);
+
+        if (adminEmployee is null)
+        {
+            throw new InvalidOperationException(
+                "System Administrator employee ADMIN-001 was not found. " +
+                "Run OrganizationSeeder first.");
+        }
+
+        var isAdminMember = await organizationDb.GroupMembers
+            .AnyAsync(
+                membership =>
+                    membership.GroupId == adminGroup.Id &&
+                    membership.EmployeeId == adminEmployee.Id,
+                cancellationToken);
+
+        if (!isAdminMember)
+        {
+            throw new InvalidOperationException(
+                "ADMIN-001 is not a member of the SYSADMIN group. " +
+                "Run OrganizationSeeder first.");
+        }
+
+        // 3. Create or reuse the Inventory parent menu.
         var inventory = await navigationDb.MenuItems
             .SingleOrDefaultAsync(
-                m => m.Name == "Inventory",
+                menu => menu.Name == "Inventory",
                 cancellationToken);
 
         if (inventory is null)
@@ -48,10 +70,15 @@ public static class NavigationSeeder
                 sortOrder: 1);
 
             navigationDb.MenuItems.Add(inventory);
-            await navigationDb.SaveChangesAsync(cancellationToken);
         }
 
-        // Child menu definitions use existing permission codes.
+        // Keep track of the parent and child menu IDs.
+        var menuItemIds = new List<Guid>
+        {
+            inventory.Id
+        };
+
+        // 4. Define the default Inventory child menus.
         var children = new[]
         {
             new
@@ -60,7 +87,6 @@ public static class NavigationSeeder
                 Label = "Items",
                 Route = "/inventory/items",
                 Icon = "package",
-                PermissionCode = "inventory.items.read",
                 SortOrder = 1
             },
             new
@@ -69,7 +95,6 @@ public static class NavigationSeeder
                 Label = "Categories",
                 Route = "/inventory/categories",
                 Icon = "tags",
-                PermissionCode = "inventory.categories.read",
                 SortOrder = 2
             },
             new
@@ -78,7 +103,6 @@ public static class NavigationSeeder
                 Label = "Units of Measurement",
                 Route = "/inventory/units-of-measure",
                 Icon = "ruler",
-                PermissionCode = "inventory.units.read",
                 SortOrder = 3
             },
             new
@@ -87,7 +111,6 @@ public static class NavigationSeeder
                 Label = "Warehouses",
                 Route = "/inventory/warehouses",
                 Icon = "warehouse",
-                PermissionCode = "inventory.warehouses.read",
                 SortOrder = 4
             },
             new
@@ -96,7 +119,6 @@ public static class NavigationSeeder
                 Label = "Storage Locations",
                 Route = "/inventory/storage-locations",
                 Icon = "map-pin",
-                PermissionCode = "inventory.storage-locations.read",
                 SortOrder = 5
             },
             new
@@ -105,7 +127,6 @@ public static class NavigationSeeder
                 Label = "Stock",
                 Route = "/inventory/stock",
                 Icon = "boxes",
-                PermissionCode = "inventory.stock.read",
                 SortOrder = 6
             },
             new
@@ -114,32 +135,22 @@ public static class NavigationSeeder
                 Label = "Stock Movements",
                 Route = "/inventory/stock-movements",
                 Icon = "arrow-left-right",
-                PermissionCode = "inventory.stock.read",
                 SortOrder = 7
             }
         };
 
+        // 5. Create or reuse each child menu.
         foreach (var definition in children)
         {
-            // Reuse the menu if it already exists.
             var existing = await navigationDb.MenuItems
                 .SingleOrDefaultAsync(
-                    m => m.Name == definition.Name,
+                    menu => menu.Name == definition.Name,
                     cancellationToken);
 
             if (existing is not null)
             {
+                menuItemIds.Add(existing.Id);
                 continue;
-            }
-
-            // Do not create a menu with a nonexistent permission.
-            if (!permissions.TryGetValue(
-                    definition.PermissionCode,
-                    out var permissionId))
-            {
-                throw new InvalidOperationException(
-                    $"Permission '{definition.PermissionCode}' " +
-                    "was not found. Run IdentitySeeder first.");
             }
 
             var child = new MenuItem(
@@ -151,11 +162,45 @@ public static class NavigationSeeder
                 sortOrder: definition.SortOrder);
 
             navigationDb.MenuItems.Add(child);
+            menuItemIds.Add(child.Id);
+        }
+
+        // Persist menu items before creating their group assignments.
+        await navigationDb.SaveChangesAsync(cancellationToken);
+
+        // 6. Find existing assignments to avoid duplicates.
+        var existingAssignments = await navigationDb.GroupMenuItems
+            .Where(assignment =>
+                assignment.GroupId == adminGroup.Id &&
+                menuItemIds.Contains(assignment.MenuItemId))
+            .Select(assignment => assignment.MenuItemId)
+            .ToHashSetAsync(cancellationToken);
+
+        // 7. Assign all default Inventory menus to SYSADMIN.
+        var newAssignmentsCount = 0;
+
+        foreach (var menuItemId in menuItemIds)
+        {
+            if (existingAssignments.Contains(menuItemId))
+            {
+                continue;
+            }
+
+            navigationDb.GroupMenuItems.Add(
+                new GroupMenuItem(
+                    adminGroup.Id,
+                    menuItemId));
+
+            newAssignmentsCount++;
         }
 
         await navigationDb.SaveChangesAsync(cancellationToken);
 
         Console.WriteLine(
-            "Navigation defaults ready: Inventory and its child menus.");
+            "Navigation defaults ready: Inventory and its seven child menus.");
+
+        Console.WriteLine(
+            $"Group menu assignments ready. Group: {adminGroup.Code}; " +
+            $"New assignments: {newAssignmentsCount}.");
     }
 }
