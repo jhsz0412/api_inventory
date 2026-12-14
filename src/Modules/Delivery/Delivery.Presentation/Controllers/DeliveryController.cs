@@ -42,6 +42,12 @@ public sealed class DeliveryController : ControllerBase
                 new { id = delivery.Id },
                 delivery);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -94,6 +100,12 @@ public sealed class DeliveryController : ControllerBase
                 id,
                 cancellationToken));
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
+        }
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
@@ -124,6 +136,12 @@ public sealed class DeliveryController : ControllerBase
                 id,
                 dispatchedByEmployeeId,
                 cancellationToken));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (KeyNotFoundException ex)
         {
@@ -189,6 +207,12 @@ public sealed class DeliveryController : ControllerBase
         {
             await _deliveryService.CancelAsync(id, remarks, cancellationToken);
             return NoContent();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = ex.Message });
         }
         catch (KeyNotFoundException ex)
         {

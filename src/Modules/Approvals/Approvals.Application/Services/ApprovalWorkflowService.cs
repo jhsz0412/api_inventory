@@ -263,13 +263,19 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         return Map(workflow);
     }
 
+    /// <summary>
+    /// Authorizes a workflow-management write. The caller must belong to the
+    /// department that owns the workflow. Read visibility is not a management
+    /// scope, so <c>data.global.read</c> never authorizes a write; there is no
+    /// implicit cross-department management scope.
+    /// </summary>
     private async Task EnsureDepartmentAccessAsync(
         Guid departmentId,
         CancellationToken cancellationToken)
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
-        if (!ApprovalVisibility.CanReadDepartment(access, departmentId))
+        if (!ApprovalVisibility.CanManageDepartment(access, departmentId))
             throw new ApprovalAuthorizationException(
                 "You are not authorized to manage approval workflows for this department.");
     }

@@ -1,6 +1,9 @@
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Application.Services;
+using Delivery.Presentation.Controllers;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using BuildingBlocks.Application.Security;
 using Delivery.Infrastructure.Persistence;
 using Delivery.Infrastructure.Persistence.Repositories;
@@ -241,7 +244,8 @@ public class DeliveryDispatchTests
         public static async Task<DeliveryDispatchTestApp> CreateAsync(
             decimal quantityPrepared,
             decimal stockQuantity,
-            bool markReadyForDispatch = true)
+            bool markReadyForDispatch = true,
+            AccessContext? accessContext = null)
         {
             var deliveryOptions =
                 new DbContextOptionsBuilder<DeliveryDbContext>()
@@ -318,11 +322,13 @@ public class DeliveryDispatchTests
                 inventoryService,
                 new ThrowingRequisitionLookup(),
                 new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb),
-                new FakeAccessContextProvider(
-                    Guid.NewGuid(),
-                    Guid.NewGuid(),
-                    null,
-                    []));
+                accessContext is null
+                    ? new FakeAccessContextProvider(
+                        Guid.NewGuid(),
+                        Guid.NewGuid(),
+                        null,
+                        [])
+                    : new FixedAccessContextProvider(accessContext));
 
             return new DeliveryDispatchTestApp(
                 deliveryDb,
@@ -378,6 +384,137 @@ public class DeliveryDispatchTests
         }
     }
 
+    [Fact]
+    public async Task GetByIdAsync_MissingDepartment_DeniesAccess()
+    {
+        // Arrange: an authenticated user without a department has no
+        // department-scoped access and no global read permission.
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            accessContext: CreateAccessContext(departmentId: null));
+
+        // Act
+        var delivery = await app.Service.GetByIdAsync(app.Delivery.Id);
+
+        // Assert
+        Assert.Null(delivery);
+    }
+
+    [Fact]
+    public async Task MarkReadyForDispatchAsync_MissingDepartment_DeniesWithAuthorizationFailure()
+    {
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            accessContext: CreateAccessContext(departmentId: null));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.MarkReadyForDispatchAsync(app.Delivery.Id));
+    }
+
+    [Fact]
+    public async Task CancelAsync_MissingDepartment_DeniesWithAuthorizationFailure()
+    {
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            accessContext: CreateAccessContext(departmentId: null));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.CancelAsync(app.Delivery.Id, "test"));
+    }
+
+    [Fact]
+    public async Task Cancel_DepartmentDenial_ReturnsForbidden()
+    {
+        var controller = new DeliveryController(
+            new DenyingDeliveryService(),
+            new StubDispatchWorkflow());
+
+        var result = await controller.Cancel(
+            Guid.NewGuid(),
+            "test",
+            CancellationToken.None);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
+    }
+
+    private static AccessContext CreateAccessContext(Guid? departmentId)
+    {
+        return new AccessContext(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            departmentId,
+            []);
+    }
+
+    private sealed class DenyingDeliveryService : IDeliveryService
+    {
+        public Task<DeliveryResponse> CreateAsync(
+            CreateDeliveryRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task<DeliveryResponse?> GetByIdAsync(
+            Guid id,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task<IReadOnlyList<DeliveryResponse>> GetAllAsync(
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task<DeliveryResponse> MarkReadyForDispatchAsync(
+            Guid id,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task<DeliveryResponse> DispatchAsync(
+            Guid id,
+            Guid dispatchedByEmployeeId,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task CancelAsync(
+            Guid id,
+            string? remarks = null,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+    }
+
+    private sealed class StubDispatchWorkflow : IDeliveryDispatchWorkflow
+    {
+        public Task<DeliveryResponse> DispatchAsync(
+            Guid deliveryId,
+            Guid dispatchedByEmployeeId,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+
+        public Task<bool> RecoverRequisitionFulfillmentAsync(
+            Guid deliveryId,
+            CancellationToken cancellationToken = default)
+        {
+            throw new UnauthorizedAccessException("Denied.");
+        }
+    }
+
     private sealed class FakeItemUsageLookup : IInventoryItemUsageLookup
     {
         public Task<bool> IsItemOnOpenRequisitionAsync(
@@ -414,6 +551,16 @@ public class DeliveryDispatchTests
                     "Approved",
                     TestDepartmentId,
                     [new RequisitionDeliveryItemSource(Guid.NewGuid(), 5m)]));
+        }
+    }
+
+    private sealed class FixedAccessContextProvider(
+        AccessContext? accessContext) : IAccessContextProvider
+    {
+        public Task<AccessContext?> GetAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(accessContext);
         }
     }
 

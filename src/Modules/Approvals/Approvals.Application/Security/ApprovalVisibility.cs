@@ -65,4 +65,27 @@ internal static class ApprovalVisibility
         return access.DepartmentId is Guid ownDepartmentId &&
             ownDepartmentId == departmentId;
     }
+
+    /// <summary>
+    /// True when the caller may change department-owned configuration, such as
+    /// an approval workflow.
+    /// </summary>
+    /// <remarks>
+    /// Write authorization is deliberately narrower than read visibility.
+    /// <see cref="AccessContext.HasGlobalAccess"/> is not consulted here,
+    /// because cross-department read visibility is not a management scope and
+    /// must never authorize a write. A caller may manage only the department
+    /// they belong to; without an explicit cross-department management scope,
+    /// every other department is denied.
+    /// </remarks>
+    public static bool CanManageDepartment(
+        AccessContext? access,
+        Guid departmentId)
+    {
+        if (access is null)
+            return false;
+
+        return access.DepartmentId is Guid ownDepartmentId &&
+            ownDepartmentId == departmentId;
+    }
 }

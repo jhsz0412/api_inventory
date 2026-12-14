@@ -348,7 +348,7 @@ public class ApprovalWorkflowServiceTests
     }
 
     [Fact]
-    public async Task CreateAsync_GlobalRead_CanCreateForAnyDepartment()
+    public async Task CreateAsync_GlobalReadWithoutManagementScope_DeniesCrossDepartmentCreate()
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();
 
@@ -370,13 +370,122 @@ public class ApprovalWorkflowServiceTests
                     departmentId,
                     AccessPermissions.DataGlobalRead)));
 
-        var result = await service.CreateAsync(
-            CreateRequest(otherDepartmentId, "Other Department Workflow",
-                [(approverId, 1)]),
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.CreateAsync(
+                CreateRequest(otherDepartmentId, "Other Department Workflow",
+                    [(approverId, 1)]),
+                actorId));
+
+        Assert.Equal(0, await context.DepartmentApprovalWorkflows.CountAsync());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_GlobalReadWithoutManagementScope_DeniesCrossDepartmentUpdate()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var otherService = CreateService(context, directory, otherDepartmentId);
+        var otherCreated = await otherService.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Workflow", [(approverId, 1)]),
             actorId);
 
-        Assert.False(result.IsActive);
-        Assert.Equal(otherDepartmentId, result.DepartmentId);
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(
+                    actorId,
+                    departmentId,
+                    AccessPermissions.DataGlobalRead)));
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.UpdateAsync(
+                otherCreated.Id,
+                new UpdateApprovalWorkflowRequest
+                {
+                    Name = "Renamed",
+                    Steps = [Step(approverId, 1)]
+                },
+                actorId));
+    }
+
+    [Fact]
+    public async Task SetStatusAsync_GlobalReadWithoutManagementScope_DeniesCrossDepartmentChange()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var otherService = CreateService(context, directory, otherDepartmentId);
+        var otherCreated = await otherService.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Workflow", [(approverId, 1)]),
+            actorId);
+
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(
+                    actorId,
+                    departmentId,
+                    AccessPermissions.DataGlobalRead)));
+
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.SetStatusAsync(
+                otherCreated.Id,
+                new SetApprovalWorkflowStatusRequest { IsActive = true },
+                actorId));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_GlobalReadWithoutManagementScope_CanStillReadOtherDepartment()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var otherDepartmentId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddDepartment(otherDepartmentId)
+            .AddEmployee(approverId);
+
+        var otherService = CreateService(context, directory, otherDepartmentId);
+        var otherCreated = await otherService.CreateAsync(
+            CreateRequest(otherDepartmentId, "Other Workflow", [(approverId, 1)]),
+            actorId);
+
+        var service = new ApprovalWorkflowService(
+            new ApprovalsRepository(context),
+            directory,
+            new FakeApprovalsAccessContextProvider(
+                ApprovalsTestAccess.Create(
+                    actorId,
+                    departmentId,
+                    AccessPermissions.DataGlobalRead)));
+
+        // Global read still widens visibility across departments.
+        var result = await service.GetByIdAsync(otherCreated.Id);
+
+        Assert.NotNull(result);
+        Assert.Equal(otherDepartmentId, result!.DepartmentId);
     }
 
     [Fact]
