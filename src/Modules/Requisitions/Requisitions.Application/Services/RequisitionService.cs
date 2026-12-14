@@ -745,14 +745,19 @@ public sealed class RequisitionService : IRequisitionService
             .Distinct()
             .ToArray();
 
-        var employeesTask = _organizationDirectory.GetEmployeesAsync(
+        // The employee and department lookups both read the scoped
+        // OrganizationDbContext. A DbContext cannot run two queries at the
+        // same time, so these two lookups must run one after the other.
+        var employees = await _organizationDirectory.GetEmployeesAsync(
             employeeIds,
             cancellationToken);
 
-        var departmentsTask = _organizationDirectory.GetDepartmentsAsync(
+        var departments = await _organizationDirectory.GetDepartmentsAsync(
             departmentIds,
             cancellationToken);
 
+        // Fiscal years and inventory belong to other modules with their own
+        // DbContext instances, so these two lookups can still run together.
         var fiscalYearsTask = _ppmpService.GetFiscalYearsAsync(
             fiscalYearIds,
             cancellationToken);
@@ -762,14 +767,12 @@ public sealed class RequisitionService : IRequisitionService
             cancellationToken);
 
         await Task.WhenAll(
-            employeesTask,
-            departmentsTask,
             fiscalYearsTask,
             inventoryTask);
 
         return new RequisitionLookupContext(
-            await employeesTask,
-            await departmentsTask,
+            employees,
+            departments,
             await fiscalYearsTask,
             approvals,
             await inventoryTask);
