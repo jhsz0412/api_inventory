@@ -20,6 +20,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("inventory-stock")]
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [ProducesResponseType(
         typeof(IReadOnlyCollection<InventoryStockReport>),
         StatusCodes.Status200OK)]
@@ -36,6 +37,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("low-stock")]
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [ProducesResponseType(
         typeof(IReadOnlyCollection<LowStockReport>),
         StatusCodes.Status200OK)]
@@ -50,6 +52,7 @@ public sealed class ReportingController : ControllerBase
         }
 
     [HttpGet("stock-movements")]
+    [Authorize(Policy = "permission:inventory.stock.read")]
     [ProducesResponseType(
     typeof(IReadOnlyCollection<StockMovementReport>),
     StatusCodes.Status200OK)]
@@ -69,6 +72,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("requisitions")]
+    [Authorize(Policy = "permission:requisitions.read")]
     [ProducesResponseType(
     typeof(IReadOnlyCollection<RequisitionReport>),
     StatusCodes.Status200OK)]
@@ -99,6 +103,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("deliveries")]
+    [Authorize(Policy = "permission:deliveries.read")]
     public async Task<IActionResult> GetDeliveryReport(
         [FromQuery] DeliveryReportRequest request,
         CancellationToken cancellationToken)
@@ -146,6 +151,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("inventory-summary")]
+    [Authorize(Policy = "permission:inventory.stock.read")]
     public async Task<IActionResult> GetInventoryOverviewSummary(
     CancellationToken cancellationToken)
     {
@@ -156,6 +162,7 @@ public sealed class ReportingController : ControllerBase
     }
 
     [HttpGet("requisition-summary")]
+    [Authorize(Policy = "permission:requisitions.read")]
     public async Task<IActionResult> GetRequisitionStatusSummary(
     CancellationToken cancellationToken)
     {

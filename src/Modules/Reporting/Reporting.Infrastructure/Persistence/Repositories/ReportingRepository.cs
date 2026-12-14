@@ -166,6 +166,7 @@ public sealed class ReportingRepository : IReportingRepository
     public async Task<IReadOnlyCollection<RequisitionReport>>
     GetRequisitionReportAsync(
         RequisitionReportRequest request,
+        Guid? departmentId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -219,6 +220,14 @@ public sealed class ReportingRepository : IReportingRepository
             query = query.Where(x =>
                 x.Requisition.DepartmentId ==
                 request.DepartmentId.Value);
+        }
+
+        // Department ownership scope resolved by the application layer. This
+        // filter does not depend on anything the caller supplied.
+        if (departmentId.HasValue)
+        {
+            query = query.Where(x =>
+                x.Requisition.DepartmentId == departmentId.Value);
         }
 
         if (request.FiscalYearId.HasValue)
@@ -285,6 +294,7 @@ public sealed class ReportingRepository : IReportingRepository
 
     public async Task<IReadOnlyCollection<DeliveryReport>> GetDeliveryReportAsync(
     DeliveryReportRequest request,
+    Guid? departmentId,
     CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -333,6 +343,23 @@ public sealed class ReportingRepository : IReportingRepository
         {
             query = query.Where(x =>
                 x.delivery.CreatedAtUtc <= request.ToUtc.Value);
+        }
+
+        // A delivery is department-owned through the requisition it was
+        // created from. The department scope is resolved by the application
+        // layer, so the source rows are filtered before any result is built.
+        if (departmentId.HasValue)
+        {
+            var departmentRequisitionIds = await _requisitionsContext
+                .Requisitions
+                .AsNoTracking()
+                .Where(requisition =>
+                    requisition.DepartmentId == departmentId.Value)
+                .Select(requisition => requisition.Id)
+                .ToListAsync(cancellationToken);
+
+            query = query.Where(x =>
+                departmentRequisitionIds.Contains(x.delivery.RequisitionId));
         }
 
         if (!string.IsNullOrWhiteSpace(request.Status))
@@ -697,12 +724,27 @@ public sealed class ReportingRepository : IReportingRepository
             outOfStockItemCount);
     }
 
+    /// <remarks>
+    /// The counts only include the requisitions of the requested department. A
+    /// <paramref name="departmentId"/> of <see langword="null"/> means no
+    /// department restriction, which the application layer grants only to
+    /// callers with cross-department read access.
+    /// </remarks>
     public async Task<IReadOnlyCollection<RequisitionStatusSummary>>
         GetRequisitionStatusSummaryAsync(
+            Guid? departmentId,
             CancellationToken cancellationToken = default)
     {
-        var groupedCounts = await _requisitionsContext.Requisitions
-            .AsNoTracking()
+        var requisitions = _requisitionsContext.Requisitions
+            .AsNoTracking();
+
+        if (departmentId.HasValue)
+        {
+            requisitions = requisitions.Where(requisition =>
+                requisition.DepartmentId == departmentId.Value);
+        }
+
+        var groupedCounts = await requisitions
             .GroupBy(requisition => requisition.Status)
             .Select(group => new
             {
