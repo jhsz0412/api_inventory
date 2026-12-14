@@ -1,5 +1,4 @@
-﻿
-using BuildingBlocks.Application.Security;
+﻿using BuildingBlocks.Application.Security;
 using Identity.Domain.Entities;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Security;
@@ -19,11 +18,13 @@ public static class IdentitySeeder
     [
         AccessPermissions.DataGlobalRead,
 
+        // Identity Management
         "identity.users.manage",
         "identity.roles.manage",
         "identity.users.roles.manage",
         "identity.permissions.manage",
 
+        // Organization Management
         "departments.read",
         "departments.create",
         "departments.update",
@@ -37,11 +38,19 @@ public static class IdentitySeeder
         "employees.read",
         "employees.manage",
 
+        // Navigation Management
+        "navigation.menus.read",
+        "navigation.menus.create",
+        "navigation.menus.update",
+        "navigation.menus.delete",
+
+        // Planning - Fiscal Years
         "planning.fiscal-years.read",
         "planning.fiscal-years.create",
         "planning.fiscal-years.update",
         "planning.fiscal-years.delete",
 
+        // Planning - PPMP
         "planning.ppmp.read",
         "planning.ppmp.create",
         "planning.ppmp.update",
@@ -51,6 +60,7 @@ public static class IdentitySeeder
         "planning.ppmp.reject",
         "planning.ppmp.utilization.read",
 
+        // Requisitions
         "requisitions.create",
         "requisitions.read",
         "requisitions.update",
@@ -66,41 +76,55 @@ public static class IdentitySeeder
         "requisitions.corrections.create",
         "requisitions.corrections.read",
 
+        // Approvals
         "approvals.workflows.read",
         "approvals.workflows.manage",
         "approvals.inbox.read",
 
+        // Inventory - Categories
         "inventory.categories.read",
         "inventory.categories.create",
         "inventory.categories.update",
         "inventory.categories.delete",
+
+        // Inventory - Items
         "inventory.items.read",
         "inventory.items.create",
         "inventory.items.update",
         "inventory.items.delete",
         "inventory.items.restore",
         "inventory.items.delete-permanent",
+
+        // Inventory - Stock
         "inventory.stock.read",
         "inventory.stock.receive",
         "inventory.stock.issue",
         "inventory.stock.adjust",
         "inventory.stock-card.read",
+
+        // Inventory - Storage Locations
         "inventory.storage-locations.create",
         "inventory.storage-locations.read",
         "inventory.storage-locations.update",
         "inventory.storage-locations.manage",
         "inventory.storage-locations.delete",
+
+        // Inventory - Units
         "inventory.units.read",
         "inventory.units.create",
         "inventory.units.update",
         "inventory.units.delete",
+
+        // Inventory - Warehouses
         "inventory.warehouses.create",
         "inventory.warehouses.read",
         "inventory.warehouses.update",
         "inventory.warehouses.delete",
 
+        // Reporting
         "reports.rsmi.read",
 
+        // Delivery
         "deliveries.read",
         "deliveries.create",
         "deliveries.update",
@@ -114,7 +138,7 @@ public static class IdentitySeeder
         OrganizationDbContext organizationDb,
         CancellationToken cancellationToken = default)
     {
-        // Find the organization employee created by OrganizationSeeder.
+        // 1. Find the System Administrator employee.
         var employee = await organizationDb.Employees
             .SingleOrDefaultAsync(
                 x => x.EmployeeNumber == "ADMIN-001",
@@ -127,7 +151,7 @@ public static class IdentitySeeder
                 "Run OrganizationSeeder before IdentitySeeder.");
         }
 
-        // Create or reuse permissions.
+        // 2. Create or reuse all seeded permissions.
         var existingPermissions = await identityDb.Permissions
             .ToDictionaryAsync(
                 x => x.Code,
@@ -141,7 +165,8 @@ public static class IdentitySeeder
             }
 
             var name = CultureInfo.InvariantCulture.TextInfo
-                .ToTitleCase(code.Replace('.', ' ').Replace('-', ' '));
+                .ToTitleCase(
+                    code.Replace('.', ' ').Replace('-', ' '));
 
             var permission = new Permission
             {
@@ -156,7 +181,7 @@ public static class IdentitySeeder
 
         await identityDb.SaveChangesAsync(cancellationToken);
 
-        // Create or reuse the System Administrator role.
+        // 3. Create or reuse the System Administrator role.
         var role = await identityDb.Roles
             .SingleOrDefaultAsync(
                 x => x.Name == AdminRoleName,
@@ -174,7 +199,7 @@ public static class IdentitySeeder
             await identityDb.SaveChangesAsync(cancellationToken);
         }
 
-        // Assign every seeded permission to the Administrator role.
+        // 4. Assign every seeded permission to the System Administrator role.
         var assignedPermissionIds = await identityDb.RolePermissions
             .Where(x => x.RoleId == role.Id)
             .Select(x => x.PermissionId)
@@ -196,7 +221,7 @@ public static class IdentitySeeder
 
         await identityDb.SaveChangesAsync(cancellationToken);
 
-        // Create or reuse the Administrator account.
+        // 5. Create or reuse the System Administrator account.
         var user = await identityDb.Users
             .SingleOrDefaultAsync(
                 x => x.UserName == AdminUserName,
@@ -251,13 +276,13 @@ public static class IdentitySeeder
                 "employee. No account changes were made.");
         }
 
-        // Assign the role to the Administrator user.
-        var alreadyAssigned = await identityDb.UserRoles
+        // 6. Assign the System Administrator role to the Administrator account.
+        var adminRoleAssigned = await identityDb.UserRoles
             .AnyAsync(
                 x => x.UserId == user.Id && x.RoleId == role.Id,
                 cancellationToken);
 
-        if (!alreadyAssigned)
+        if (!adminRoleAssigned)
         {
             identityDb.UserRoles.Add(new UserRole
             {
@@ -271,8 +296,7 @@ public static class IdentitySeeder
         Console.WriteLine(
             $"Identity defaults ready. User: {user.UserName}; Role: {role.Name}");
 
-
-        // Create or reuse the separate Requisition Approver account.
+        // 7. Find the Requisition Approver employee.
         var approverEmployee = await organizationDb.Employees
             .SingleOrDefaultAsync(
                 x => x.EmployeeNumber == "APPROVER-001",
@@ -286,10 +310,10 @@ public static class IdentitySeeder
         }
 
         const string approverUserName = "RequisitionApprover";
-        const string approverEmail =
-            "requisition.approver@inventory.local";
+        const string approverEmail = "requisition.approver@inventory.local";
         const string approverRoleName = "Requisition Approver";
 
+        // 8. Create or reuse the Requisition Approver role.
         var approverRole = await identityDb.Roles
             .SingleOrDefaultAsync(
                 x => x.Name == approverRoleName,
@@ -308,7 +332,8 @@ public static class IdentitySeeder
             await identityDb.SaveChangesAsync(cancellationToken);
         }
 
-        // Ensure the required permissions are assigned to this role.
+        // 9. Assign only the intended seeded permissions to the
+        //    Requisition Approver role.
         var approverPermissionCodes = new[]
         {
             "requisitions.read",
@@ -320,7 +345,8 @@ public static class IdentitySeeder
         foreach (var code in approverPermissionCodes)
         {
             if (!existingPermissions.TryGetValue(
-                    code, out var permission))
+                    code,
+                    out var permission))
             {
                 throw new InvalidOperationException(
                     $"Required permission '{code}' was not seeded.");
@@ -344,6 +370,7 @@ public static class IdentitySeeder
 
         await identityDb.SaveChangesAsync(cancellationToken);
 
+        // 10. Create or reuse the Requisition Approver account.
         var approverUser = await identityDb.Users
             .SingleOrDefaultAsync(
                 x => x.UserName == approverUserName,
@@ -398,6 +425,7 @@ public static class IdentitySeeder
                 "employee. No account relinking was performed.");
         }
 
+        // 11. Assign the Requisition Approver role to the approver account.
         var approverRoleAssigned = await identityDb.UserRoles
             .AnyAsync(
                 x => x.UserId == approverUser.Id &&
@@ -418,7 +446,5 @@ public static class IdentitySeeder
         Console.WriteLine(
             $"Approver account ready: {approverUser.UserName}; " +
             $"Role: {approverRole.Name}");
-
     }
 }
-

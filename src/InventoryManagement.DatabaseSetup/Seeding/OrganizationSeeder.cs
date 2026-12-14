@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Organization.Domain.Entities;
 using Organization.Infrastructure.Persistence;
 
@@ -27,7 +26,7 @@ public static class OrganizationSeeder
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        // 2. Create or reuse the Administrator position.
+        // 2. Create or reuse the System Administrator position.
         var position = await db.Positions
             .SingleOrDefaultAsync(
                 x => x.Code == "SYSADMIN",
@@ -43,7 +42,7 @@ public static class OrganizationSeeder
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        // 3. Create or reuse the Administrator employee.
+        // 3. Create or reuse the System Administrator employee.
         var employee = await db.Employees
             .SingleOrDefaultAsync(
                 x => x.EmployeeNumber == "ADMIN-001",
@@ -63,11 +62,44 @@ public static class OrganizationSeeder
             await db.SaveChangesAsync(cancellationToken);
         }
 
+        // 4. Create or reuse the dedicated System Administrators group.
+        var adminGroup = await db.Groups
+            .SingleOrDefaultAsync(
+                x => x.Code == "SYSADMIN",
+                cancellationToken);
+
+        if (adminGroup is null)
+        {
+            adminGroup = new Group(
+                "SYSADMIN",
+                "System Administrators");
+
+            db.Groups.Add(adminGroup);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // 5. Ensure the System Administrator employee belongs
+        //    to the dedicated System Administrators group.
+        var adminMembership = await db.GroupMembers
+            .SingleOrDefaultAsync(
+                x => x.GroupId == adminGroup.Id
+                    && x.EmployeeId == employee.Id,
+                cancellationToken);
+
+        if (adminMembership is null)
+        {
+            adminMembership = new GroupMember(
+                adminGroup.Id,
+                employee.Id);
+
+            db.GroupMembers.Add(adminMembership);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
         Console.WriteLine(
-            $"Organization defaults ready. Employee: {employee.EmployeeNumber}");
+            $"System Administrator ready. Employee: {employee.EmployeeNumber}, Group: {adminGroup.Code}");
 
-
-        // 4. Create or reuse the Requisition Approver position.
+        // 6. Create or reuse the Requisition Approver position.
         var approverPosition = await db.Positions
             .SingleOrDefaultAsync(
                 x => x.Code == "REQ-APPROVER",
@@ -83,7 +115,7 @@ public static class OrganizationSeeder
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        // 5. Create or reuse the Requisition Approver employee.
+        // 7. Create or reuse the Requisition Approver employee.
         var approverEmployee = await db.Employees
             .SingleOrDefaultAsync(
                 x => x.EmployeeNumber == "APPROVER-001",
@@ -105,6 +137,5 @@ public static class OrganizationSeeder
 
         Console.WriteLine(
             $"Default approver employee ready: {approverEmployee.EmployeeNumber}");
-
     }
 }
