@@ -82,6 +82,7 @@ public sealed class ApprovalInboxService : IApprovalInboxService
                 DepartmentName = name,
                 RequestedByEmployeeId =
                     requisition?.RequestedByEmployeeId ?? Guid.Empty,
+                RequestedByEmployeeName = requisition?.RequestedByEmployeeName,
                 RequisitionRequestedAtUtc =
                     requisition?.RequestedAtUtc ?? step.StartedAtUtc,
                 ApprovalStartedAtUtc = step.StartedAtUtc,

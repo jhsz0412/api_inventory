@@ -26,6 +26,7 @@ public sealed class ApprovalRequisitionLookup(
                 requisition.DepartmentId,
                 requisition.RequestedByEmployeeId,
                 requisition.RequestedAtUtc,
-                requisition.Status);
+                requisition.Status,
+                requisition.RequestedBy?.FullName);
     }
 }

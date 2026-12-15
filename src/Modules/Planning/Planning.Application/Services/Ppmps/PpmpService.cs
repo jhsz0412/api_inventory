@@ -11,6 +11,7 @@ public sealed class PpmpService(
     IFiscalYearRepository fiscalYearRepository,
     IPlanningDepartmentLookup departmentLookup,
     IPlanningInventoryLookup inventoryLookup,
+    IPlanningEmployeeLookup employeeLookup,
     IPpmpUsageProvider usageProvider,
     IAccessContextProvider accessContextProvider) : IPpmpService
 {
@@ -345,6 +346,10 @@ public sealed class PpmpService(
 
         EnsureEditable(ppmp);
 
+        var existingItem = ppmp.GetItem(ppmpItemId);
+        var inventoryItem = await inventoryLookup.GetByIdAsync(
+            existingItem.InventoryItemId, cancellationToken);
+
         ppmp.ReplaceItemAmounts(
             ppmpItemId,
             request.PlannedQuantity,
@@ -355,7 +360,7 @@ public sealed class PpmpService(
             ppmp.Status.ToString(),
             ppmp.Status.ToString(),
             actorEmployeeId,
-            ppmpItemId.ToString());
+            inventoryItem?.ItemCode ?? "PPMP item");
 
         await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
@@ -374,6 +379,10 @@ public sealed class PpmpService(
 
         EnsureEditable(ppmp);
 
+        var existingItem = ppmp.GetItem(ppmpItemId);
+        var inventoryItem = await inventoryLookup.GetByIdAsync(
+            existingItem.InventoryItemId, cancellationToken);
+
         ppmp.RemoveItem(ppmpItemId);
 
         var history = ppmp.AddHistory(
@@ -381,7 +390,7 @@ public sealed class PpmpService(
             ppmp.Status.ToString(),
             ppmp.Status.ToString(),
             actorEmployeeId,
-            ppmpItemId.ToString());
+            inventoryItem?.ItemCode ?? "PPMP item");
 
         await repository.AddHistoryAsync(history, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
@@ -537,6 +546,13 @@ public sealed class PpmpService(
             ppmp.Items.Select(item => item.InventoryItemId).ToArray(),
             cancellationToken);
 
+        var actorEmployees = await employeeLookup.GetByIdsAsync(
+            ppmp.ApprovalHistory
+                .Where(entry => entry.ActorEmployeeId.HasValue)
+                .Select(entry => entry.ActorEmployeeId!.Value)
+                .ToArray(),
+            cancellationToken);
+
         var items = ppmp.Items
             .OrderBy(item => item.CreatedAtUtc)
             .Select(item =>
@@ -568,6 +584,9 @@ public sealed class PpmpService(
                 x.Id,
                 x.Action.ToString(),
                 x.ActorEmployeeId,
+                x.ActorEmployeeId is Guid actorId
+                    ? actorEmployees.GetValueOrDefault(actorId)?.DisplayName
+                    : null,
                 x.PreviousStatus,
                 x.NewStatus,
                 x.Comments,

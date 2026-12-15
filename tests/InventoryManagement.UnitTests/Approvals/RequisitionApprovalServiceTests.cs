@@ -258,6 +258,7 @@ public class RequisitionApprovalServiceTests
     {
         return new RequisitionApprovalService(
             repository,
+            new FakeOrganizationDirectory(),
             new FakeApprovalsAccessContextProvider(null));
     }
 

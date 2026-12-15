@@ -16,6 +16,12 @@ public sealed class ApprovalAuditLogResponse
 
     public Guid ActorEmployeeId { get; init; }
 
+    /// <summary>
+    /// Display name of the actor, resolved through the Organization module.
+    /// Null when the employee can no longer be found.
+    /// </summary>
+    public string? ActorEmployeeName { get; init; }
+
     public ApprovalAuditAction Action { get; init; }
 
     public int? SequenceOrder { get; init; }

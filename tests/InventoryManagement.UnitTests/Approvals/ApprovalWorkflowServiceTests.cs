@@ -285,7 +285,13 @@ public class ApprovalWorkflowServiceTests
             Guid.NewGuid());
 
         directory.Employees[approverId] =
-            new ApprovalEmployeeInfo(approverId, false);
+            new ApprovalEmployeeInfo(
+                approverId,
+                "EMP-0001",
+                "Inactive",
+                null,
+                "Approver",
+                false);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.SetStatusAsync(

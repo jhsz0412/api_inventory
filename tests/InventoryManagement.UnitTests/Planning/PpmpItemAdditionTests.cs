@@ -289,6 +289,7 @@ public class PpmpItemAdditionTests
                 new FakeInventoryLookup(
                     inventoryItemId,
                     otherInventoryItemId),
+                new FakeEmployeeLookup(),
                 new FakeUsageProvider(),
                 new FakeAccessContextProvider(accessContext));
 
@@ -385,6 +386,20 @@ public class PpmpItemAdditionTests
                 "PCS",
                 "Pieces",
                 true);
+        }
+    }
+
+    private sealed class FakeEmployeeLookup : IPlanningEmployeeLookup
+    {
+        public Task<IReadOnlyDictionary<Guid, PlanningEmployeeInfo>>
+            GetByIdsAsync(
+                IReadOnlyCollection<Guid> employeeIds,
+                CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<Guid, PlanningEmployeeInfo> result =
+                new Dictionary<Guid, PlanningEmployeeInfo>();
+
+            return Task.FromResult(result);
         }
     }
 

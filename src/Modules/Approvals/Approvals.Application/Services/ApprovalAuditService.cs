@@ -1,4 +1,5 @@
-﻿using Approvals.Application.DTOs.Audit;
+﻿using Approvals.Application.Contracts;
+using Approvals.Application.DTOs.Audit;
 using Approvals.Application.Interfaces;
 using Approvals.Application.Security;
 using Approvals.Domain.Entities;
@@ -14,13 +15,16 @@ namespace Approvals.Application.Services;
 public sealed class ApprovalAuditService : IApprovalAuditService
 {
     private readonly IApprovalsRepository _repository;
+    private readonly IApprovalOrganizationDirectory _organizationDirectory;
     private readonly IAccessContextProvider _accessContextProvider;
 
     public ApprovalAuditService(
         IApprovalsRepository repository,
+        IApprovalOrganizationDirectory organizationDirectory,
         IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
+        _organizationDirectory = organizationDirectory;
         _accessContextProvider = accessContextProvider;
     }
 
@@ -48,7 +52,7 @@ public sealed class ApprovalAuditService : IApprovalAuditService
         var logs = await _repository.GetAuditLogsByRequisitionIdAsync(
             requisitionId, cancellationToken);
 
-        return logs.Select(Map).ToList();
+        return await MapAsync(logs, cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<ApprovalAuditLogResponse>>
@@ -76,10 +80,41 @@ public sealed class ApprovalAuditService : IApprovalAuditService
         var logs = await _repository.GetAuditLogsByWorkflowIdAsync(
             workflowId, cancellationToken);
 
-        return logs.Select(Map).ToList();
+        return await MapAsync(logs, cancellationToken);
     }
 
-    private static ApprovalAuditLogResponse Map(ApprovalAuditLog log)
+    /// <summary>
+    /// Resolves every actor name in one batch so the audit response never
+    /// shows a raw employee id and never issues one lookup per entry.
+    /// </summary>
+    private async Task<IReadOnlyCollection<ApprovalAuditLogResponse>> MapAsync(
+        IReadOnlyCollection<ApprovalAuditLog> logs,
+        CancellationToken cancellationToken)
+    {
+        if (logs.Count == 0)
+            return [];
+
+        var actorIds = logs
+            .Select(log => log.ActorEmployeeId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            actorIds, cancellationToken);
+
+        var actorNames = employees.ToDictionary(
+            entry => entry.Key,
+            entry => entry.Value.DisplayName);
+
+        return logs
+            .Select(log => Map(log, actorNames))
+            .ToList();
+    }
+
+    private static ApprovalAuditLogResponse Map(
+        ApprovalAuditLog log,
+        IReadOnlyDictionary<Guid, string> actorNames)
     {
         return new ApprovalAuditLogResponse
         {
@@ -89,6 +124,7 @@ public sealed class ApprovalAuditService : IApprovalAuditService
             DepartmentId = log.DepartmentId,
             DepartmentApprovalWorkflowId = log.DepartmentApprovalWorkflowId,
             ActorEmployeeId = log.ActorEmployeeId,
+            ActorEmployeeName = actorNames.GetValueOrDefault(log.ActorEmployeeId),
             Action = log.Action,
             SequenceOrder = log.SequenceOrder,
             PreviousStatus = log.PreviousStatus,

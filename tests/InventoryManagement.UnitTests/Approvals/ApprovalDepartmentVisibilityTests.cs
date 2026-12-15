@@ -580,6 +580,7 @@ public class ApprovalDepartmentVisibilityTests
     {
         return new RequisitionApprovalService(
             new ApprovalsRepository(context),
+            new FakeOrganizationDirectory(),
             new FakeApprovalsAccessContextProvider(accessContext));
     }
 
@@ -589,6 +590,7 @@ public class ApprovalDepartmentVisibilityTests
     {
         return new ApprovalAuditService(
             new ApprovalsRepository(context),
+            new FakeOrganizationDirectory(),
             new FakeApprovalsAccessContextProvider(accessContext));
     }
 

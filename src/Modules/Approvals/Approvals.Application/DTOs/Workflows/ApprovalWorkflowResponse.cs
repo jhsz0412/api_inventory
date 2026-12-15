@@ -23,5 +23,11 @@ public sealed class ApprovalWorkflowStepResponse
 
     public Guid ApproverEmployeeId { get; init; }
 
+    /// <summary>
+    /// Display name of the assigned approver, resolved through the
+    /// Organization module. Null when the employee no longer exists.
+    /// </summary>
+    public string? ApproverEmployeeName { get; init; }
+
     public int SequenceOrder { get; init; }
 }

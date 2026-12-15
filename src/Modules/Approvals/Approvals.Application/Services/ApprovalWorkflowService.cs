@@ -68,7 +68,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(workflow);
+        return await MapAsync(workflow, cancellationToken);
     }
 
     public async Task<ApprovalWorkflowResponse?> GetByIdAsync(
@@ -86,7 +86,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         // Workflow steps name the assigned approvers of a department, so the
         // configuration is department-owned data.
         return ApprovalVisibility.CanReadDepartment(access, workflow.DepartmentId)
-            ? Map(workflow)
+            ? await MapAsync(workflow, cancellationToken)
             : null;
     }
 
@@ -103,7 +103,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflows = await _repository.GetWorkflowsByDepartmentAsync(
             departmentId, cancellationToken);
 
-        return workflows.Select(Map).ToList();
+        return await MapAsync(workflows, cancellationToken);
     }
 
     /// <summary>
@@ -121,7 +121,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflows = await _repository.GetWorkflowsByDepartmentAsync(
             departmentId, cancellationToken);
 
-        return workflows.Select(Map).ToList();
+        return await MapAsync(workflows, cancellationToken);
     }
 
     public async Task<ApprovalWorkflowResponse> UpdateAsync(
@@ -176,7 +176,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(workflow);
+        return await MapAsync(workflow, cancellationToken);
     }
 
     public async Task<ApprovalWorkflowResponse> SetStatusAsync(
@@ -197,7 +197,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         // Nothing to do when the requested state is already in effect.
         if (workflow.IsActive == request.IsActive)
-            return Map(workflow);
+            return await MapAsync(workflow, cancellationToken);
 
         if (request.IsActive)
         {
@@ -260,7 +260,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(workflow);
+        return await MapAsync(workflow, cancellationToken);
     }
 
     /// <summary>
@@ -372,8 +372,58 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
             throw new ArgumentException("Actor employee ID is required.");
     }
 
+    /// <summary>
+    /// Resolves the assigned approver names in one batch so a workflow
+    /// response never exposes a raw employee id. Names are optional data: a
+    /// removed employee renders as an empty cell instead of failing the read.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, string>> ResolveApproverNamesAsync(
+        IEnumerable<DepartmentApprovalWorkflow> workflows,
+        CancellationToken cancellationToken)
+    {
+        var approverIds = workflows
+            .SelectMany(workflow =>
+                workflow.Steps.Select(step => step.ApproverEmployeeId))
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
+        if (approverIds.Length == 0)
+            return new Dictionary<Guid, string>();
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            approverIds, cancellationToken);
+
+        return employees.ToDictionary(
+            entry => entry.Key,
+            entry => entry.Value.DisplayName);
+    }
+
+    private async Task<ApprovalWorkflowResponse> MapAsync(
+        DepartmentApprovalWorkflow workflow,
+        CancellationToken cancellationToken)
+    {
+        var approverNames = await ResolveApproverNamesAsync(
+            [workflow], cancellationToken);
+
+        return Map(workflow, approverNames);
+    }
+
+    private async Task<IReadOnlyCollection<ApprovalWorkflowResponse>> MapAsync(
+        IReadOnlyCollection<DepartmentApprovalWorkflow> workflows,
+        CancellationToken cancellationToken)
+    {
+        var approverNames = await ResolveApproverNamesAsync(
+            workflows, cancellationToken);
+
+        return workflows
+            .Select(workflow => Map(workflow, approverNames))
+            .ToList();
+    }
+
     private static ApprovalWorkflowResponse Map(
-        DepartmentApprovalWorkflow workflow)
+        DepartmentApprovalWorkflow workflow,
+        IReadOnlyDictionary<Guid, string> approverNames)
     {
         return new ApprovalWorkflowResponse
         {
@@ -389,6 +439,8 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
                 {
                     Id = x.Id,
                     ApproverEmployeeId = x.ApproverEmployeeId,
+                    ApproverEmployeeName =
+                        approverNames.GetValueOrDefault(x.ApproverEmployeeId),
                     SequenceOrder = x.SequenceOrder
                 }).ToList()
         };

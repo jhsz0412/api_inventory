@@ -238,6 +238,10 @@ builder.Services.AddScoped<
     PlanningInventoryLookup>();
 
 builder.Services.AddScoped<
+    Planning.Application.Contracts.IPlanningEmployeeLookup,
+    PlanningEmployeeLookup>();
+
+builder.Services.AddScoped<
     Planning.Application.Contracts.IPpmpUsageProvider,
     PpmpUsageProvider>();
 

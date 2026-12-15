@@ -1,4 +1,5 @@
-﻿using Approvals.Application.DTOs.Approvals;
+﻿using Approvals.Application.Contracts;
+using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
 using Approvals.Application.Security;
 using Approvals.Domain.Entities;
@@ -11,13 +12,16 @@ public sealed class RequisitionApprovalService
     : IRequisitionApprovalService
 {
     private readonly IApprovalsRepository _repository;
+    private readonly IApprovalOrganizationDirectory _organizationDirectory;
     private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionApprovalService(
         IApprovalsRepository repository,
+        IApprovalOrganizationDirectory organizationDirectory,
         IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
+        _organizationDirectory = organizationDirectory;
         _accessContextProvider = accessContextProvider;
     }
 
@@ -36,7 +40,7 @@ public sealed class RequisitionApprovalService
         // the requisition was saved as Submitted but the approval insert failed)
         // must return the existing process instead of creating a second one.
         if (existing is not null)
-            return Map(existing);
+            return await MapAsync(existing, cancellationToken);
 
         var workflow = await _repository.GetActiveWorkflowByDepartmentAsync(
             departmentId, cancellationToken);
@@ -67,7 +71,7 @@ public sealed class RequisitionApprovalService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(approval);
+        return await MapAsync(approval, cancellationToken);
     }
 
     /// <summary>
@@ -90,7 +94,7 @@ public sealed class RequisitionApprovalService
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
         return ApprovalVisibility.CanReadApproval(access, approval)
-            ? Map(approval)
+            ? await MapAsync(approval, cancellationToken)
             : null;
     }
 
@@ -106,7 +110,9 @@ public sealed class RequisitionApprovalService
         var approval = await _repository.GetApprovalByRequisitionIdAsync(
             requisitionId, cancellationToken);
 
-        return approval is null ? null : Map(approval);
+        return approval is null
+            ? null
+            : await MapAsync(approval, cancellationToken);
     }
 
     /// <summary>
@@ -123,9 +129,27 @@ public sealed class RequisitionApprovalService
         var approvals = await _repository.GetApprovalsByRequisitionIdsAsync(
             requisitionIds, cancellationToken);
 
+        if (approvals.Count == 0)
+            return new Dictionary<Guid, RequisitionApprovalResponse>();
+
+        // One lookup for the whole page instead of one per approval.
+        var approverIds = approvals
+            .SelectMany(approval =>
+                approval.Steps.Select(step => step.ApproverEmployeeId))
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            approverIds, cancellationToken);
+
+        var approverNames = employees.ToDictionary(
+            entry => entry.Key,
+            entry => entry.Value.DisplayName);
+
         return approvals.ToDictionary(
             approval => approval.RequisitionId,
-            Map);
+            approval => Map(approval, approverNames));
     }
 
     public async Task<bool> IsAssignedApproverAsync(
@@ -192,7 +216,7 @@ public sealed class RequisitionApprovalService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(approval);
+        return await MapAsync(approval, cancellationToken);
     }
 
     public async Task<RequisitionApprovalResponse> RejectAsync(
@@ -236,7 +260,7 @@ public sealed class RequisitionApprovalService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return Map(approval);
+        return await MapAsync(approval, cancellationToken);
     }
 
     private async Task<RequisitionApproval> GetRequiredApprovalAsync(
@@ -255,8 +279,34 @@ public sealed class RequisitionApprovalService
             throw new ArgumentException("Required IDs cannot be empty.");
     }
 
+    /// <summary>
+    /// Resolves the approver names for one approval before mapping it, so the
+    /// response never exposes a raw employee id. Names are optional data: a
+    /// removed employee renders as an empty cell rather than failing the read.
+    /// </summary>
+    private async Task<RequisitionApprovalResponse> MapAsync(
+        RequisitionApproval approval,
+        CancellationToken cancellationToken)
+    {
+        var approverIds = approval.Steps
+            .Select(step => step.ApproverEmployeeId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            approverIds, cancellationToken);
+
+        var approverNames = employees.ToDictionary(
+            entry => entry.Key,
+            entry => entry.Value.DisplayName);
+
+        return Map(approval, approverNames);
+    }
+
     private static RequisitionApprovalResponse Map(
-        RequisitionApproval approval)
+        RequisitionApproval approval,
+        IReadOnlyDictionary<Guid, string> approverNames)
     {
         var currentApprover = !approval.IsCompleted && !approval.IsRejected
             ? approval.Steps
@@ -276,12 +326,17 @@ public sealed class RequisitionApprovalService
             StartedAtUtc = approval.StartedAtUtc,
             CompletedAtUtc = approval.CompletedAtUtc,
             CurrentApproverEmployeeId = currentApprover,
+            CurrentApproverEmployeeName = currentApprover is Guid currentApproverId
+                ? approverNames.GetValueOrDefault(currentApproverId)
+                : null,
             Steps = approval.Steps
                 .OrderBy(x => x.SequenceOrder)
                 .Select(x => new RequisitionApprovalStepResponse
                 {
                     Id = x.Id,
                     ApproverEmployeeId = x.ApproverEmployeeId,
+                    ApproverEmployeeName =
+                        approverNames.GetValueOrDefault(x.ApproverEmployeeId),
                     SequenceOrder = x.SequenceOrder,
                     Status = x.Status,
                     ActedAtUtc = x.ActedAtUtc,

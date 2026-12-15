@@ -50,6 +50,12 @@ public sealed class PendingApprovalResponse
 
     public Guid RequestedByEmployeeId { get; init; }
 
+    /// <summary>
+    /// Display name of the employee who requested the requisition. Null when
+    /// the employee record can no longer be resolved.
+    /// </summary>
+    public string? RequestedByEmployeeName { get; init; }
+
     public DateTime RequisitionRequestedAtUtc { get; init; }
 
     public DateTime ApprovalStartedAtUtc { get; init; }

@@ -35,6 +35,7 @@ public sealed record PpmpApprovalHistoryResponse(
     Guid Id,
     string Action,
     Guid? ActorEmployeeId,
+    string? ActorEmployeeName,
     string? PreviousStatus,
     string? NewStatus,
     string? Comments,

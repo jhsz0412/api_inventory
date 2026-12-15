@@ -20,6 +20,11 @@ public sealed class RequisitionApprovalResponse
 
     public Guid? CurrentApproverEmployeeId { get; init; }
 
+    /// <summary>
+    /// Display name of the current approver. Null when nobody is waiting.
+    /// </summary>
+    public string? CurrentApproverEmployeeName { get; init; }
+
     public List<RequisitionApprovalStepResponse> Steps { get; init; } = [];
 }
 
@@ -28,6 +33,12 @@ public sealed class RequisitionApprovalStepResponse
     public Guid Id { get; init; }
 
     public Guid ApproverEmployeeId { get; init; }
+
+    /// <summary>
+    /// Display name of the assigned approver, resolved through the
+    /// Organization module. Null when the employee no longer exists.
+    /// </summary>
+    public string? ApproverEmployeeName { get; init; }
 
     public int SequenceOrder { get; init; }
 

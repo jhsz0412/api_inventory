@@ -62,9 +62,20 @@ internal sealed class FakeOrganizationDirectory : IApprovalOrganizationDirectory
 
     public FakeOrganizationDirectory AddEmployee(
         Guid id,
-        bool isActive = true)
+        bool isActive = true,
+        string firstName = "Test",
+        string? middleName = null,
+        string lastName = "Approver",
+        string employeeNumber = "EMP-0001")
     {
-        Employees[id] = new ApprovalEmployeeInfo(id, isActive);
+        Employees[id] = new ApprovalEmployeeInfo(
+            id,
+            employeeNumber,
+            firstName,
+            middleName,
+            lastName,
+            isActive);
+
         return this;
     }
 
@@ -76,6 +87,19 @@ internal sealed class FakeOrganizationDirectory : IApprovalOrganizationDirectory
             Employees.TryGetValue(employeeId, out var employee)
                 ? employee
                 : null);
+    }
+
+    public Task<IReadOnlyDictionary<Guid, ApprovalEmployeeInfo>>
+        GetEmployeesAsync(
+            IReadOnlyCollection<Guid> employeeIds,
+            CancellationToken cancellationToken = default)
+    {
+        IReadOnlyDictionary<Guid, ApprovalEmployeeInfo> found = employeeIds
+            .Where(Employees.ContainsKey)
+            .Distinct()
+            .ToDictionary(id => id, id => Employees[id]);
+
+        return Task.FromResult(found);
     }
 
     public Task<ApprovalDepartmentInfo?> GetDepartmentAsync(

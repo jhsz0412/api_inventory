@@ -649,6 +649,7 @@ public class PpmpDepartmentVisibilityTests
                 new FakeDepartmentLookup(
                     [OwnDepartmentId, OtherDepartmentId]),
                 new FakeInventoryLookup(InventoryItemId),
+                new FakeEmployeeLookup(),
                 new FakeUsageProvider(),
                 new FakeAccessContextProvider(accessContext));
         }
@@ -749,6 +750,20 @@ public class PpmpDepartmentVisibilityTests
                         [_item.Id] = _item
                     }
                     : new Dictionary<Guid, PlanningInventoryItemInfo>();
+
+            return Task.FromResult(result);
+        }
+    }
+
+    private sealed class FakeEmployeeLookup : IPlanningEmployeeLookup
+    {
+        public Task<IReadOnlyDictionary<Guid, PlanningEmployeeInfo>>
+            GetByIdsAsync(
+                IReadOnlyCollection<Guid> employeeIds,
+                CancellationToken cancellationToken = default)
+        {
+            IReadOnlyDictionary<Guid, PlanningEmployeeInfo> result =
+                new Dictionary<Guid, PlanningEmployeeInfo>();
 
             return Task.FromResult(result);
         }
