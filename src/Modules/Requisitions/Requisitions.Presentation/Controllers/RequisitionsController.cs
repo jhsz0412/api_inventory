@@ -377,6 +377,7 @@ public sealed class RequisitionsController : ControllerBase
 
             return CreatedAtAction(
                 nameof(IssuancesController.GetById),
+                "Issuances",
                 new { issuanceId = issuance.Id },
                 issuance);
         }
