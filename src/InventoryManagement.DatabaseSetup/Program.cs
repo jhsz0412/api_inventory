@@ -75,15 +75,21 @@ await using var serviceProvider = services.BuildServiceProvider();
 
 await using var scope = serviceProvider.CreateAsyncScope();
 
-// Organization is migrated before Identity so the Employees table exists
-// before the Identity migration that links Users.EmployeeId to it.
+// Migration order matters because some migrations add database-level
+// foreign keys that span modules:
+// - Identity and Requisitions both reference Organization.Employees.
+// - Requisitions references Inventory.InventoryItems and
+//   Inventory.StorageLocations.
+// Therefore Organization runs first, and Inventory must run before
+// Requisitions so those Inventory tables exist when Requisitions adds its
+// cross-module foreign keys.
 var contexts = new DbContext[]
 {
     scope.ServiceProvider.GetRequiredService<OrganizationDbContext>(),
     scope.ServiceProvider.GetRequiredService<IdentityDbContext>(),
     scope.ServiceProvider.GetRequiredService<PlanningDbContext>(),
-    scope.ServiceProvider.GetRequiredService<RequisitionsDbContext>(),
     scope.ServiceProvider.GetRequiredService<InventoryDbContext>(),
+    scope.ServiceProvider.GetRequiredService<RequisitionsDbContext>(),
     scope.ServiceProvider.GetRequiredService<DeliveryDbContext>(),
     scope.ServiceProvider.GetRequiredService<ApprovalsDbContext>(),
     scope.ServiceProvider.GetRequiredService<NavigationDbContext>()
@@ -91,7 +97,9 @@ var contexts = new DbContext[]
 
 Console.WriteLine("Inventory Management database migration");
 Console.WriteLine($"Configuration directory: {apiProjectPath}");
-Console.WriteLine("Target database: InventoryManagementDbV2");
+Console.WriteLine(
+    "Target database: " +
+    new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString).InitialCatalog);
 Console.WriteLine();
 
 foreach (var context in contexts)
@@ -120,13 +128,39 @@ await InventoryManagement.DatabaseSetup.Seeding.OrganizationSeeder
 // Seed default Identity data
 Console.WriteLine("Default organization data seeded.");
 
+Console.WriteLine();
+Console.WriteLine("The System Administrator password is entered manually.");
+Console.WriteLine("It is never generated, selected, or stored by this tool.");
+
+var adminPassword = ReadPassword(
+    "Enter the Administrator password (min 12 characters): ");
+
+if (adminPassword.Length < 12)
+{
+    throw new InvalidOperationException(
+        "The Administrator password must be at least 12 characters.");
+}
+
+var adminPasswordConfirmation = ReadPassword(
+    "Confirm the Administrator password: ");
+
+if (!string.Equals(
+        adminPassword,
+        adminPasswordConfirmation,
+        StringComparison.Ordinal))
+{
+    throw new InvalidOperationException(
+        "The Administrator password confirmation did not match.");
+}
+
 var identityDb = scope.ServiceProvider
     .GetRequiredService<IdentityDbContext>();
 
 await InventoryManagement.DatabaseSetup.Seeding.IdentitySeeder
     .SeedAsync(
         identityDb,
-        organizationDb);
+        organizationDb,
+        adminPassword);
 
 Console.WriteLine("Default Identity data seeded.");
 
@@ -168,21 +202,6 @@ await InventoryManagement.DatabaseSetup.Seeding.OpeningStockSeeder
 
 Console.WriteLine("Default opening stock seeding completed.");
 
-//Approvals seeding
-// Seed the default department approval workflow
-Console.WriteLine();
-Console.WriteLine("Seeding default approval workflow...");
-
-var approvalsDb = scope.ServiceProvider
-    .GetRequiredService<ApprovalsDbContext>();
-
-await InventoryManagement.DatabaseSetup.Seeding.ApprovalWorkflowSeeder
-    .SeedAsync(
-        approvalsDb,
-        organizationDb);
-
-Console.WriteLine("Default approval workflow seeding completed.");
-
 // Seed default Navigation data
 Console.WriteLine();
 Console.WriteLine("Seeding default Navigation data...");
@@ -196,4 +215,41 @@ await InventoryManagement.DatabaseSetup.Seeding.NavigationSeeder
         organizationDb);
 
 Console.WriteLine("Default Navigation data seeded.");
+
+// Reads a password from the console without echoing the characters.
+// The value is used only in memory to create the Administrator account.
+static string ReadPassword(string prompt)
+{
+    Console.Write(prompt);
+
+    var password = new System.Text.StringBuilder();
+
+    while (true)
+    {
+        var key = Console.ReadKey(intercept: true);
+
+        if (key.Key == ConsoleKey.Enter)
+        {
+            Console.WriteLine();
+            break;
+        }
+
+        if (key.Key == ConsoleKey.Backspace)
+        {
+            if (password.Length > 0)
+            {
+                password.Length--;
+            }
+
+            continue;
+        }
+
+        if (!char.IsControl(key.KeyChar))
+        {
+            password.Append(key.KeyChar);
+        }
+    }
+
+    return password.ToString();
+}
 

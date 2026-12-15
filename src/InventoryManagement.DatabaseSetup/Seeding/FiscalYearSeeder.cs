@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Planning.Domain.Entities;
 using Planning.Infrastructure.Persistence;
 
@@ -7,63 +6,65 @@ namespace InventoryManagement.DatabaseSetup.Seeding;
 
 public static class FiscalYearSeeder
 {
-    private const string FiscalYearName = "FY 2026";
-
-    private static readonly DateOnly StartDate =
-        new(2026, 1, 1);
-
-    private static readonly DateOnly EndDate =
-        new(2026, 12, 31);
+    private const int FirstYear = 2026;
+    private const int LastYear = 2030;
 
     public static async Task SeedAsync(
         PlanningDbContext planningDb,
         CancellationToken cancellationToken = default)
     {
-        var existing = await planningDb.FiscalYears
-            .SingleOrDefaultAsync(
-                x => x.Name == FiscalYearName,
-                cancellationToken);
-
-        if (existing is not null)
+        for (var year = FirstYear; year <= LastYear; year++)
         {
-            if (existing.StartDate != StartDate ||
-                existing.EndDate != EndDate)
+            var name = $"FY {year}";
+            var startDate = new DateOnly(year, 1, 1);
+            var endDate = new DateOnly(year, 12, 31);
+
+            var existing = await planningDb.FiscalYears
+                .SingleOrDefaultAsync(
+                    x => x.Name == name,
+                    cancellationToken);
+
+            if (existing is not null)
             {
-                throw new InvalidOperationException(
-                    $"Fiscal year '{FiscalYearName}' already exists " +
-                    "with different dates. No changes were made.");
+                if (existing.StartDate != startDate ||
+                    existing.EndDate != endDate)
+                {
+                    throw new InvalidOperationException(
+                        $"Fiscal year '{name}' already exists " +
+                        "with different dates. No changes were made.");
+                }
+
+                Console.WriteLine(
+                    $"Fiscal year already exists: {name}");
+
+                continue;
             }
 
+            var overlaps = await planningDb.FiscalYears
+                .AnyAsync(
+                    x => x.StartDate <= endDate &&
+                         x.EndDate >= startDate,
+                    cancellationToken);
+
+            if (overlaps)
+            {
+                throw new InvalidOperationException(
+                    $"Another fiscal year overlaps with {name}. " +
+                    "Resolve the conflicting dates before seeding.");
+            }
+
+            var fiscalYear = new FiscalYear(
+                name,
+                startDate,
+                endDate);
+
+            planningDb.FiscalYears.Add(fiscalYear);
+
+            await planningDb.SaveChangesAsync(cancellationToken);
+
             Console.WriteLine(
-                $"Fiscal year already exists: {FiscalYearName}");
-
-            return;
+                $"Fiscal year seeded: {name} " +
+                $"({startDate:yyyy-MM-dd} to {endDate:yyyy-MM-dd})");
         }
-
-        var overlaps = await planningDb.FiscalYears
-            .AnyAsync(
-                x => x.StartDate <= EndDate &&
-                     x.EndDate >= StartDate,
-                cancellationToken);
-
-        if (overlaps)
-        {
-            throw new InvalidOperationException(
-                "Another fiscal year overlaps with FY 2026. " +
-                "Resolve the conflicting dates before seeding.");
-        }
-
-        var fiscalYear = new FiscalYear(
-            FiscalYearName,
-            StartDate,
-            EndDate);
-
-        planningDb.FiscalYears.Add(fiscalYear);
-
-        await planningDb.SaveChangesAsync(cancellationToken);
-
-        Console.WriteLine(
-            $"Fiscal year seeded: {FiscalYearName} " +
-            $"({StartDate:yyyy-MM-dd} to {EndDate:yyyy-MM-dd})");
     }
 }

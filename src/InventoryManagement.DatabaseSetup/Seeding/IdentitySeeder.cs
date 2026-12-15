@@ -16,126 +16,131 @@ public static class IdentitySeeder
 
     private static readonly string[] PermissionCodes =
     [
+        // Approvals
+        "approvals.inbox.read",
+        "approvals.workflows.manage",
+        "approvals.workflows.read",
+
+        // Cross-cutting
         AccessPermissions.DataGlobalRead,
 
-        // Identity Management
-        "identity.users.manage",
-        "identity.roles.manage",
-        "identity.users.roles.manage",
-        "identity.permissions.manage",
+        // Delivery
+        "deliver.cancel",
+        "deliveries.create",
+        "deliveries.dispatch",
+        "deliveries.read",
+        "deliveries.recover",
+        "deliveries.update",
 
-        // Organization Management
-        "departments.read",
+        // Organization - Departments
         "departments.create",
+        "departments.read",
         "departments.update",
 
-        "groups.read",
-        "groups.manage",
-
-        "positions.read",
-        "positions.manage",
-
-        "employees.read",
+        // Organization - Employees
         "employees.manage",
+        "employees.read",
 
-        // Navigation Management
-        "navigation.menus.read",
-        "navigation.menus.create",
-        "navigation.menus.update",
-        "navigation.menus.delete",
+        // Organization - Groups
+        "groups.manage",
+        "groups.read",
 
-        // Planning - Fiscal Years
-        "planning.fiscal-years.read",
-        "planning.fiscal-years.create",
-        "planning.fiscal-years.update",
-        "planning.fiscal-years.delete",
-
-        // Planning - PPMP
-        "planning.ppmp.read",
-        "planning.ppmp.create",
-        "planning.ppmp.update",
-        "planning.ppmp.submit",
-        "planning.ppmp.approve",
-        "planning.ppmp.return",
-        "planning.ppmp.reject",
-        "planning.ppmp.utilization.read",
-
-        // Requisitions
-        "requisitions.create",
-        "requisitions.read",
-        "requisitions.update",
-        "requisitions.submit",
-        "requisitions.approve",
-        "requisitions.reject",
-        "requisitions.cancel",
-        "requisitions.fulfill",
-        "requisitions.issue",
-        "requisitions.issuances.read",
-        "requisitions.returns.create",
-        "requisitions.returns.read",
-        "requisitions.corrections.create",
-        "requisitions.corrections.read",
-
-        // Approvals
-        "approvals.workflows.read",
-        "approvals.workflows.manage",
-        "approvals.inbox.read",
+        // Identity
+        "identity.permissions.manage",
+        "identity.roles.manage",
+        "identity.users.manage",
+        "identity.users.roles.manage",
 
         // Inventory - Categories
-        "inventory.categories.read",
         "inventory.categories.create",
-        "inventory.categories.update",
         "inventory.categories.delete",
+        "inventory.categories.read",
+        "inventory.categories.update",
 
         // Inventory - Items
-        "inventory.items.read",
         "inventory.items.create",
-        "inventory.items.update",
         "inventory.items.delete",
-        "inventory.items.restore",
         "inventory.items.delete-permanent",
+        "inventory.items.read",
+        "inventory.items.restore",
+        "inventory.items.update",
 
         // Inventory - Stock
+        "inventory.stock.adjust",
+        "inventory.stock.issue",
         "inventory.stock.read",
         "inventory.stock.receive",
-        "inventory.stock.issue",
-        "inventory.stock.adjust",
         "inventory.stock-card.read",
 
         // Inventory - Storage Locations
         "inventory.storage-locations.create",
+        "inventory.storage-locations.delete",
+        "inventory.storage-locations.manage",
         "inventory.storage-locations.read",
         "inventory.storage-locations.update",
-        "inventory.storage-locations.manage",
-        "inventory.storage-locations.delete",
 
         // Inventory - Units
-        "inventory.units.read",
         "inventory.units.create",
-        "inventory.units.update",
         "inventory.units.delete",
+        "inventory.units.read",
+        "inventory.units.update",
 
         // Inventory - Warehouses
         "inventory.warehouses.create",
+        "inventory.warehouses.delete",
         "inventory.warehouses.read",
         "inventory.warehouses.update",
-        "inventory.warehouses.delete",
+
+        // Navigation
+        "navigation.menus.create",
+        "navigation.menus.delete",
+        "navigation.menus.read",
+        "navigation.menus.update",
+
+        // Planning - Fiscal Years
+        "planning.fiscal-years.create",
+        "planning.fiscal-years.delete",
+        "planning.fiscal-years.read",
+        "planning.fiscal-years.update",
+
+        // Planning - PPMP
+        "planning.ppmp.approve",
+        "planning.ppmp.create",
+        "planning.ppmp.read",
+        "planning.ppmp.reject",
+        "planning.ppmp.return",
+        "planning.ppmp.submit",
+        "planning.ppmp.update",
+        "planning.ppmp.utilization.read",
+
+        // Organization - Positions
+        "positions.manage",
+        "positions.read",
 
         // Reporting
         "reports.rsmi.read",
 
-        // Delivery
-        "deliveries.read",
-        "deliveries.create",
-        "deliveries.update",
-        "deliveries.dispatch",
-        "deliveries.recover",
-        "deliver.cancel"
+        // Requisitions
+        "requisitions.approve",
+        "requisitions.cancel",
+        "requisitions.corrections.create",
+        "requisitions.corrections.read",
+        "requisitions.create",
+        "requisitions.fulfill",
+        "requisitions.issuances.read",
+        "requisitions.issue",
+        "requisitions.read",
+        "requisitions.reject",
+        "requisitions.returns.create",
+        "requisitions.returns.read",
+        "requisitions.submit",
+        "requisitions.update"
     ];
 
     public static async Task SeedAsync(
         IdentityDbContext identityDb,
         OrganizationDbContext organizationDb,
+        string adminPassword,
         CancellationToken cancellationToken = default)
     {
         // 1. Find the System Administrator employee.
@@ -240,17 +245,13 @@ public static class IdentitySeeder
                     $"The email {AdminEmail} is already used by another account.");
             }
 
-            var password = Environment.GetEnvironmentVariable(
-                "INVENTORY_ADMIN_PASSWORD");
-
-            if (string.IsNullOrWhiteSpace(password))
+            if (string.IsNullOrWhiteSpace(adminPassword))
             {
                 throw new InvalidOperationException(
-                    "Set the INVENTORY_ADMIN_PASSWORD environment variable " +
-                    "before creating the Administrator account.");
+                    "The Administrator password is required.");
             }
 
-            if (password.Length < 12)
+            if (adminPassword.Length < 12)
             {
                 throw new InvalidOperationException(
                     "The Administrator password must be at least 12 characters.");
@@ -262,7 +263,7 @@ public static class IdentitySeeder
                 UserName = AdminUserName,
                 Email = AdminEmail,
                 PasswordHash = new PasswordHashingService()
-                    .HashPassword(password),
+                    .HashPassword(adminPassword),
                 IsActive = true
             };
 
@@ -295,156 +296,5 @@ public static class IdentitySeeder
 
         Console.WriteLine(
             $"Identity defaults ready. User: {user.UserName}; Role: {role.Name}");
-
-        // 7. Find the Requisition Approver employee.
-        var approverEmployee = await organizationDb.Employees
-            .SingleOrDefaultAsync(
-                x => x.EmployeeNumber == "APPROVER-001",
-                cancellationToken);
-
-        if (approverEmployee is null)
-        {
-            throw new InvalidOperationException(
-                "Employee APPROVER-001 was not found. " +
-                "Run OrganizationSeeder first.");
-        }
-
-        const string approverUserName = "RequisitionApprover";
-        const string approverEmail = "requisition.approver@inventory.local";
-        const string approverRoleName = "Requisition Approver";
-
-        // 8. Create or reuse the Requisition Approver role.
-        var approverRole = await identityDb.Roles
-            .SingleOrDefaultAsync(
-                x => x.Name == approverRoleName,
-                cancellationToken);
-
-        if (approverRole is null)
-        {
-            approverRole = new Role
-            {
-                Name = approverRoleName,
-                Description =
-                    "Reviews and approves or rejects requisitions."
-            };
-
-            identityDb.Roles.Add(approverRole);
-            await identityDb.SaveChangesAsync(cancellationToken);
-        }
-
-        // 9. Assign only the intended seeded permissions to the
-        //    Requisition Approver role.
-        var approverPermissionCodes = new[]
-        {
-            "requisitions.read",
-            "requisitions.approve",
-            "requisitions.reject",
-            "approvals.inbox.read"
-        };
-
-        foreach (var code in approverPermissionCodes)
-        {
-            if (!existingPermissions.TryGetValue(
-                    code,
-                    out var permission))
-            {
-                throw new InvalidOperationException(
-                    $"Required permission '{code}' was not seeded.");
-            }
-
-            var assigned = await identityDb.RolePermissions
-                .AnyAsync(
-                    x => x.RoleId == approverRole.Id &&
-                         x.PermissionId == permission.Id,
-                    cancellationToken);
-
-            if (!assigned)
-            {
-                identityDb.RolePermissions.Add(new RolePermission
-                {
-                    RoleId = approverRole.Id,
-                    PermissionId = permission.Id
-                });
-            }
-        }
-
-        await identityDb.SaveChangesAsync(cancellationToken);
-
-        // 10. Create or reuse the Requisition Approver account.
-        var approverUser = await identityDb.Users
-            .SingleOrDefaultAsync(
-                x => x.UserName == approverUserName,
-                cancellationToken);
-
-        if (approverUser is null)
-        {
-            var emailInUse = await identityDb.Users
-                .AnyAsync(
-                    x => x.Email == approverEmail,
-                    cancellationToken);
-
-            if (emailInUse)
-            {
-                throw new InvalidOperationException(
-                    "The approver email is already used by another account.");
-            }
-
-            var approverPassword = Environment.GetEnvironmentVariable(
-                "INVENTORY_APPROVER_PASSWORD");
-
-            if (string.IsNullOrWhiteSpace(approverPassword))
-            {
-                throw new InvalidOperationException(
-                    "Set INVENTORY_APPROVER_PASSWORD in the environment " +
-                    "before creating the approver account.");
-            }
-
-            if (approverPassword.Length < 12)
-            {
-                throw new InvalidOperationException(
-                    "The approver password must be at least 12 characters.");
-            }
-
-            approverUser = new User
-            {
-                EmployeeId = approverEmployee.Id,
-                UserName = approverUserName,
-                Email = approverEmail,
-                PasswordHash = new PasswordHashingService()
-                    .HashPassword(approverPassword),
-                IsActive = true
-            };
-
-            identityDb.Users.Add(approverUser);
-            await identityDb.SaveChangesAsync(cancellationToken);
-        }
-        else if (approverUser.EmployeeId != approverEmployee.Id)
-        {
-            throw new InvalidOperationException(
-                "The existing approver account is linked to a different " +
-                "employee. No account relinking was performed.");
-        }
-
-        // 11. Assign the Requisition Approver role to the approver account.
-        var approverRoleAssigned = await identityDb.UserRoles
-            .AnyAsync(
-                x => x.UserId == approverUser.Id &&
-                     x.RoleId == approverRole.Id,
-                cancellationToken);
-
-        if (!approverRoleAssigned)
-        {
-            identityDb.UserRoles.Add(new UserRole
-            {
-                UserId = approverUser.Id,
-                RoleId = approverRole.Id
-            });
-
-            await identityDb.SaveChangesAsync(cancellationToken);
-        }
-
-        Console.WriteLine(
-            $"Approver account ready: {approverUser.UserName}; " +
-            $"Role: {approverRole.Name}");
     }
 }

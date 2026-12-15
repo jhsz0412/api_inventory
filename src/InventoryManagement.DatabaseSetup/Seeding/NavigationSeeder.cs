@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Navigation.Domain.Entities;
 using Navigation.Infrastructure.Persistence;
 using Organization.Infrastructure.Persistence;
@@ -53,135 +52,139 @@ public static class NavigationSeeder
                 "Run OrganizationSeeder first.");
         }
 
-        // 3. Create or reuse the Inventory parent menu.
-        var inventory = await navigationDb.MenuItems
-            .SingleOrDefaultAsync(
-                menu => menu.Name == "Inventory",
-                cancellationToken);
+        // 3. Load every existing menu so the seed is idempotent.
+        var menusByName = await navigationDb.MenuItems
+            .ToDictionaryAsync(x => x.Name, cancellationToken);
 
-        if (inventory is null)
+        MenuItem EnsureMenu(
+            string name,
+            string label,
+            string? route,
+            string? icon,
+            string? parentName,
+            int sortOrder)
         {
-            inventory = new MenuItem(
-                name: "Inventory",
-                label: "Inventory",
-                route: null,
-                icon: "boxes",
-                parentMenuItemId: null,
-                sortOrder: 1);
-
-            navigationDb.MenuItems.Add(inventory);
-        }
-
-        // Keep track of the parent and child menu IDs.
-        var menuItemIds = new List<Guid>
-        {
-            inventory.Id
-        };
-
-        // 4. Define the default Inventory child menus.
-        var children = new[]
-        {
-            new
+            if (menusByName.TryGetValue(name, out var existing))
             {
-                Name = "InventoryItems",
-                Label = "Items",
-                Route = "/inventory/items",
-                Icon = "package",
-                SortOrder = 1
-            },
-            new
-            {
-                Name = "InventoryCategories",
-                Label = "Categories",
-                Route = "/inventory/categories",
-                Icon = "tags",
-                SortOrder = 2
-            },
-            new
-            {
-                Name = "UnitsOfMeasurement",
-                Label = "Units of Measurement",
-                Route = "/inventory/units-of-measure",
-                Icon = "ruler",
-                SortOrder = 3
-            },
-            new
-            {
-                Name = "Warehouses",
-                Label = "Warehouses",
-                Route = "/inventory/warehouses",
-                Icon = "warehouse",
-                SortOrder = 4
-            },
-            new
-            {
-                Name = "StorageLocations",
-                Label = "Storage Locations",
-                Route = "/inventory/storage-locations",
-                Icon = "map-pin",
-                SortOrder = 5
-            },
-            new
-            {
-                Name = "InventoryStock",
-                Label = "Stock",
-                Route = "/inventory/stock",
-                Icon = "boxes",
-                SortOrder = 6
-            },
-            new
-            {
-                Name = "StockMovements",
-                Label = "Stock Movements",
-                Route = "/inventory/stock-movements",
-                Icon = "arrow-left-right",
-                SortOrder = 7
-            }
-        };
-
-        // 5. Create or reuse each child menu.
-        foreach (var definition in children)
-        {
-            var existing = await navigationDb.MenuItems
-                .SingleOrDefaultAsync(
-                    menu => menu.Name == definition.Name,
-                    cancellationToken);
-
-            if (existing is not null)
-            {
-                menuItemIds.Add(existing.Id);
-                continue;
+                return existing;
             }
 
-            var child = new MenuItem(
-                name: definition.Name,
-                label: definition.Label,
-                route: definition.Route,
-                icon: definition.Icon,
-                parentMenuItemId: inventory.Id,
-                sortOrder: definition.SortOrder);
+            Guid? parentId = null;
 
-            navigationDb.MenuItems.Add(child);
-            menuItemIds.Add(child.Id);
+            if (parentName is not null)
+            {
+                if (!menusByName.TryGetValue(parentName, out var parent))
+                {
+                    throw new InvalidOperationException(
+                        $"Parent menu '{parentName}' was not seeded " +
+                        $"before '{name}'.");
+                }
+
+                parentId = parent.Id;
+            }
+
+            var menu = new MenuItem(
+                name,
+                label,
+                route,
+                icon,
+                parentId,
+                sortOrder);
+
+            navigationDb.MenuItems.Add(menu);
+            menusByName.Add(name, menu);
+
+            return menu;
         }
 
-        // Persist menu items before creating their group assignments.
+        // 4. Seed the requested navigation structure.
+        EnsureMenu(
+            "Dashboard", "Dashboard",
+            "/dashboard", "gauge", null, 1);
+
+        EnsureMenu(
+            "GeneralSettings", "General Settings",
+            null, "settings", null, 2);
+
+        EnsureMenu(
+            "Roles", "Roles",
+            "/organization/roles", "shield-check", "GeneralSettings", 1);
+
+        EnsureMenu(
+            "Permission", "Permission",
+            "/organization/permissions", "lock-keyhole", "GeneralSettings", 2);
+
+        EnsureMenu(
+            "MenuGroup", "Menu Groups",
+            "/settings/group-menu-access", "settings", "GeneralSettings", 3);
+
+        EnsureMenu(
+            "MenuItems", "Menu Items",
+            "/settings/menu-items", "list-tree", "GeneralSettings", 4);
+
+        EnsureMenu(
+            "GroupAccess", "Group Access",
+            "/settings/menu-groups", "folder-key", "GeneralSettings", 5);
+
+        // The Organization parent keeps the Groups page grouped separately,
+        // matching the existing data where Groups was nested under a parent.
+        EnsureMenu(
+            "Organization", "Organization",
+            null, "building", null, 3);
+
+        EnsureMenu(
+            "Groups", "Groups",
+            "/organization/groups", "user-group", "Organization", 1);
+
+        EnsureMenu(
+            "Inventory", "Inventory",
+            null, "boxes", null, 4);
+
+        EnsureMenu(
+            "InventoryItems", "Items",
+            "/inventory/items", "package", "Inventory", 1);
+
+        EnsureMenu(
+            "InventoryCategories", "Categories",
+            "/inventory/categories", "tags", "Inventory", 2);
+
+        EnsureMenu(
+            "UnitsOfMeasurement", "Units of Measurement",
+            "/inventory/units-of-measure", "ruler", "Inventory", 3);
+
+        EnsureMenu(
+            "Warehouses", "Warehouses",
+            "/inventory/warehouses", "warehouse", "Inventory", 4);
+
+        EnsureMenu(
+            "StorageLocations", "Storage Locations",
+            "/inventory/storage-locations", "map-pin", "Inventory", 5);
+
+        EnsureMenu(
+            "InventoryStock", "Stock",
+            "/inventory/stock", "boxes", "Inventory", 6);
+
+        EnsureMenu(
+            "StockMovements", "Stock Movements",
+            "/inventory/stock-movements", "arrow-left-right", "Inventory", 7);
+
         await navigationDb.SaveChangesAsync(cancellationToken);
 
-        // 6. Find existing assignments to avoid duplicates.
-        var existingAssignments = await navigationDb.GroupMenuItems
-            .Where(assignment =>
-                assignment.GroupId == adminGroup.Id &&
-                menuItemIds.Contains(assignment.MenuItemId))
+        // 5. Assign every menu item to the SYSADMIN group.
+        var allMenuIds = menusByName.Values
+            .Select(menu => menu.Id)
+            .ToList();
+
+        var assignedMenuIds = await navigationDb.GroupMenuItems
+            .Where(assignment => assignment.GroupId == adminGroup.Id)
             .Select(assignment => assignment.MenuItemId)
             .ToHashSetAsync(cancellationToken);
 
-        // 7. Assign all default Inventory menus to SYSADMIN.
         var newAssignmentsCount = 0;
 
-        foreach (var menuItemId in menuItemIds)
+        foreach (var menuId in allMenuIds)
         {
-            if (existingAssignments.Contains(menuItemId))
+            if (assignedMenuIds.Contains(menuId))
             {
                 continue;
             }
@@ -189,15 +192,16 @@ public static class NavigationSeeder
             navigationDb.GroupMenuItems.Add(
                 new GroupMenuItem(
                     adminGroup.Id,
-                    menuItemId));
+                    menuId));
 
+            assignedMenuIds.Add(menuId);
             newAssignmentsCount++;
         }
 
         await navigationDb.SaveChangesAsync(cancellationToken);
 
         Console.WriteLine(
-            "Navigation defaults ready: Inventory and its seven child menus.");
+            $"Navigation defaults ready: {allMenuIds.Count} menu items.");
 
         Console.WriteLine(
             $"Group menu assignments ready. Group: {adminGroup.Code}; " +

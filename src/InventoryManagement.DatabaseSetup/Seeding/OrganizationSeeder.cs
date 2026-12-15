@@ -98,44 +98,5 @@ public static class OrganizationSeeder
 
         Console.WriteLine(
             $"System Administrator ready. Employee: {employee.EmployeeNumber}, Group: {adminGroup.Code}");
-
-        // 6. Create or reuse the Requisition Approver position.
-        var approverPosition = await db.Positions
-            .SingleOrDefaultAsync(
-                x => x.Code == "REQ-APPROVER",
-                cancellationToken);
-
-        if (approverPosition is null)
-        {
-            approverPosition = new Position(
-                "REQ-APPROVER",
-                "Requisition Approver");
-
-            db.Positions.Add(approverPosition);
-            await db.SaveChangesAsync(cancellationToken);
-        }
-
-        // 7. Create or reuse the Requisition Approver employee.
-        var approverEmployee = await db.Employees
-            .SingleOrDefaultAsync(
-                x => x.EmployeeNumber == "APPROVER-001",
-                cancellationToken);
-
-        if (approverEmployee is null)
-        {
-            approverEmployee = new Employee(
-                employeeNumber: "APPROVER-001",
-                firstName: "Requisition",
-                lastName: "Approver",
-                departmentId: department.Id,
-                positionId: approverPosition.Id,
-                workEmail: "requisition.approver@inventory.local");
-
-            db.Employees.Add(approverEmployee);
-            await db.SaveChangesAsync(cancellationToken);
-        }
-
-        Console.WriteLine(
-            $"Default approver employee ready: {approverEmployee.EmployeeNumber}");
     }
 }

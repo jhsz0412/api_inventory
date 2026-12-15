@@ -9,13 +9,13 @@ namespace InventoryManagement.DatabaseSetup.Seeding;
 
 public static class OpeningStockSeeder
 {
-    private const string ItemCode = "PEN-BLACK-001";
+    private const string ItemCode = "PCS-001";
     private const string WarehouseCode = "MAIN";
     private const string LocationCode = "A-01";
     private const decimal OpeningQuantity = 100m;
 
     private const string ReferenceNumber =
-        "SEED-OPENING-PEN-BLACK-001-2026";
+        "SEED-OPENING-PCS-001-2026";
 
     public static async Task SeedAsync(
         InventoryDbContext inventoryDb,
