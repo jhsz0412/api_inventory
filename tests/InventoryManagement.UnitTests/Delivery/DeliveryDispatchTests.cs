@@ -385,6 +385,105 @@ public class DeliveryDispatchTests
     }
 
     [Fact]
+    public async Task MarkReadyForDispatchAsync_HasGlobalAccess_BypassesDepartmentCheck()
+    {
+        // Arrange: user belongs to a different department but has
+        // data.global.read, so the department check is bypassed.
+        var otherDepartmentId = Guid.Parse(
+            "00000000-0000-0000-0000-000000000002");
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            accessContext: new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                otherDepartmentId,
+                [AccessPermissions.DataGlobalRead]));
+
+        // Act
+        var response = await app.Service.MarkReadyForDispatchAsync(
+            app.Delivery.Id);
+
+        // Assert
+        Assert.Equal(DeliveryStatus.ReadyForDispatch, response.Status);
+    }
+
+    [Fact]
+    public async Task MarkReadyForDispatchAsync_DifferentDepartmentWithoutGlobal_Denies()
+    {
+        // Arrange: user belongs to a different department, no global read.
+        var otherDepartmentId = Guid.Parse(
+            "00000000-0000-0000-0000-000000000002");
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            accessContext: new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                otherDepartmentId,
+                []));
+
+        // Act and assert
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.MarkReadyForDispatchAsync(app.Delivery.Id));
+    }
+
+    [Fact]
+    public async Task DispatchAsync_HasGlobalAccess_BypassesDepartmentCheck()
+    {
+        // Arrange: user belongs to a different department but has
+        // data.global.read, so the department check is bypassed.
+        var otherDepartmentId = Guid.Parse(
+            "00000000-0000-0000-0000-000000000002");
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: true,
+            accessContext: new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                otherDepartmentId,
+                [AccessPermissions.DataGlobalRead]));
+
+        // Act
+        var response = await app.Service.DispatchAsync(
+            app.Delivery.Id,
+            app.DispatchedByEmployeeId);
+
+        // Assert
+        Assert.Equal(DeliveryStatus.Dispatched, response.Status);
+    }
+
+    [Fact]
+    public async Task CancelAsync_HasGlobalAccess_BypassesDepartmentCheck()
+    {
+        // Arrange: user belongs to a different department but has
+        // data.global.read, so the department check is bypassed.
+        var otherDepartmentId = Guid.Parse(
+            "00000000-0000-0000-0000-000000000002");
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: true,
+            accessContext: new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                otherDepartmentId,
+                [AccessPermissions.DataGlobalRead]));
+
+        // Act
+        await app.Service.CancelAsync(
+            app.Delivery.Id,
+            "Test cancellation");
+
+        // Assert
+        var stored = await app.GetDeliveryStatusAsync();
+        Assert.Equal(DeliveryStatus.Cancelled, stored);
+    }
+
+    [Fact]
     public async Task GetByIdAsync_MissingDepartment_DeniesAccess()
     {
         // Arrange: an authenticated user without a department has no

@@ -80,14 +80,17 @@ private async Task<AccessContext?> GetAccessContextAsync(
         // a missing department denies the request; data.global.read widens read
         // visibility only and never grants a write.
         var access = await GetAccessContextAsync(cancellationToken);
+        var hasGlobalAccess = access?.HasGlobalAccess ?? false;
+        Guid? ownDepartmentId = access?.DepartmentId;
 
-        if (access?.DepartmentId is not Guid ownDepartmentId)
+        if (!hasGlobalAccess && ownDepartmentId is not Guid)
         {
             throw new UnauthorizedAccessException(
                 "You do not have department-scoped access to create a delivery.");
         }
 
-        if (requisition.DepartmentId != ownDepartmentId)
+        if (!hasGlobalAccess &&
+            requisition.DepartmentId != ownDepartmentId)
         {
             throw new UnauthorizedAccessException(
                 "A delivery can only be prepared for a requisition belonging to " +
@@ -322,8 +325,10 @@ var responses = new List<DeliveryResponse>();
         CancellationToken cancellationToken = default)
     {
         var access = await GetAccessContextAsync(cancellationToken);
+        var hasGlobalAccess = access?.HasGlobalAccess ?? false;
+        Guid? ownDepartmentId = access?.DepartmentId;
 
-        if (access?.DepartmentId is not Guid ownDepartmentId)
+        if (!hasGlobalAccess && ownDepartmentId is not Guid)
         {
             throw new UnauthorizedAccessException(
                 "You do not have department-scoped access to modify a delivery.");
@@ -340,8 +345,9 @@ var responses = new List<DeliveryResponse>();
                 delivery.RequisitionId,
                 cancellationToken);
 
-            if (requisition is null ||
-                requisition.DepartmentId != ownDepartmentId)
+            if (!hasGlobalAccess &&
+                (requisition is null ||
+                 requisition.DepartmentId != ownDepartmentId))
             {
                 throw new UnauthorizedAccessException(
                     "You do not have department-scoped access to mark this delivery " +
@@ -376,8 +382,10 @@ var responses = new List<DeliveryResponse>();
         }
 
         var access = await GetAccessContextAsync(cancellationToken);
+        var hasGlobalAccess = access?.HasGlobalAccess ?? false;
+        Guid? ownDepartmentId = access?.DepartmentId;
 
-        if (access?.DepartmentId is not Guid ownDepartmentId)
+        if (!hasGlobalAccess && ownDepartmentId is not Guid)
         {
             throw new UnauthorizedAccessException(
                 "You do not have department-scoped access to dispatch a delivery.");
@@ -406,8 +414,9 @@ var responses = new List<DeliveryResponse>();
                         delivery.RequisitionId,
                         token);
 
-                    if (requisition is null ||
-                        requisition.DepartmentId != ownDepartmentId)
+                    if (!hasGlobalAccess &&
+                        (requisition is null ||
+                         requisition.DepartmentId != ownDepartmentId))
                     {
                         throw new UnauthorizedAccessException(
                             "You do not have department-scoped access to dispatch " +
@@ -451,8 +460,10 @@ var responses = new List<DeliveryResponse>();
         CancellationToken cancellationToken = default)
     {
         var access = await GetAccessContextAsync(cancellationToken);
+        var hasGlobalAccess = access?.HasGlobalAccess ?? false;
+        Guid? ownDepartmentId = access?.DepartmentId;
 
-        if (access?.DepartmentId is not Guid ownDepartmentId)
+        if (!hasGlobalAccess && ownDepartmentId is not Guid)
         {
             throw new UnauthorizedAccessException(
                 "You do not have department-scoped access to cancel a delivery.");
@@ -469,8 +480,9 @@ var responses = new List<DeliveryResponse>();
                 delivery.RequisitionId,
                 cancellationToken);
 
-            if (requisition is null ||
-                requisition.DepartmentId != ownDepartmentId)
+            if (!hasGlobalAccess &&
+                (requisition is null ||
+                 requisition.DepartmentId != ownDepartmentId))
             {
                 throw new UnauthorizedAccessException(
                     "You do not have department-scoped access to cancel this delivery.");
