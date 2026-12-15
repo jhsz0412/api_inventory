@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\..\Inventory\Inventory.Application\Inventory.Application.csproj" />
+    <ProjectReference Include="..\..\Requisitions\Requisitions.Application\Requisitions.Application.csproj" />
+    <ProjectReference Include="..\..\Delivery\Delivery.Application\Delivery.Application.csproj" />
+    <ProjectReference Include="..\..\Organization\Organization.Application\Organization.Application.csproj" />
+    <ProjectReference Include="..\..\Planning\Planning.Application\Planning.Application.csproj" />
+    <ProjectReference Include="..\..\Navigation\Navigation.Application\Navigation.Application.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

@@ -24,6 +24,9 @@ public static class DependencyInjection
 
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<IInventoryService, InventoryService>();
+        services.AddScoped<
+            Inventory.Application.Search.IInventoryItemSearchQuery,
+            InventoryItemSearchQuery>();
 
         return services;
     }

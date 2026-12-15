@@ -38,6 +38,12 @@ public static class DependencyInjection
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<IGroupMemberRepository, GroupMemberRepository>();
         services.AddScoped<IGroupMemberService, GroupMemberService>();
+        services.AddScoped<
+            Organization.Application.Search.IEmployeeSearchQuery,
+            EmployeeSearchQuery>();
+        services.AddScoped<
+            Organization.Application.Search.IDepartmentSearchQuery,
+            DepartmentSearchQuery>();
 
 
 

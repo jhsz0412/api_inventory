@@ -26,6 +26,10 @@ public static class DependencyInjection
 
         services.AddScoped<IDeliveryService, DeliveryService>();
 
+        services.AddScoped<
+            Delivery.Application.Search.IDeliverySearchQuery,
+            DeliverySearchQuery>();
+
         return services;
     }
 }

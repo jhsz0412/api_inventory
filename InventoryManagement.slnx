@@ -75,6 +75,10 @@
     <Project Path="src/Modules/Requisitions/Requisitions.Infrastructure/Requisitions.Infrastructure.csproj" />
     <Project Path="src/Modules/Requisitions/Requisitions.Presentation/Requisitions.Presentation.csproj" />
   </Folder>
+  <Folder Name="/src/Modules/Search/">
+    <Project Path="src/Modules/Search/Search.Application/Search.Application.csproj" />
+    <Project Path="src/Modules/Search/Search.Presentation/Search.Presentation.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/InventoryManagement.ApiTests/InventoryManagement.ApiTests.csproj" />
     <Project Path="tests/InventoryManagement.ArchitectureTests/InventoryManagement.ArchitectureTests.csproj" />

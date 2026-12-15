@@ -29,6 +29,9 @@ using Approvals.Presentation.Controllers;
 using BuildingBlocks.Application.Security;
 using Navigation.Infrastructure;
 using Navigation.Presentation.Controllers;
+using Search.Application.Interfaces;
+using Search.Application.Services;
+using Search.Presentation.Controllers;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -73,7 +76,9 @@ builder.Services
     .AddApplicationPart(
         typeof(ApprovalWorkflowsController).Assembly)
     .AddApplicationPart(
-        typeof(MenuItemsController).Assembly);
+        typeof(MenuItemsController).Assembly)
+    .AddApplicationPart(
+        typeof(SearchController).Assembly);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -290,6 +295,10 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     Navigation.Application.Interfaces.IGroupMenuAssignmentService,
     GroupMenuAssignmentService>();
+
+builder.Services.AddScoped<
+    ISearchService,
+    SearchService>();
 
 var app = builder.Build();
 

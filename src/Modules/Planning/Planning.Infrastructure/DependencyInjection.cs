@@ -28,6 +28,9 @@ public static class DependencyInjection
 
         services.AddScoped<IFiscalYearService, FiscalYearService>();
         services.AddScoped<IPpmpService, PpmpService>();
+        services.AddScoped<
+            Planning.Application.Search.IPpmpSearchQuery,
+            PpmpSearchQuery>();
 
         return services;
     }

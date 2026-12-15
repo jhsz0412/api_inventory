@@ -27,6 +27,10 @@ public static class DependencyInjection
         services.AddScoped<IRequisitionService, RequisitionService>();
 
         services.AddScoped<
+            Requisitions.Application.Search.IRequisitionSearchQuery,
+            RequisitionSearchQuery>();
+
+        services.AddScoped<
             IRequisitionIssuanceRepository,
             RequisitionIssuanceRepository>();
 

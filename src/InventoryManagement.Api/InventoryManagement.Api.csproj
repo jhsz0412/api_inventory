@@ -38,6 +38,8 @@
     <ProjectReference Include="..\Modules\Approvals\Approvals.Presentation\Approvals.Presentation.csproj" />
     <ProjectReference Include="..\Modules\Navigation\Navigation.Infrastructure\Navigation.Infrastructure.csproj" />
     <ProjectReference Include="..\Modules\Navigation\Navigation.Presentation\Navigation.Presentation.csproj" />
+    <ProjectReference Include="..\Modules\Search\Search.Application\Search.Application.csproj" />
+    <ProjectReference Include="..\Modules\Search\Search.Presentation\Search.Presentation.csproj" />
   </ItemGroup>
 
 </Project>
