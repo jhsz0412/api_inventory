@@ -17,4 +17,5 @@ public sealed record ApprovalRequisitionInfo(
     Guid DepartmentId,
     Guid RequestedByEmployeeId,
     DateTime RequestedAtUtc,
-    string Status);
+    string Status,
+    string? RequestedByEmployeeName = null);
