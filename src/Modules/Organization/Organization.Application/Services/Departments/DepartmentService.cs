@@ -103,6 +103,55 @@ public sealed class DepartmentService(
         return true;
     }
 
+    public async Task<DepartmentResponse?> GetProcessingDepartmentAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var department = await repository.GetProcessingDepartmentAsync(
+            cancellationToken);
+
+        return department is null || !department.IsActive
+            ? null
+            : MapToResponse(department);
+    }
+
+    public async Task<DepartmentResponse?> SetProcessingDepartmentAsync(
+        Guid id,
+        bool isProcessingDepartment,
+        CancellationToken cancellationToken = default)
+    {
+        var department = await repository.GetByIdAsync(id, cancellationToken);
+
+        if (department is null)
+            return null;
+
+        if (isProcessingDepartment)
+        {
+            if (!department.IsActive)
+                throw new InvalidOperationException(
+                    "Only an active department can be designated as the " +
+                    "processing department.");
+
+            // Clear every other designation in the same save so the filtered
+            // unique index is never violated.
+            var others = await repository.GetOtherProcessingDepartmentsAsync(
+                id,
+                cancellationToken);
+
+            foreach (var other in others)
+                other.RemoveProcessingDepartmentDesignation();
+
+            department.DesignateAsProcessingDepartment();
+        }
+        else
+        {
+            department.RemoveProcessingDepartmentDesignation();
+        }
+
+        await repository.SaveChangesAsync(cancellationToken);
+
+        return MapToResponse(department);
+    }
+
     private static string NormalizeCode(string? code) =>
         code?.Trim().ToUpperInvariant() ?? string.Empty;
 
@@ -133,5 +182,6 @@ public sealed class DepartmentService(
             department.Code,
             department.Name,
             department.IsActive,
-            department.CreatedAtUtc);
+            department.CreatedAtUtc,
+            department.IsProcessingDepartment);
 }

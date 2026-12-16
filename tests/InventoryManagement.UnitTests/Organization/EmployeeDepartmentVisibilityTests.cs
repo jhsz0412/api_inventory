@@ -394,6 +394,20 @@ public class EmployeeDepartmentVisibilityTests
             return Task.FromResult<Department?>(null);
         }
 
+        public Task<Department?> GetProcessingDepartmentAsync(
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<Department?>(null);
+        }
+
+        public Task<IReadOnlyList<Department>>
+            GetOtherProcessingDepartmentsAsync(
+                Guid excludeId,
+                CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<IReadOnlyList<Department>>([]);
+        }
+
         public Task<bool> ExistsByCodeAsync(
             string code,
             Guid? excludeId = null,

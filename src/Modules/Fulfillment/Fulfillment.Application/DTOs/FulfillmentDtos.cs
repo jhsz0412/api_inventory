@@ -1,0 +1,206 @@
+namespace Fulfillment.Application.DTOs;
+
+public sealed record FulfillmentQueueItemResponse(
+    Guid RequisitionId,
+    string RequisitionNumber,
+    Guid RequestingDepartmentId,
+    string? RequestingDepartmentCode,
+    string? RequestingDepartmentName,
+    Guid RequestedByEmployeeId,
+    string? RequestedByEmployeeName,
+    DateTime RequestedAtUtc,
+    DateTime FinalApprovedAtUtc,
+    int ItemCount,
+    string FulfillmentStatus,
+    Guid? FulfillmentId,
+    Guid? AcceptedByEmployeeId,
+    string? AcceptedByEmployeeName,
+    DateTime? AcceptedAtUtc,
+    Guid? ProcessingEmployeeId,
+    string? ProcessingEmployeeName,
+    int ItemsPrepared,
+    int ItemsFullyPrepared,
+    decimal TotalPreparedQuantity,
+    decimal TotalApprovedQuantity);
+
+public sealed record FulfillmentDetailsResponse(
+    Guid FulfillmentId,
+    Guid RequisitionId,
+    string RequisitionNumber,
+    Guid RequestingDepartmentId,
+    string? RequestingDepartmentCode,
+    string? RequestingDepartmentName,
+    Guid RequestedByEmployeeId,
+    string? RequestedByEmployeeName,
+    DateTime RequestedAtUtc,
+    string Purpose,
+    DateTime FinalApprovedAtUtc,
+    string FulfillmentStatus,
+    Guid AcceptedByEmployeeId,
+    string? AcceptedByEmployeeName,
+    DateTime AcceptedAtUtc,
+    Guid? ProcessingEmployeeId,
+    string? ProcessingEmployeeName,
+    bool IsVerified,
+    Guid? VerifiedByEmployeeId,
+    DateTime? VerifiedAtUtc,
+    Guid? ReceivedByEmployeeId,
+    DateTime? LastReceivedAtUtc,
+    DateTime? CompletedAtUtc,
+    string? HoldReason,
+    FulfillmentApprovalResponse Approval,
+    IReadOnlyCollection<FulfillmentItemResponse> Items,
+    IReadOnlyCollection<FulfillmentEventResponse> Events,
+    IReadOnlyCollection<FulfillmentIssuanceHistoryItemResponse> Issuances);
+
+public sealed record FulfillmentApprovalResponse(
+    bool IsCompleted,
+    bool IsRejected,
+    DateTime? CompletedAtUtc,
+    IReadOnlyCollection<FulfillmentApprovalStepResponse> Steps);
+
+public sealed record FulfillmentApprovalStepResponse(
+    int SequenceOrder,
+    Guid ApproverEmployeeId,
+    string? ApproverEmployeeName,
+    string Status,
+    DateTime? ActedAtUtc,
+    string? Comments);
+
+public sealed record FulfillmentItemResponse(
+    Guid FulfillmentItemId,
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    string? StockNumber,
+    string? ItemName,
+    string? UnitOfMeasure,
+    decimal ApprovedQuantity,
+    decimal PreparedQuantity,
+    decimal IssuedQuantity,
+    decimal ReceivedQuantity,
+    decimal OutstandingQuantity,
+    decimal RemainingToPrepareQuantity,
+    decimal PreparedNotIssuedQuantity,
+    decimal OutstandingToReceiveQuantity,
+    decimal AvailableQuantity,
+    Guid? WarehouseId,
+    string? WarehouseCode,
+    string? WarehouseName,
+    Guid? StorageLocationId,
+    string? StorageLocationCode,
+    string? StorageLocationName);
+
+public sealed record FulfillmentEventResponse(
+    Guid Id,
+    string EventType,
+    Guid EmployeeId,
+    string? EmployeeName,
+    Guid? DepartmentId,
+    Guid? RequisitionItemId,
+    Guid? InventoryItemId,
+    decimal? PreviousQuantity,
+    decimal? NewQuantity,
+    string? ReferenceNumber,
+    string? Remarks,
+    DateTime OccurredAtUtc);
+
+public sealed record FulfillmentIssuanceHistoryItemResponse(
+    Guid IssuanceId,
+    string IssuanceNumber,
+    DateTime IssuedAtUtc,
+    string Status,
+    string? Remarks,
+    IReadOnlyCollection<FulfillmentIssuanceHistoryLineResponse> Lines);
+
+public sealed record FulfillmentIssuanceHistoryLineResponse(
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    Guid StorageLocationId,
+    decimal QuantityIssued);
+
+public sealed class PrepareFulfillmentItemRequest
+{
+    public Guid WarehouseId { get; init; }
+
+    public Guid StorageLocationId { get; init; }
+
+    public decimal Quantity { get; init; }
+
+    public string? Remarks { get; init; }
+}
+
+public sealed class VerifyFulfillmentRequest
+{
+    public string? Remarks { get; init; }
+}
+
+public sealed class IssueFulfillmentRequest
+{
+    /// <summary>
+    /// Client idempotency identifier. Replaying the same request returns the
+    /// same issuance without deducting stock again.
+    /// </summary>
+    public Guid RequestId { get; init; }
+
+    public string? Remarks { get; init; }
+
+    public List<IssueFulfillmentItemRequest> Items { get; init; } = [];
+}
+
+public sealed class IssueFulfillmentItemRequest
+{
+    public Guid RequisitionItemId { get; init; }
+
+    public decimal QuantityIssued { get; init; }
+}
+
+public sealed class ReceiveFulfillmentRequest
+{
+    /// <summary>
+    /// Client idempotency identifier for the receiving confirmation.
+    /// </summary>
+    public Guid RequestId { get; init; }
+
+    public string? Remarks { get; init; }
+
+    public List<ReceiveFulfillmentItemRequest> Items { get; init; } = [];
+}
+
+public sealed class ReceiveFulfillmentItemRequest
+{
+    public Guid RequisitionItemId { get; init; }
+
+    public decimal QuantityReceived { get; init; }
+
+    public string? DiscrepancyNotes { get; init; }
+}
+
+public sealed class HoldFulfillmentRequest
+{
+    public string Reason { get; init; } = string.Empty;
+}
+
+public sealed record FulfillmentWarehouseResponse(
+    Guid WarehouseId,
+    string Code,
+    string Name,
+    bool IsActive);
+
+public sealed record FulfillmentStorageLocationResponse(
+    Guid StorageLocationId,
+    Guid WarehouseId,
+    string WarehouseCode,
+    string WarehouseName,
+    string Code,
+    string Name,
+    bool IsActive);
+
+public sealed record FulfillmentAvailabilityResponse(
+    Guid InventoryItemId,
+    decimal TotalAvailable,
+    IReadOnlyCollection<FulfillmentLocationAvailabilityResponse> Locations);
+
+public sealed record FulfillmentLocationAvailabilityResponse(
+    Guid WarehouseId,
+    Guid StorageLocationId,
+    decimal QuantityOnHand);

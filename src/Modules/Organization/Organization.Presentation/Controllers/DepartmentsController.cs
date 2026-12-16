@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Organization.Application.DTOs.Departments;
 using Organization.Application.Services.Departments;
 using Microsoft.AspNetCore.Authorization;
@@ -94,11 +95,74 @@ public sealed class DepartmentsController(
         [FromBody] UpdateDepartmentStatusRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await departmentService.SetStatusAsync(
-            id, request.IsActive, cancellationToken);
+        try
+        {
+            var updated = await departmentService.SetStatusAsync(
+                id, request.IsActive, cancellationToken);
 
-        return updated ? NoContent() : NotFound();
+            return updated ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("processing")]
+    [Authorize(Policy = "permission:departments.read")]
+    public async Task<IActionResult> GetProcessingDepartment(
+        CancellationToken cancellationToken)
+    {
+        var department = await departmentService.GetProcessingDepartmentAsync(
+            cancellationToken);
+
+        return department is null ? NotFound() : Ok(department);
+    }
+
+    /// <summary>
+    /// Designates or removes the single centralized processing department.
+    /// The dedicated permission is seeded only to the System Administrator
+    /// role, so only System Administrators can configure it by default.
+    /// </summary>
+    [HttpPut("{id:guid}/processing")]
+    [Authorize(Policy = "permission:departments.processing.manage")]
+    public async Task<IActionResult> SetProcessingDepartment(
+        Guid id,
+        [FromBody] SetProcessingDepartmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        // The processing department is a system-level configuration. Only the
+        // System Administrator role may change it, in addition to the
+        // dedicated permission policy.
+        if (!User.IsInRole("System Administrator"))
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new
+                {
+                    message = "Only the System Administrator can configure the " +
+                        "centralized processing department."
+                });
+        }
+
+        try
+        {
+            var department = await departmentService.SetProcessingDepartmentAsync(
+                id, request.IsProcessingDepartment, cancellationToken);
+
+            return department is null ? NotFound() : Ok(department);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     public sealed record UpdateDepartmentStatusRequest(bool IsActive);
+
+    public sealed record SetProcessingDepartmentRequest(bool IsProcessingDepartment);
 }

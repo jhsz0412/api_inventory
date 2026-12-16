@@ -1,3 +1,4 @@
+using Delivery.Application.Contracts;
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Application.Services;
@@ -241,11 +242,15 @@ public class DeliveryDispatchTests
 
         public Guid DispatchedByEmployeeId { get; }
 
+        public Guid InventoryItemId => _inventoryItemId;
+
         public static async Task<DeliveryDispatchTestApp> CreateAsync(
             decimal quantityPrepared,
             decimal stockQuantity,
             bool markReadyForDispatch = true,
-            AccessContext? accessContext = null)
+            AccessContext? accessContext = null,
+            IRequisitionDeliveryLookup? requisitionLookup = null,
+            FakeDeliveryIssuanceLookup? issuanceLookup = null)
         {
             var deliveryOptions =
                 new DbContextOptionsBuilder<DeliveryDbContext>()
@@ -320,7 +325,7 @@ public class DeliveryDispatchTests
             var service = new DeliveryService(
                 repository,
                 inventoryService,
-                new ThrowingRequisitionLookup(),
+                requisitionLookup ?? new ThrowingRequisitionLookup(),
                 new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb),
                 accessContext is null
                     ? new FakeAccessContextProvider(
@@ -328,7 +333,9 @@ public class DeliveryDispatchTests
                         Guid.NewGuid(),
                         null,
                         [])
-                    : new FixedAccessContextProvider(accessContext));
+                    : new FixedAccessContextProvider(accessContext),
+                issuanceLookup ?? new FakeDeliveryIssuanceLookup(),
+                new FakeDeliveryProcessingDepartmentDirectory(null));
 
             return new DeliveryDispatchTestApp(
                 deliveryDb,
@@ -382,6 +389,95 @@ public class DeliveryDispatchTests
             await DeliveryDb.DisposeAsync();
             await InventoryDb.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task CreateAsync_FulfilledRequisitionWithIssuance_IsAllowed()
+    {
+        var departmentId = Guid.NewGuid();
+        var requisitionId = Guid.NewGuid();
+        var issuanceId = Guid.NewGuid();
+        var requisitionLookup = new FixedRequisitionLookup(
+            requisitionId,
+            "Fulfilled",
+            departmentId);
+        var issuanceLookup = new FakeDeliveryIssuanceLookup();
+
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            accessContext: CreateAccessContext(departmentId),
+            requisitionLookup: requisitionLookup,
+            issuanceLookup: issuanceLookup);
+
+        requisitionLookup.ItemQuantityRequested = 2m;
+        requisitionLookup.InventoryItemId = app.InventoryItemId;
+        issuanceLookup.Issuances[issuanceId] = new DeliveryIssuanceSource(
+            issuanceId,
+            "ISS-202612-0001",
+            requisitionId,
+            "Issued",
+            [new DeliveryIssuanceLineSource(
+                app.InventoryItemId,
+                app.Location.Id,
+                2m)]);
+
+        var response = await app.Service.CreateAsync(
+            new CreateDeliveryRequest
+            {
+                RequisitionId = requisitionId,
+                IssuanceId = issuanceId,
+                PreparedByEmployeeId = Guid.NewGuid(),
+                Items = [
+                    new CreateDeliveryItemRequest
+                    {
+                        InventoryItemId = app.InventoryItemId,
+                        StorageLocationId = app.Location.Id,
+                        QuantityPrepared = 2m
+                    }
+                ]
+            });
+
+        Assert.Equal(issuanceId, response.IssuanceId);
+        Assert.True(response.IsFulfillmentLinked);
+    }
+
+    [Fact]
+    public async Task CreateAsync_FulfilledRequisitionWithoutIssuance_IsRejected()
+    {
+        var departmentId = Guid.NewGuid();
+        var requisitionId = Guid.NewGuid();
+        var requisitionLookup = new FixedRequisitionLookup(
+            requisitionId,
+            "Fulfilled",
+            departmentId);
+
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            accessContext: CreateAccessContext(departmentId),
+            requisitionLookup: requisitionLookup);
+
+        requisitionLookup.ItemQuantityRequested = 2m;
+        requisitionLookup.InventoryItemId = app.InventoryItemId;
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(
+                new CreateDeliveryRequest
+                {
+                    RequisitionId = requisitionId,
+                    PreparedByEmployeeId = Guid.NewGuid(),
+                    Items = [
+                        new CreateDeliveryItemRequest
+                        {
+                            InventoryItemId = app.InventoryItemId,
+                            StorageLocationId = app.Location.Id,
+                            QuantityPrepared = 2m
+                        }
+                    ]
+                }));
+
+        Assert.Contains("approved requisition", exception.Message);
     }
 
     [Fact]
@@ -628,6 +724,36 @@ public class DeliveryDispatchTests
             CancellationToken cancellationToken = default)
         {
             return Task.FromResult(false);
+        }
+    }
+
+    private sealed class FixedRequisitionLookup(
+        Guid requisitionId,
+        string status,
+        Guid departmentId) : IRequisitionDeliveryLookup
+    {
+        public Guid InventoryItemId { get; set; }
+
+        public decimal ItemQuantityRequested { get; set; }
+
+        public Task<RequisitionDeliverySource?> GetRequisitionAsync(
+            Guid id,
+            CancellationToken cancellationToken = default)
+        {
+            if (id != requisitionId)
+                return Task.FromResult<RequisitionDeliverySource?>(null);
+
+            return Task.FromResult<RequisitionDeliverySource?>(
+                new RequisitionDeliverySource(
+                    requisitionId,
+                    "CS-26-12-005",
+                    status,
+                    departmentId,
+                    [
+                        new RequisitionDeliveryItemSource(
+                            InventoryItemId,
+                            ItemQuantityRequested)
+                    ]));
         }
     }
 

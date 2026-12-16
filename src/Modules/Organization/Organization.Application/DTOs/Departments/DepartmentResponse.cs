@@ -5,4 +5,5 @@ public sealed record DepartmentResponse(
     string Code,
     string Name,
     bool IsActive,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    bool IsProcessingDepartment = false);

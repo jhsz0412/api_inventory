@@ -190,6 +190,27 @@ public sealed class RequisitionService : IRequisitionService
             .ToArray();
     }
 
+    public async Task<IReadOnlyCollection<RequisitionResponse>>
+        GetAllForIntegrationAsync(
+            CancellationToken cancellationToken = default)
+    {
+        // Trusted cross-module read for the centralized fulfillment queue.
+        // The queue service applies processing-department authorization before
+        // it exposes any requisition data.
+        var requisitions = await _repository.GetAllAsync(cancellationToken);
+
+        if (requisitions.Count == 0)
+            return [];
+
+        var lookups = await LoadLookupsAsync(
+            requisitions,
+            cancellationToken);
+
+        return requisitions
+            .Select(requisition => MapToResponse(requisition, lookups))
+            .ToArray();
+    }
+
     public async Task<RequisitionResponse?> ChangeReceivedByAsync(
         Guid requisitionId,
         UpdateRequisitionReceivedByRequest request,

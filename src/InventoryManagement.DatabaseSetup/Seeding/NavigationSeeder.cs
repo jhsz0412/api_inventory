@@ -168,6 +168,14 @@ public static class NavigationSeeder
             "StockMovements", "Stock Movements",
             "/inventory/stock-movements", "arrow-left-right", "Inventory", 7);
 
+        EnsureMenu(
+            "Fulfillment", "Fulfillment",
+            null, "clipboard-check", null, 5);
+
+        EnsureMenu(
+            "FulfillmentQueue", "Fulfillment Queue",
+            "/fulfillment", "list-checks", "Fulfillment", 1);
+
         await navigationDb.SaveChangesAsync(cancellationToken);
 
         // 5. Assign every menu item to the SYSADMIN group.

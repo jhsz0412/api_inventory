@@ -32,8 +32,20 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
             ?? throw new KeyNotFoundException(
                 $"Delivery '{deliveryId}' was not found.");
 
-        // A warehouse issuance already deducted the requisition stock. The
-        // delivery dispatch path must not deduct it a second time.
+        // Fulfillment-linked deliveries reference a formal issuance document
+        // that already deducted the stock. Dispatch only changes the delivery
+        // status and the requisition was already updated by the issuance.
+        if (existingDelivery.IsFulfillmentLinked)
+        {
+            return await _deliveryService.DispatchAsync(
+                deliveryId,
+                dispatchedByEmployeeId,
+                cancellationToken);
+        }
+
+        // An unrelated delivery must not deduct stock that a warehouse
+        // issuance already deducted. The delivery dispatch path keeps its
+        // existing stock deduction for workflows without an issuance.
         if (await _requisitionIssuanceService.HasIssuedDocumentAsync(
                 existingDelivery.RequisitionId,
                 cancellationToken))

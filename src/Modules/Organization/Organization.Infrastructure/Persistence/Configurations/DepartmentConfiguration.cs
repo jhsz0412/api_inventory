@@ -29,5 +29,17 @@ public sealed class DepartmentConfiguration
 
         entity.HasIndex(department => department.Code)
             .IsUnique();
+
+        // A department is the centralized processing department while this is
+        // true. The filtered unique index guarantees at most one designated
+        // department at the database level.
+        entity.Property(department => department.IsProcessingDepartment)
+            .HasDefaultValue(false)
+            .IsRequired();
+
+        entity.HasIndex(department => department.IsProcessingDepartment)
+            .IsUnique()
+            .HasFilter("[IsProcessingDepartment] = 1")
+            .HasDatabaseName("UX_Departments_ProcessingDepartment");
     }
 }

@@ -18,6 +18,8 @@ public sealed class DeliveryConfiguration : IEntityTypeConfiguration<DeliveryEnt
 
         builder.HasIndex(x => x.DeliveryNumber).IsUnique();
         builder.Property(x => x.RequisitionId).IsRequired();
+        builder.Property(x => x.IssuanceId);
+        builder.HasIndex(x => x.IssuanceId);
         builder.Property(x => x.Status).HasConversion<int>().IsRequired();
         builder.Property(x => x.Remarks).HasMaxLength(500);
         builder.Property(x => x.CreatedAtUtc).IsRequired();

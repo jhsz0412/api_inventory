@@ -11,6 +11,10 @@ public sealed class DeliveryResponse
 
     public Guid RequisitionId { get; init; }
 
+    public Guid? IssuanceId { get; init; }
+
+    public bool IsFulfillmentLinked => IssuanceId.HasValue;
+
     public DeliveryStatus Status { get; init; }
 
     public Guid? PreparedByEmployeeId { get; init; }

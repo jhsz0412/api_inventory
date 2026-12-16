@@ -118,39 +118,76 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task CreateAsync_GlobalReadAcrossDepartments_ThrowsKeyNotFound()
+    public async Task CreateAsync_GlobalAccessEmployee_IssuesOtherDepartmentRequisition()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
 
-        // data.global.read widens read visibility only. It must never
-        // authorize issuing stock for another department's requisition.
+        // Global access (data.global.read, held by the System Administrator)
+        // may issue any requisition regardless of department membership.
         var service = app.CreateIssuanceService(
             app.GlobalReadAccessContext);
 
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.CreateAsync(
-                app.OtherRequisition.Id,
-                app.CreateIssuanceRequest(app.OtherRequisition),
-                app.EmployeeId));
-    }
-
-    [Fact]
-    public async Task CreateAsync_OwnDepartment_CreatesIssuance()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        var service = app.CreateIssuanceService(
-            app.StandardAccessContext);
-
         var result = await service.CreateAsync(
-            app.OwnRequisition.Id,
-            app.CreateIssuanceRequest(app.OwnRequisition),
+            app.OtherRequisition.Id,
+            app.CreateIssuanceRequest(app.OtherRequisition),
             app.EmployeeId);
 
         Assert.Equal("Issued", result.Status);
         Assert.Equal(
-            app.OwnRequisition.RequisitionNumber,
+            app.OtherRequisition.RequisitionNumber,
             result.RequisitionNumber);
+    }
+
+    [Fact]
+    public async Task CreateAsync_RequestingDepartmentWithoutProcessingDesignation_IsDenied()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        // Phase 7 centralized issuance: an ordinary requesting department
+        // employee can no longer issue stock, even for its own requisition.
+        var service = app.CreateIssuanceService(
+            app.StandardAccessContext);
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => service.CreateAsync(
+                app.OwnRequisition.Id,
+                app.CreateIssuanceRequest(app.OwnRequisition),
+                app.EmployeeId));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ProcessingDepartment_IssuesOtherDepartmentRequisition()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        var service = app.CreateIssuanceService(
+            app.ProcessingAccessContext);
+
+        var result = await service.CreateAsync(
+            app.OtherRequisition.Id,
+            app.CreateIssuanceRequest(app.OtherRequisition),
+            app.ProcessingEmployeeId);
+
+        Assert.Equal("Issued", result.Status);
+        Assert.Equal(
+            app.OtherRequisition.RequisitionNumber,
+            result.RequisitionNumber);
+    }
+
+    [Fact]
+    public async Task CreateAsync_ProcessingDepartment_IssuesOwnDepartmentRequisition()
+    {
+        await using var app = await WarehouseTestApp.CreateAsync();
+
+        var service = app.CreateIssuanceService(
+            app.ProcessingAccessContext);
+
+        var result = await service.CreateAsync(
+            app.OwnRequisition.Id,
+            app.CreateIssuanceRequest(app.OwnRequisition),
+            app.ProcessingEmployeeId);
+
+        Assert.Equal("Issued", result.Status);
     }
 
     [Fact]
@@ -440,6 +477,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
         private readonly FakeRequisitionOrganizationDirectory _organization;
         private readonly FakeRequisitionApprovalSummaryProvider _approvals;
         private readonly FakeIssuanceUnitOfWork _unitOfWork;
+        private readonly Guid _processingDepartmentId;
 
         private WarehouseTestApp(
             RequisitionsDbContext db,
@@ -454,7 +492,9 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             FakeIssuanceUnitOfWork unitOfWork,
             Guid ownDepartmentId,
             Guid otherDepartmentId,
+            Guid processingDepartmentId,
             Guid employeeId,
+            Guid processingEmployeeId,
             Requisition ownRequisition,
             Requisition otherRequisition,
             RequisitionIssuance ownIssuance,
@@ -479,7 +519,10 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             _unitOfWork = unitOfWork;
             OwnDepartmentId = ownDepartmentId;
             OtherDepartmentId = otherDepartmentId;
+            _processingDepartmentId = processingDepartmentId;
+            ProcessingDepartmentId = processingDepartmentId;
             EmployeeId = employeeId;
+            ProcessingEmployeeId = processingEmployeeId;
             OwnRequisition = ownRequisition;
             OtherRequisition = otherRequisition;
             OwnIssuance = ownIssuance;
@@ -497,7 +540,11 @@ public class RequisitionWarehouseDepartmentVisibilityTests
 
         public Guid OtherDepartmentId { get; }
 
+        public Guid ProcessingDepartmentId { get; }
+
         public Guid EmployeeId { get; }
+
+        public Guid ProcessingEmployeeId { get; }
 
         public Requisition OwnRequisition { get; }
 
@@ -544,6 +591,9 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 OwnDepartmentId,
                 AccessPermissions.DataGlobalRead);
 
+        public AccessContext ProcessingAccessContext =>
+            new(Guid.NewGuid(), ProcessingEmployeeId, ProcessingDepartmentId, []);
+
         public static async Task<WarehouseTestApp> CreateAsync()
         {
             var db = new RequisitionsDbContext(
@@ -560,6 +610,9 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             var otherDepartmentId = organization.AddDepartment(
                 "RC-002",
                 "Finance");
+            var processingDepartmentId = organization.AddDepartment(
+                "WH-001",
+                "Central Warehouse");
 
             var employeeId = organization.AddEmployee(
                 ownDepartmentId,
@@ -571,6 +624,11 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 "EMP-002",
                 "Juan",
                 "Dela Cruz");
+            var processingEmployeeId = organization.AddEmployee(
+                processingDepartmentId,
+                "EMP-003",
+                "Ana",
+                "Reyes");
 
             var ownRequisition = CreateRequisition(
                 ownDepartmentId,
@@ -647,7 +705,9 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 new FakeIssuanceUnitOfWork(),
                 ownDepartmentId,
                 otherDepartmentId,
+                processingDepartmentId,
                 employeeId,
+                processingEmployeeId,
                 ownRequisition,
                 otherRequisition,
                 ownIssuance,
@@ -671,7 +731,8 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 _unitOfWork,
                 _organization,
                 _approvals,
-                new FakeAccessContextProvider(accessContext));
+                new FakeAccessContextProvider(accessContext),
+                new FakeProcessingDepartmentDirectory(_processingDepartmentId));
         }
 
         public RequisitionIssuanceReturnService CreateReturnService(

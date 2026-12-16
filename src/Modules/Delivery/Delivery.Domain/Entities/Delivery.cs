@@ -13,6 +13,15 @@ public sealed class Delivery
 
     public Guid RequisitionId { get; private set; }
 
+    /// <summary>
+    /// When set, the delivery transfers stock that was already formally issued
+    /// through this Requisitions issuance document. Dispatch then does not
+    /// deduct stock a second time. Null for unrelated delivery workflows.
+    /// </summary>
+    public Guid? IssuanceId { get; private set; }
+
+    public bool IsFulfillmentLinked => IssuanceId.HasValue;
+
     public DeliveryStatus Status { get; private set; }
 
     public Guid? PreparedByEmployeeId { get; private set; }
@@ -74,6 +83,24 @@ public sealed class Delivery
         Status = DeliveryStatus.Preparing;
         CreatedAtUtc = DateTime.UtcNow;
         Remarks = NormalizeRemarks(remarks);
+    }
+
+    public void LinkToIssuance(Guid issuanceId)
+    {
+        if (issuanceId == Guid.Empty)
+            throw new ArgumentException(
+                "Issuance ID cannot be empty.",
+                nameof(issuanceId));
+
+        if (Status != DeliveryStatus.Preparing)
+            throw new InvalidOperationException(
+                "A delivery can only be linked to an issuance while it is being prepared.");
+
+        if (IssuanceId.HasValue && IssuanceId.Value != issuanceId)
+            throw new InvalidOperationException(
+                "The delivery is already linked to a different issuance document.");
+
+        IssuanceId = issuanceId;
     }
 
     public void AddItem(DeliveryItem item)

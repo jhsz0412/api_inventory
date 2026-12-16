@@ -42,6 +42,9 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("DispatchedByEmployeeId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("IssuanceId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("PreparedByEmployeeId")
                         .HasColumnType("uniqueidentifier");
 
@@ -62,6 +65,8 @@ namespace Delivery.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DeliveryNumber")
                         .IsUnique();
+
+                    b.HasIndex("IssuanceId");
 
                     b.HasIndex("RequisitionId");
 

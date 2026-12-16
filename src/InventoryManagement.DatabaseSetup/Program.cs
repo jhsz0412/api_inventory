@@ -21,6 +21,8 @@ using Requisitions.Infrastructure;
 using Requisitions.Infrastructure.Persistence;
 using Navigation.Infrastructure;
 using Navigation.Infrastructure.Persistence;
+using Fulfillment.Infrastructure;
+using Fulfillment.Infrastructure.Persistence;
 
 var apiProjectPath = Path.GetFullPath(
     Path.Combine(
@@ -70,6 +72,7 @@ services.AddScoped<
 services.AddDeliveryInfrastructure(configuration);
 services.AddApprovalsInfrastructure(configuration);
 services.AddNavigationInfrastructure(configuration);
+services.AddFulfillmentInfrastructure(configuration);
 
 await using var serviceProvider = services.BuildServiceProvider();
 
@@ -92,7 +95,8 @@ var contexts = new DbContext[]
     scope.ServiceProvider.GetRequiredService<RequisitionsDbContext>(),
     scope.ServiceProvider.GetRequiredService<DeliveryDbContext>(),
     scope.ServiceProvider.GetRequiredService<ApprovalsDbContext>(),
-    scope.ServiceProvider.GetRequiredService<NavigationDbContext>()
+    scope.ServiceProvider.GetRequiredService<NavigationDbContext>(),
+    scope.ServiceProvider.GetRequiredService<FulfillmentDbContext>()
 };
 
 Console.WriteLine("Inventory Management database migration");

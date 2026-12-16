@@ -21,6 +21,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     private readonly IRequisitionOrganizationDirectory _organizationDirectory;
     private readonly IRequisitionApprovalSummaryProvider _approvalSummaryProvider;
     private readonly IAccessContextProvider _accessContextProvider;
+    private readonly IProcessingDepartmentDirectory _processingDepartmentDirectory;
 
     public RequisitionIssuanceService(
         IRequisitionRepository requisitionRepository,
@@ -29,7 +30,8 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         IRequisitionIssuanceUnitOfWork unitOfWork,
         IRequisitionOrganizationDirectory organizationDirectory,
         IRequisitionApprovalSummaryProvider approvalSummaryProvider,
-        IAccessContextProvider accessContextProvider)
+        IAccessContextProvider accessContextProvider,
+        IProcessingDepartmentDirectory processingDepartmentDirectory)
     {
         _requisitionRepository = requisitionRepository;
         _issuanceRepository = issuanceRepository;
@@ -38,6 +40,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         _organizationDirectory = organizationDirectory;
         _approvalSummaryProvider = approvalSummaryProvider;
         _accessContextProvider = accessContextProvider;
+        _processingDepartmentDirectory = processingDepartmentDirectory;
     }
 
     public async Task<RequisitionIssuanceDetailResponse> CreateAsync(
@@ -158,6 +161,26 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         return await MapDetailAsync(issuance, cancellationToken);
     }
 
+    public async Task<RequisitionIssuanceDetailResponse?>
+        GetByIdForIntegrationAsync(
+            Guid issuanceId,
+            CancellationToken cancellationToken = default)
+    {
+        if (issuanceId == Guid.Empty)
+            throw new ArgumentException(
+                "Issuance ID is required.",
+                nameof(issuanceId));
+
+        // Trusted cross-module read. The calling integration decides access.
+        var issuance = await _issuanceRepository.GetByIdAsync(
+            issuanceId,
+            cancellationToken);
+
+        return issuance is null
+            ? null
+            : await MapDetailAsync(issuance, cancellationToken);
+    }
+
     public Task<bool> HasIssuedDocumentAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default)
@@ -200,6 +223,20 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         if (access.DepartmentId is null)
             return false;
 
+        // The designated centralized processing department may read the
+        // issuance history of any requisition it processes.
+        var processingDepartmentId =
+            await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
+                cancellationToken);
+
+        if (processingDepartmentId.HasValue &&
+            access.DepartmentId.Value == processingDepartmentId.Value)
+        {
+            return await _requisitionRepository.GetByIdAsync(
+                requisitionId,
+                cancellationToken) is not null;
+        }
+
         return await _requisitionRepository.GetByIdInDepartmentAsync(
             requisitionId,
             access.DepartmentId.Value,
@@ -228,9 +265,13 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     }
 
     /// <summary>
-    /// Resolves write authorization through the parent requisition. Only the
-    /// caller's own department qualifies; data.global.read widens read
-    /// visibility only and is intentionally ignored here.
+    /// Resolves warehouse issuance write authorization. Centralized
+    /// fulfillment means only an employee of the designated processing
+    /// department may issue stock, including for another department's
+    /// requisition. Global access (data.global.read, held by the System
+    /// Administrator) may issue any requisition regardless of department.
+    /// The controller policy enforces the functional permission. When no
+    /// processing department is designated, non-global issuance is denied.
     /// </summary>
     private async Task<bool> CanWriteRequisitionAsync(
         Guid requisitionId,
@@ -238,12 +279,31 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
-        if (access?.DepartmentId is null)
+        if (access is null)
             return false;
 
-        return await _requisitionRepository.GetByIdInDepartmentAsync(
+        if (access.HasGlobalAccess)
+        {
+            return await _requisitionRepository.GetByIdAsync(
+                requisitionId,
+                cancellationToken) is not null;
+        }
+
+        if (access.DepartmentId is null)
+            return false;
+
+        var processingDepartmentId =
+            await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
+                cancellationToken);
+
+        if (processingDepartmentId is null ||
+            access.DepartmentId.Value != processingDepartmentId.Value)
+        {
+            return false;
+        }
+
+        return await _requisitionRepository.GetByIdAsync(
             requisitionId,
-            access.DepartmentId.Value,
             cancellationToken) is not null;
     }
 

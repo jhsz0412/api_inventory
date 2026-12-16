@@ -155,6 +155,11 @@ public class RequisitionApprovalCoordinatorTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<IReadOnlyCollection<RequisitionResponse>>
+            GetAllForIntegrationAsync(
+                CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<RequisitionResponse?> AddItemAsync(
             Guid requisitionId,
             AddRequisitionItemRequest request,

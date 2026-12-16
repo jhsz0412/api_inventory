@@ -504,7 +504,9 @@ public class DeliveryDispatchTransactionTests
                     Guid.NewGuid(),
                     Guid.NewGuid(),
                     Guid.NewGuid(),
-                    []));
+                    []),
+                new FakeDeliveryIssuanceLookup(),
+                new FakeDeliveryProcessingDepartmentDirectory());
 
             return new DispatchTestApp(
                 connectionString,
@@ -548,7 +550,9 @@ public class DeliveryDispatchTransactionTests
                     Guid.NewGuid(),
                     Guid.NewGuid(),
                     null,
-                    []));
+                    []),
+                new FakeDeliveryIssuanceLookup(),
+                new FakeDeliveryProcessingDepartmentDirectory());
 
             return new Dispatcher(service, deliveryDb, inventoryDb);
         }

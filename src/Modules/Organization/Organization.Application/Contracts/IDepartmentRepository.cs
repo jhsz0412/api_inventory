@@ -12,6 +12,17 @@ public interface IDepartmentRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<Department?> GetProcessingDepartmentAsync(
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns tracked processing department rows other than the excluded id,
+    /// so a designation change can clear the previous designation in one save.
+    /// </summary>
+    Task<IReadOnlyList<Department>> GetOtherProcessingDepartmentsAsync(
+        Guid excludeId,
+        CancellationToken cancellationToken = default);
+
     Task<bool> ExistsByCodeAsync(
         string code,
         Guid? excludeId = null,

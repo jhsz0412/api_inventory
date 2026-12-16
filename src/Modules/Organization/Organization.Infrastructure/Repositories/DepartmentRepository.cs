@@ -27,6 +27,28 @@ public sealed class DepartmentRepository(
                 cancellationToken);
     }
 
+    public async Task<Department?> GetProcessingDepartmentAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Departments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                department => department.IsProcessingDepartment,
+                cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Department>>
+        GetOtherProcessingDepartmentsAsync(
+            Guid excludeId,
+            CancellationToken cancellationToken = default)
+    {
+        return await dbContext.Departments
+            .Where(department =>
+                department.IsProcessingDepartment &&
+                department.Id != excludeId)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<bool> ExistsByCodeAsync(
         string code,
         Guid? excludeId = null,

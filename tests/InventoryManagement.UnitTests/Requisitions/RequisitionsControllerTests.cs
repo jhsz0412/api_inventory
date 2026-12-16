@@ -152,6 +152,12 @@ public class RequisitionsControllerTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionIssuanceDetailResponse?>
+            GetByIdForIntegrationAsync(
+                Guid issuanceId,
+                CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<bool> HasIssuedDocumentAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default) =>
@@ -258,6 +264,11 @@ public class RequisitionsControllerTests
 
         public Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
             CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyCollection<RequisitionResponse>>
+            GetAllForIntegrationAsync(
+                CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task<RequisitionResponse?> AddItemAsync(

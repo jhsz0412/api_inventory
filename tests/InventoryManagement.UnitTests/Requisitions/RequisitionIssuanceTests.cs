@@ -1083,7 +1083,8 @@ public class RequisitionIssuanceTests
                         Guid.NewGuid(),
                         issuerId,
                         departmentId,
-                        [])));
+                        [])),
+                new FakeProcessingDepartmentDirectory(departmentId));
 
             return new RequisitionIssuanceTestApp(
                 requisitionsDb,
@@ -1355,6 +1356,12 @@ public class RequisitionIssuanceTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionIssuanceDetailResponse?>
+            GetByIdForIntegrationAsync(
+                Guid issuanceId,
+                CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<bool> HasIssuedDocumentAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default) =>
@@ -1383,6 +1390,11 @@ public class RequisitionIssuanceTests
         public Task<RequisitionResponse?> GetByIdForIntegrationAsync(
             Guid id,
             CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyCollection<RequisitionResponse>>
+            GetAllForIntegrationAsync(
+                CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task<bool> IsWritableByCurrentUserAsync(

@@ -42,6 +42,14 @@ public interface IRequisitionService
     Task<IReadOnlyCollection<RequisitionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns every requisition without applying departmental visibility.
+    /// Reserved for trusted cross-module integrations such as the centralized
+    /// fulfillment queue. Never expose it over HTTP.
+    /// </summary>
+    Task<IReadOnlyCollection<RequisitionResponse>> GetAllForIntegrationAsync(
+        CancellationToken cancellationToken = default);
+
     Task<RequisitionResponse?> AddItemAsync(
         Guid requisitionId,
         AddRequisitionItemRequest request,

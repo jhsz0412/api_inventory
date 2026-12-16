@@ -32,8 +32,17 @@ public static class IdentitySeeder
         "deliveries.recover",
         "deliveries.update",
 
+        // Fulfillment
+        "fulfillment.accept",
+        "fulfillment.issue",
+        "fulfillment.prepare",
+        "fulfillment.read",
+        "fulfillment.receive",
+        "fulfillment.verify",
+
         // Organization - Departments
         "departments.create",
+        "departments.processing.manage",
         "departments.read",
         "departments.update",
 

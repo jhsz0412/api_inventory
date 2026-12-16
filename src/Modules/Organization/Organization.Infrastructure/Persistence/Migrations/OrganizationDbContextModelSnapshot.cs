@@ -39,6 +39,11 @@ namespace Organization.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsProcessingDepartment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -48,6 +53,11 @@ namespace Organization.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("IsProcessingDepartment")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Departments_ProcessingDepartment")
+                        .HasFilter("[IsProcessingDepartment] = 1");
 
                     b.ToTable("Departments", "Organization");
                 });

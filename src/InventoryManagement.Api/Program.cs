@@ -1,6 +1,10 @@
 using Delivery.Application.Interfaces;
 using Delivery.Infrastructure;
 using Delivery.Presentation.Controllers;
+using Fulfillment.Application.Contracts;
+using Fulfillment.Application.Interfaces;
+using Fulfillment.Infrastructure;
+using Fulfillment.Presentation.Controllers;
 using Identity.Application.Interfaces;
 using Identity.Infrastructure;
 using Identity.Presentation.Controllers;
@@ -78,7 +82,9 @@ builder.Services
     .AddApplicationPart(
         typeof(MenuItemsController).Assembly)
     .AddApplicationPart(
-        typeof(SearchController).Assembly);
+        typeof(SearchController).Assembly)
+    .AddApplicationPart(
+        typeof(FulfillmentController).Assembly);
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -110,6 +116,7 @@ builder.Services.AddReportingInfrastructure(builder.Configuration);
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddApprovalsInfrastructure(builder.Configuration);
 builder.Services.AddNavigationInfrastructure(builder.Configuration);
+builder.Services.AddFulfillmentInfrastructure(builder.Configuration);
 
 builder.Services.AddHttpContextAccessor();
 
@@ -311,6 +318,46 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     ISearchService,
     SearchService>();
+
+// Centralized fulfillment adapters. The processing department designation is
+// read from Organization data; nothing is hardcoded.
+builder.Services.AddScoped<ProcessingDepartmentDirectory>();
+
+builder.Services.AddScoped<
+    Requisitions.Application.Contracts.IProcessingDepartmentDirectory>(
+    provider => provider.GetRequiredService<ProcessingDepartmentDirectory>());
+
+builder.Services.AddScoped<
+    Fulfillment.Application.Contracts.IProcessingDepartmentDirectory>(
+    provider => provider.GetRequiredService<ProcessingDepartmentDirectory>());
+
+builder.Services.AddScoped<
+    Delivery.Application.Contracts.IProcessingDepartmentDirectory>(
+    provider => provider.GetRequiredService<ProcessingDepartmentDirectory>());
+
+builder.Services.AddScoped<
+    IFulfillmentRequisitionSource,
+    FulfillmentRequisitionSourceAdapter>();
+
+builder.Services.AddScoped<
+    IFulfillmentApprovalLookup,
+    FulfillmentApprovalLookup>();
+
+builder.Services.AddScoped<
+    IFulfillmentOrganizationDirectory,
+    FulfillmentOrganizationDirectory>();
+
+builder.Services.AddScoped<
+    IFulfillmentInventoryService,
+    FulfillmentInventoryService>();
+
+builder.Services.AddScoped<
+    IFulfillmentIssuanceGateway,
+    FulfillmentIssuanceGateway>();
+
+builder.Services.AddScoped<
+    Delivery.Application.Contracts.IDeliveryIssuanceLookup,
+    DeliveryIssuanceLookup>();
 
 var app = builder.Build();
 
