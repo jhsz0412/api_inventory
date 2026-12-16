@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Inventory.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(InventoryDbContext))]
-    [Migration("20261215042642_InitialInventory")]
+    [Migration("20261216110532_InitialInventory")]
     partial class InitialInventory
     {
         /// <inheritdoc />

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Fulfillment.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(FulfillmentDbContext))]
-    [Migration("20261216082644_InitialFulfillment")]
+    [Migration("20261216110620_InitialFulfillment")]
     partial class InitialFulfillment
     {
         /// <inheritdoc />

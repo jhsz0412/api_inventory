@@ -12,7 +12,7 @@ using Planning.Infrastructure.Persistence;
 namespace Planning.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(PlanningDbContext))]
-    [Migration("20261215042635_InitialPlanning")]
+    [Migration("20261216110525_InitialPlanning")]
     partial class InitialPlanning
     {
         /// <inheritdoc />
@@ -97,6 +97,9 @@ namespace Planning.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CreatedByEmployeeId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("DepartmentId")
                         .HasColumnType("uniqueidentifier");

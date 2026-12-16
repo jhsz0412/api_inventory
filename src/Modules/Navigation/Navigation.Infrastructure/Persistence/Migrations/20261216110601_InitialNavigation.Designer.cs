@@ -12,7 +12,7 @@ using Navigation.Infrastructure.Persistence;
 namespace Navigation.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(NavigationDbContext))]
-    [Migration("20261215042708_InitialNavigation")]
+    [Migration("20261216110601_InitialNavigation")]
     partial class InitialNavigation
     {
         /// <inheritdoc />

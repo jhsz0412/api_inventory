@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Delivery.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(DeliveryDbContext))]
-    [Migration("20261216082655_AddDeliveryIssuanceLink")]
-    partial class AddDeliveryIssuanceLink
+    [Migration("20261216110547_InitialDelivery")]
+    partial class InitialDelivery
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)

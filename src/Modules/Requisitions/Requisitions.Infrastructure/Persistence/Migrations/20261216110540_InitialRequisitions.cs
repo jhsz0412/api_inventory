@@ -407,11 +407,11 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                 column: "RequisitionNumber",
                 unique: true);
 
-            // Employees, InventoryItems, and StorageLocations live in other
-            // module DbContexts, so EF Core cannot model these relationships.
-            // The database-level foreign keys are added here to preserve
-            // referential integrity and issuance history. ON DELETE NO ACTION
-            // keeps historical documents from being cascaded away.
+            // Cross-module foreign keys.
+            // Employees belongs to Organization.
+            // InventoryItems and StorageLocations belong to Inventory.
+            // These constraints preserve database-level referential integrity.
+
             migrationBuilder.Sql(
                 "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
                 "WHERE name = N'FK_Requisitions_Employees_ReceivedByEmployeeId') " +
@@ -443,13 +443,15 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                 "[FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId] FOREIGN KEY " +
                 "([StorageLocationId]) REFERENCES [StorageLocations] ([Id]) " +
                 "ON DELETE NO ACTION;");
+
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Dropped first because the referenced tables belong to the
-            // Organization and Inventory modules.
+
+            // Remove cross-module foreign keys before dropping tables.
+
             migrationBuilder.Sql(
                 "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
                 "WHERE name = N'FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId') " +
@@ -473,6 +475,7 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                 "WHERE name = N'FK_Requisitions_Employees_ReceivedByEmployeeId') " +
                 "ALTER TABLE [Requisitions] DROP CONSTRAINT " +
                 "[FK_Requisitions_Employees_ReceivedByEmployeeId];");
+
 
             migrationBuilder.DropTable(
                 name: "RequisitionCorrectionNumberSequences");

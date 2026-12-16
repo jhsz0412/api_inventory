@@ -12,7 +12,7 @@ using Requisitions.Infrastructure.Persistence;
 namespace Requisitions.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(RequisitionsDbContext))]
-    [Migration("20261215042651_InitialRequisitions")]
+    [Migration("20261216110540_InitialRequisitions")]
     partial class InitialRequisitions
     {
         /// <inheritdoc />

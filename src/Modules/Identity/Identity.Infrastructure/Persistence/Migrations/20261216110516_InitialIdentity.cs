@@ -174,11 +174,6 @@ namespace Identity.Infrastructure.Persistence.Migrations
                 column: "UserName",
                 unique: true);
 
-            // Users.EmployeeId points at the Organization module's Employees
-            // table. EF Core cannot model a relationship that spans two
-            // DbContexts, so the database-level foreign key is added here to
-            // preserve referential integrity. ON DELETE NO ACTION keeps
-            // historical accounts from being cascaded away.
             migrationBuilder.Sql(
                 "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
                 "WHERE name = N'FK_Users_Employees_EmployeeId') " +
@@ -190,14 +185,12 @@ namespace Identity.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Must be dropped before the tables it links. The Organization
-            // module owns Employees and drops it in its own migration.
             migrationBuilder.Sql(
                 "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
                 "WHERE name = N'FK_Users_Employees_EmployeeId') " +
                 "ALTER TABLE [Users] DROP CONSTRAINT " +
                 "[FK_Users_Employees_EmployeeId];");
-
+                
             migrationBuilder.DropTable(
                 name: "RevokedTokens");
 

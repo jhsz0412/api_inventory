@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Approvals.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(ApprovalsDbContext))]
-    [Migration("20261216054324_AddPpmpApprovalSupport")]
-    partial class AddPpmpApprovalSupport
+    [Migration("20261216110554_InitialApprovals")]
+    partial class InitialApprovals
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)

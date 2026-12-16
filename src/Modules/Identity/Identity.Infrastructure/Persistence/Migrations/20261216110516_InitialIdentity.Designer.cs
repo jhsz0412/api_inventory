@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Identity.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(IdentityDbContext))]
-    [Migration("20261215042629_InitialIdentity")]
+    [Migration("20261216110516_InitialIdentity")]
     partial class InitialIdentity
     {
         /// <inheritdoc />

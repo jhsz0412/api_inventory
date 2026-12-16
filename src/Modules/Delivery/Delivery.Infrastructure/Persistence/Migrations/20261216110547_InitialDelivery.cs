@@ -18,6 +18,7 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                     Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     DeliveryNumber = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
                     RequisitionId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    IssuanceId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     Status = table.Column<int>(type: "int", nullable: false),
                     PreparedByEmployeeId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     DispatchedByEmployeeId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
@@ -58,6 +59,11 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                 table: "Deliveries",
                 column: "DeliveryNumber",
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Deliveries_IssuanceId",
+                table: "Deliveries",
+                column: "IssuanceId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Deliveries_RequisitionId",

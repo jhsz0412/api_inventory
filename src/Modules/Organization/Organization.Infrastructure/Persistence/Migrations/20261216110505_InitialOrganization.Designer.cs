@@ -12,7 +12,7 @@ using Organization.Infrastructure.Persistence;
 namespace Organization.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(OrganizationDbContext))]
-    [Migration("20261215042616_InitialOrganization")]
+    [Migration("20261216110505_InitialOrganization")]
     partial class InitialOrganization
     {
         /// <inheritdoc />
@@ -42,6 +42,11 @@ namespace Organization.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("IsProcessingDepartment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -51,6 +56,11 @@ namespace Organization.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Code")
                         .IsUnique();
+
+                    b.HasIndex("IsProcessingDepartment")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Departments_ProcessingDepartment")
+                        .HasFilter("[IsProcessingDepartment] = 1");
 
                     b.ToTable("Departments", "Organization");
                 });

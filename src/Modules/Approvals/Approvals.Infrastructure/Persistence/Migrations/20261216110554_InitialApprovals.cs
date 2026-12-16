@@ -16,8 +16,11 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ApprovalType = table.Column<int>(type: "int", nullable: false),
                     RequisitionApprovalId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     RequisitionId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    PpmpApprovalId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    PpmpId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     DepartmentId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     DepartmentApprovalWorkflowId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     ActorEmployeeId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
@@ -39,6 +42,7 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 {
                     Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     DepartmentId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ApprovalType = table.Column<int>(type: "int", nullable: false),
                     Name = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
                     IsActive = table.Column<bool>(type: "bit", nullable: false),
                     CreatedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
@@ -47,6 +51,24 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_DepartmentApprovalWorkflows", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PpmpApprovals",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    PpmpId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    DepartmentId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    IsCompleted = table.Column<bool>(type: "bit", nullable: false),
+                    IsRejected = table.Column<bool>(type: "bit", nullable: false),
+                    IsCancelled = table.Column<bool>(type: "bit", nullable: false),
+                    StartedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    CompletedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PpmpApprovals", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -82,6 +104,30 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                         name: "FK_DepartmentApprovalWorkflowSteps_DepartmentApprovalWorkflows_DepartmentApprovalWorkflowId",
                         column: x => x.DepartmentApprovalWorkflowId,
                         principalTable: "DepartmentApprovalWorkflows",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PpmpApprovalSteps",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    PpmpApprovalId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ApproverEmployeeId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    SequenceOrder = table.Column<int>(type: "int", nullable: false),
+                    Status = table.Column<int>(type: "int", nullable: false),
+                    ActedAtUtc = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    Comments = table.Column<string>(type: "nvarchar(2000)", maxLength: 2000, nullable: true),
+                    RowVersion = table.Column<byte[]>(type: "rowversion", rowVersion: true, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PpmpApprovalSteps", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_PpmpApprovalSteps_PpmpApprovals_PpmpApprovalId",
+                        column: x => x.PpmpApprovalId,
+                        principalTable: "PpmpApprovals",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -126,22 +172,27 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 columns: new[] { "DepartmentId", "OccurredAtUtc" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_ApprovalAuditLogs_PpmpId_OccurredAtUtc",
+                table: "ApprovalAuditLogs",
+                columns: new[] { "PpmpId", "OccurredAtUtc" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ApprovalAuditLogs_RequisitionId_OccurredAtUtc",
                 table: "ApprovalAuditLogs",
                 columns: new[] { "RequisitionId", "OccurredAtUtc" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_DepartmentApprovalWorkflows_DepartmentId_Active",
+                name: "IX_DepartmentApprovalWorkflows_DepartmentId_ApprovalType_Name",
                 table: "DepartmentApprovalWorkflows",
-                column: "DepartmentId",
-                unique: true,
-                filter: "[IsActive] = 1");
+                columns: new[] { "DepartmentId", "ApprovalType", "Name" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_DepartmentApprovalWorkflows_DepartmentId_Name",
+                name: "IX_DepartmentApprovalWorkflows_DepartmentId_Type_Active",
                 table: "DepartmentApprovalWorkflows",
-                columns: new[] { "DepartmentId", "Name" },
-                unique: true);
+                columns: new[] { "DepartmentId", "ApprovalType" },
+                unique: true,
+                filter: "[IsActive] = 1");
 
             migrationBuilder.CreateIndex(
                 name: "IX_DepartmentApprovalWorkflowSteps_DepartmentApprovalWorkflowId_ApproverEmployeeId",
@@ -153,6 +204,19 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 name: "IX_DepartmentApprovalWorkflowSteps_DepartmentApprovalWorkflowId_SequenceOrder",
                 table: "DepartmentApprovalWorkflowSteps",
                 columns: new[] { "DepartmentApprovalWorkflowId", "SequenceOrder" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PpmpApprovals_PpmpId_Open",
+                table: "PpmpApprovals",
+                column: "PpmpId",
+                unique: true,
+                filter: "[IsCompleted] = 0 AND [IsRejected] = 0 AND [IsCancelled] = 0");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_PpmpApprovalSteps_PpmpApprovalId_SequenceOrder",
+                table: "PpmpApprovalSteps",
+                columns: new[] { "PpmpApprovalId", "SequenceOrder" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -183,10 +247,16 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 name: "DepartmentApprovalWorkflowSteps");
 
             migrationBuilder.DropTable(
+                name: "PpmpApprovalSteps");
+
+            migrationBuilder.DropTable(
                 name: "RequisitionApprovalSteps");
 
             migrationBuilder.DropTable(
                 name: "DepartmentApprovalWorkflows");
+
+            migrationBuilder.DropTable(
+                name: "PpmpApprovals");
 
             migrationBuilder.DropTable(
                 name: "RequisitionApprovals");
