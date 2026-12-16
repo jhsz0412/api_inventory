@@ -283,7 +283,19 @@ builder.Services.AddScoped<
     ApprovalRequisitionLookup>();
 
 builder.Services.AddScoped<
+    IApprovalPpmpLookup,
+    ApprovalPpmpLookup>();
+
+builder.Services.AddScoped<
     RequisitionApprovalCoordinator>();
+
+builder.Services.AddScoped<
+    Planning.Application.Contracts.IPpmpApprovalCoordinator,
+    PpmpApprovalCoordinator>();
+
+builder.Services.AddScoped<
+    Planning.Application.Contracts.IPpmpApprovalAccessProvider,
+    PpmpApprovalAccessProvider>();
 
 builder.Services.AddScoped<
     GroupMenuVisibilityService>();

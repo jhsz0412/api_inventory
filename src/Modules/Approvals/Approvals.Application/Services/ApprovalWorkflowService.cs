@@ -25,6 +25,14 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         _accessContextProvider = accessContextProvider;
     }
 
+    /// <summary>
+    /// Creates a workflow and activates it in the same unit of work.
+    ///
+    /// Activating the new workflow deactivates the previous active workflow of
+    /// the same department and approval type. Workflows of other approval types
+    /// keep their state, so a requisition workflow and a PPMP workflow can be
+    /// active at the same time.
+    /// </summary>
     public async Task<ApprovalWorkflowResponse> CreateAsync(
         CreateApprovalWorkflowRequest request,
         Guid actorEmployeeId,
@@ -32,6 +40,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureActor(actorEmployeeId);
+        EnsureApprovalType(request.ApprovalType);
         ValidateSteps(request.Steps);
 
         await EnsureDepartmentAccessAsync(
@@ -43,30 +52,77 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         await EnsureApproversEligibleAsync(
             request.Steps, cancellationToken);
 
-        var existing = await _repository.GetWorkflowsByDepartmentAsync(
+        var departmentWorkflows = await _repository.GetWorkflowsByDepartmentAsync(
             request.DepartmentId, cancellationToken);
 
-        if (existing.Any(x => string.Equals(
-            x.Name, request.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+        // Names are unique per department and approval type, so the same name
+        // may exist once for requisitions and once for PPMPs.
+        if (departmentWorkflows.Any(x =>
+            x.ApprovalType == request.ApprovalType &&
+            string.Equals(
+                x.Name, request.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
             throw new InvalidOperationException(
-                "A workflow with this name already exists for the department.");
+                "A workflow with this name already exists for the department " +
+                "and approval type.");
+        }
 
         var workflow = new DepartmentApprovalWorkflow(
-            request.DepartmentId, request.Name);
+            request.DepartmentId, request.Name, request.ApprovalType);
 
         foreach (var step in request.Steps.OrderBy(x => x.SequenceOrder))
             workflow.AddStep(step.ApproverEmployeeId, step.SequenceOrder);
 
+        var previousActive = departmentWorkflows
+            .Where(x =>
+                x.Id != workflow.Id &&
+                x.ApprovalType == request.ApprovalType &&
+                x.IsActive)
+            .ToList();
+
+        await using var transaction =
+            await _repository.BeginTransactionAsync(cancellationToken);
+
+        if (previousActive.Count > 0)
+        {
+            foreach (var previous in previousActive)
+            {
+                previous.Deactivate();
+
+                _repository.AddAuditLog(new ApprovalAuditLog(
+                    actorEmployeeId,
+                    ApprovalAuditAction.WorkflowDeactivated,
+                    departmentId: previous.DepartmentId,
+                    departmentApprovalWorkflowId: previous.Id,
+                    previousStatus: "Active",
+                    newStatus: "Inactive",
+                    comments: previous.Name,
+                    approvalType: previous.ApprovalType));
+            }
+
+            // Flush the deactivations first: the filtered unique index allows
+            // only one active row per department and type, so it must be free
+            // before the new active row is inserted.
+            await _repository.SaveChangesAsync(cancellationToken);
+        }
+
+        workflow.Activate();
+
         _repository.AddWorkflow(workflow);
+
         _repository.AddAuditLog(new ApprovalAuditLog(
             actorEmployeeId,
             ApprovalAuditAction.WorkflowCreated,
             departmentId: request.DepartmentId,
             departmentApprovalWorkflowId: workflow.Id,
-            newStatus: "Inactive",
-            comments: workflow.Name));
+            previousStatus: "Inactive",
+            newStatus: "Active",
+            comments: workflow.Name,
+            approvalType: workflow.ApprovalType));
 
         await _repository.SaveChangesAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
 
         return await MapAsync(workflow, cancellationToken);
     }
@@ -93,6 +149,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
     public async Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
         GetByDepartmentAsync(
             Guid departmentId,
+            ApprovalType? approvalType = null,
             CancellationToken cancellationToken = default)
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
@@ -103,25 +160,37 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         var workflows = await _repository.GetWorkflowsByDepartmentAsync(
             departmentId, cancellationToken);
 
+        if (approvalType.HasValue)
+        {
+            workflows = workflows
+                .Where(x => x.ApprovalType == approvalType.Value)
+                .ToList();
+        }
+
         return await MapAsync(workflows, cancellationToken);
     }
 
     /// <summary>
     /// Trusted cross-module read used to check whether a department has an
-    /// active approval workflow before a requisition changes state. It does
-    /// not apply the caller's departmental visibility, because the caller is a
-    /// trusted internal integration, not a caller-facing read. Never expose it
-    /// over HTTP.
+    /// active workflow before a record changes state. It does not apply the
+    /// caller's departmental visibility, because the caller is a trusted
+    /// internal integration, not a caller-facing read. Never expose it over
+    /// HTTP.
     /// </summary>
     public async Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
         GetByDepartmentForIntegrationAsync(
             Guid departmentId,
+            ApprovalType approvalType = ApprovalType.Requisition,
             CancellationToken cancellationToken = default)
     {
         var workflows = await _repository.GetWorkflowsByDepartmentAsync(
             departmentId, cancellationToken);
 
-        return await MapAsync(workflows, cancellationToken);
+        var scoped = workflows
+            .Where(x => x.ApprovalType == approvalType)
+            .ToList();
+
+        return await MapAsync(scoped, cancellationToken);
     }
 
     public async Task<ApprovalWorkflowResponse> UpdateAsync(
@@ -152,18 +221,26 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
             workflow.DepartmentId, cancellationToken);
 
         if (departmentWorkflows.Any(x => x.Id != workflowId &&
+            x.ApprovalType == workflow.ApprovalType &&
             string.Equals(x.Name, request.Name.Trim(),
                 StringComparison.OrdinalIgnoreCase)))
+        {
             throw new InvalidOperationException(
-                "A workflow with this name already exists for the department.");
+                "A workflow with this name already exists for the department " +
+                "and approval type.");
+        }
 
         var replacement = new DepartmentApprovalWorkflow(
-            workflow.DepartmentId, request.Name);
+            workflow.DepartmentId, request.Name, workflow.ApprovalType);
 
         foreach (var step in request.Steps.OrderBy(x => x.SequenceOrder))
             replacement.AddStep(step.ApproverEmployeeId, step.SequenceOrder);
 
         workflow.ReplaceConfiguration(replacement.Name, replacement.Steps);
+
+        // Replacement steps are new rows that belong to an already-tracked
+        // workflow, so they must be staged as inserts explicitly.
+        _repository.AddWorkflowSteps(workflow.Steps);
 
         _repository.AddAuditLog(new ApprovalAuditLog(
             actorEmployeeId,
@@ -172,7 +249,8 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
             departmentApprovalWorkflowId: workflow.Id,
             previousStatus: "Inactive",
             newStatus: "Inactive",
-            comments: workflow.Name));
+            comments: workflow.Name,
+            approvalType: workflow.ApprovalType));
 
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -199,52 +277,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         if (workflow.IsActive == request.IsActive)
             return await MapAsync(workflow, cancellationToken);
 
-        if (request.IsActive)
-        {
-            await EnsureStoredApproversEligibleAsync(
-                workflow, cancellationToken);
-
-            var otherWorkflows = await _repository.GetWorkflowsByDepartmentAsync(
-                workflow.DepartmentId, cancellationToken);
-
-            var otherActive = otherWorkflows
-                .Where(x => x.Id != workflow.Id && x.IsActive)
-                .ToList();
-
-            if (otherActive.Count > 0)
-            {
-                // Deactivate the previous workflow first. This keeps the
-                // filtered unique index satisfied while the new workflow is
-                // activated in the following save.
-                foreach (var other in otherActive)
-                {
-                    other.Deactivate();
-
-                    _repository.AddAuditLog(new ApprovalAuditLog(
-                        actorEmployeeId,
-                        ApprovalAuditAction.WorkflowDeactivated,
-                        departmentId: other.DepartmentId,
-                        departmentApprovalWorkflowId: other.Id,
-                        previousStatus: "Active",
-                        newStatus: "Inactive",
-                        comments: other.Name));
-                }
-
-                await _repository.SaveChangesAsync(cancellationToken);
-            }
-
-            workflow.Activate();
-
-            _repository.AddAuditLog(new ApprovalAuditLog(
-                actorEmployeeId,
-                ApprovalAuditAction.WorkflowActivated,
-                departmentId: workflow.DepartmentId,
-                departmentApprovalWorkflowId: workflow.Id,
-                previousStatus: "Inactive",
-                newStatus: "Active",
-                comments: workflow.Name));
-        }
-        else
+        if (!request.IsActive)
         {
             workflow.Deactivate();
 
@@ -255,10 +288,69 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
                 departmentApprovalWorkflowId: workflow.Id,
                 previousStatus: "Active",
                 newStatus: "Inactive",
-                comments: workflow.Name));
+                comments: workflow.Name,
+                approvalType: workflow.ApprovalType));
+
+            await _repository.SaveChangesAsync(cancellationToken);
+
+            return await MapAsync(workflow, cancellationToken);
         }
 
+        await EnsureStoredApproversEligibleAsync(
+            workflow, cancellationToken);
+
+        var departmentWorkflows = await _repository.GetWorkflowsByDepartmentAsync(
+            workflow.DepartmentId, cancellationToken);
+
+        // Only a workflow of the same approval type competes for activation.
+        var otherActive = departmentWorkflows
+            .Where(x =>
+                x.Id != workflow.Id &&
+                x.ApprovalType == workflow.ApprovalType &&
+                x.IsActive)
+            .ToList();
+
+        await using var transaction =
+            await _repository.BeginTransactionAsync(cancellationToken);
+
+        if (otherActive.Count > 0)
+        {
+            // Deactivate the previous workflow of this type first. This keeps
+            // the filtered unique index satisfied while the new workflow is
+            // activated in the following save.
+            foreach (var other in otherActive)
+            {
+                other.Deactivate();
+
+                _repository.AddAuditLog(new ApprovalAuditLog(
+                    actorEmployeeId,
+                    ApprovalAuditAction.WorkflowDeactivated,
+                    departmentId: other.DepartmentId,
+                    departmentApprovalWorkflowId: other.Id,
+                    previousStatus: "Active",
+                    newStatus: "Inactive",
+                    comments: other.Name,
+                    approvalType: other.ApprovalType));
+            }
+
+            await _repository.SaveChangesAsync(cancellationToken);
+        }
+
+        workflow.Activate();
+
+        _repository.AddAuditLog(new ApprovalAuditLog(
+            actorEmployeeId,
+            ApprovalAuditAction.WorkflowActivated,
+            departmentId: workflow.DepartmentId,
+            departmentApprovalWorkflowId: workflow.Id,
+            previousStatus: "Inactive",
+            newStatus: "Active",
+            comments: workflow.Name,
+            approvalType: workflow.ApprovalType));
+
         await _repository.SaveChangesAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
 
         return await MapAsync(workflow, cancellationToken);
     }
@@ -341,6 +433,13 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
                     $"Approver employee '{step.ApproverEmployeeId}' is inactive " +
                     "and cannot approve.");
         }
+    }
+
+    private static void EnsureApprovalType(ApprovalType approvalType)
+    {
+        if (!Enum.IsDefined(approvalType))
+            throw new ArgumentException(
+                "Unknown approval type.", nameof(approvalType));
     }
 
     private static void ValidateSteps(
@@ -429,6 +528,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         {
             Id = workflow.Id,
             DepartmentId = workflow.DepartmentId,
+            ApprovalType = workflow.ApprovalType,
             Name = workflow.Name,
             IsActive = workflow.IsActive,
             CreatedAtUtc = workflow.CreatedAtUtc,

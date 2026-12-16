@@ -37,20 +37,25 @@ public sealed class ApprovalsRepository : IApprovalsRepository
         return await _context.DepartmentApprovalWorkflows
             .Include(x => x.Steps)
             .Where(x => x.DepartmentId == departmentId)
-            .OrderBy(x => x.Name)
+            .OrderBy(x => x.ApprovalType)
+            .ThenBy(x => x.Name)
             .ToListAsync(cancellationToken);
     }
 
     public async Task<DepartmentApprovalWorkflow?>
         GetActiveWorkflowByDepartmentAsync(
             Guid departmentId,
+            ApprovalType approvalType,
             CancellationToken cancellationToken = default)
     {
         // Order deterministically so that, even if more than one active
         // workflow exists because of bad data, the same one is always chosen.
         return await _context.DepartmentApprovalWorkflows
             .Include(x => x.Steps)
-            .Where(x => x.DepartmentId == departmentId && x.IsActive)
+            .Where(x =>
+                x.DepartmentId == departmentId &&
+                x.ApprovalType == approvalType &&
+                x.IsActive)
             .OrderBy(x => x.CreatedAtUtc)
             .ThenBy(x => x.Id)
             .FirstOrDefaultAsync(cancellationToken);
@@ -83,6 +88,20 @@ public sealed class ApprovalsRepository : IApprovalsRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<PpmpApproval?> GetPpmpApprovalByPpmpIdAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default)
+    {
+        // A PPMP can have several historical processes after being returned for
+        // revision. Only the newest one is relevant to the caller.
+        return await _context.PpmpApprovals
+            .Include(x => x.Steps)
+            .Where(x => x.PpmpId == ppmpId)
+            .OrderByDescending(x => x.StartedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyCollection<ApprovalAuditLog>>
         GetAuditLogsByRequisitionIdAsync(
             Guid requisitionId,
@@ -105,15 +124,22 @@ public sealed class ApprovalsRepository : IApprovalsRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<PendingApprovalStepPage>
-        GetPendingApprovalStepsByApproverAsync(
+    public async Task<PendingApprovalItemPage>
+        GetPendingApprovalItemsByApproverAsync(
             Guid approverEmployeeId,
             Guid? departmentId,
             int skip,
             int take,
             CancellationToken cancellationToken = default)
     {
-        var query =
+        // Requisition and PPMP approvals are separate tables in the same
+        // database, so the union is done in SQL. Only the earliest pending
+        // step of each open process is the current step.
+        //
+        // The union projects plain columns only. A correlated subquery inside
+        // the projection cannot be combined with a set operation, so the step
+        // total is loaded separately for the rows on the requested page.
+        var requisitionSteps =
             from step in _context.RequisitionApprovalSteps.AsNoTracking()
             join approval in _context.RequisitionApprovals.AsNoTracking()
                 on step.RequisitionApprovalId equals approval.Id
@@ -123,37 +149,159 @@ public sealed class ApprovalsRepository : IApprovalsRepository
                   && !approval.IsRejected
                   && (!departmentId.HasValue
                       || approval.DepartmentId == departmentId.Value)
-                  // Only the earliest pending step is the current step. Later
-                  // pending steps are waiting for their turn.
                   && !_context.RequisitionApprovalSteps.Any(earlier =>
                       earlier.RequisitionApprovalId == step.RequisitionApprovalId
                       && earlier.Status == ApprovalStepStatus.Pending
                       && earlier.SequenceOrder < step.SequenceOrder)
-            // Order before projecting: the projection contains a correlated
-            // subquery, so ordering by a property of the projected record
-            // cannot be translated by the relational provider.
-            orderby approval.StartedAtUtc, approval.Id
-            select new PendingApprovalStepData(
-                approval.Id,
-                approval.RequisitionId,
+            select new
+            {
+                ApprovalType = ApprovalType.Requisition,
+                ApprovalId = approval.Id,
+                SubjectId = approval.RequisitionId,
                 approval.DepartmentId,
-                step.Id,
+                StepId = step.Id,
                 step.ApproverEmployeeId,
                 step.SequenceOrder,
-                _context.RequisitionApprovalSteps.Count(other =>
-                    other.RequisitionApprovalId == approval.Id),
                 approval.IsCompleted,
                 approval.IsRejected,
-                approval.StartedAtUtc);
+                IsCancelled = false,
+                approval.StartedAtUtc
+            };
+
+        var ppmpSteps =
+            from step in _context.PpmpApprovalSteps.AsNoTracking()
+            join approval in _context.PpmpApprovals.AsNoTracking()
+                on step.PpmpApprovalId equals approval.Id
+            where step.ApproverEmployeeId == approverEmployeeId
+                  && step.Status == ApprovalStepStatus.Pending
+                  && !approval.IsCompleted
+                  && !approval.IsRejected
+                  && !approval.IsCancelled
+                  && (!departmentId.HasValue
+                      || approval.DepartmentId == departmentId.Value)
+                  && !_context.PpmpApprovalSteps.Any(earlier =>
+                      earlier.PpmpApprovalId == step.PpmpApprovalId
+                      && earlier.Status == ApprovalStepStatus.Pending
+                      && earlier.SequenceOrder < step.SequenceOrder)
+            select new
+            {
+                ApprovalType = ApprovalType.Ppmp,
+                ApprovalId = approval.Id,
+                SubjectId = approval.PpmpId,
+                approval.DepartmentId,
+                StepId = step.Id,
+                step.ApproverEmployeeId,
+                step.SequenceOrder,
+                approval.IsCompleted,
+                approval.IsRejected,
+                approval.IsCancelled,
+                approval.StartedAtUtc
+            };
+
+        // Order after the union so pagination is applied to one merged
+        // sequence instead of independently to each source.
+        var query = requisitionSteps
+            .Concat(ppmpSteps)
+            .OrderBy(item => item.StartedAtUtc)
+            .ThenBy(item => item.ApprovalId)
+            .ThenBy(item => item.SequenceOrder);
 
         var totalCount = await query.CountAsync(cancellationToken);
 
-        var items = await query
+        var page = await query
             .Skip(skip)
             .Take(take)
             .ToListAsync(cancellationToken);
 
-        return new PendingApprovalStepPage(items, totalCount);
+        // Load the step total for the rows on this page. Two grouped queries
+        // keep the union translatable without a query per row.
+        var totalSteps =
+            new Dictionary<(ApprovalType Type, Guid ApprovalId), int>();
+
+        var requisitionApprovalIds = page
+            .Where(row => row.ApprovalType == ApprovalType.Requisition)
+            .Select(row => row.ApprovalId)
+            .Distinct()
+            .ToArray();
+
+        if (requisitionApprovalIds.Length > 0)
+        {
+            var counts = await _context.RequisitionApprovalSteps
+                .AsNoTracking()
+                .Where(step => requisitionApprovalIds.Contains(
+                    step.RequisitionApprovalId))
+                .GroupBy(step => step.RequisitionApprovalId)
+                .Select(group => new
+                {
+                    ApprovalId = group.Key,
+                    Total = group.Count()
+                })
+                .ToListAsync(cancellationToken);
+
+            foreach (var count in counts)
+            {
+                totalSteps[(ApprovalType.Requisition, count.ApprovalId)] =
+                    count.Total;
+            }
+        }
+
+        var ppmpApprovalIds = page
+            .Where(row => row.ApprovalType == ApprovalType.Ppmp)
+            .Select(row => row.ApprovalId)
+            .Distinct()
+            .ToArray();
+
+        if (ppmpApprovalIds.Length > 0)
+        {
+            var counts = await _context.PpmpApprovalSteps
+                .AsNoTracking()
+                .Where(step => ppmpApprovalIds.Contains(step.PpmpApprovalId))
+                .GroupBy(step => step.PpmpApprovalId)
+                .Select(group => new
+                {
+                    ApprovalId = group.Key,
+                    Total = group.Count()
+                })
+                .ToListAsync(cancellationToken);
+
+            foreach (var count in counts)
+            {
+                totalSteps[(ApprovalType.Ppmp, count.ApprovalId)] =
+                    count.Total;
+            }
+        }
+
+        var items = page
+            .Select(row => new PendingApprovalItemData(
+                row.ApprovalType,
+                row.ApprovalId,
+                row.SubjectId,
+                row.DepartmentId,
+                row.StepId,
+                row.ApproverEmployeeId,
+                row.SequenceOrder,
+                totalSteps.GetValueOrDefault((row.ApprovalType, row.ApprovalId)),
+                row.IsCompleted,
+                row.IsRejected,
+                row.IsCancelled,
+                row.StartedAtUtc))
+            .ToArray();
+
+        return new PendingApprovalItemPage(items, totalCount);
+    }
+
+    public async Task<IApprovalsTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default)
+    {
+        // The in-memory provider used by the unit tests has no transactional
+        // support; saves are applied straight away there.
+        if (!_context.Database.IsRelational())
+            return new NoOpApprovalsTransaction();
+
+        var transaction =
+            await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        return new ApprovalsTransaction(transaction);
     }
 
     public void AddWorkflow(DepartmentApprovalWorkflow workflow)
@@ -161,9 +309,20 @@ public sealed class ApprovalsRepository : IApprovalsRepository
         _context.DepartmentApprovalWorkflows.Add(workflow);
     }
 
+    public void AddWorkflowSteps(
+        IEnumerable<DepartmentApprovalWorkflowStep> steps)
+    {
+        _context.DepartmentApprovalWorkflowSteps.AddRange(steps);
+    }
+
     public void AddApproval(RequisitionApproval approval)
     {
         _context.RequisitionApprovals.Add(approval);
+    }
+
+    public void AddPpmpApproval(PpmpApproval approval)
+    {
+        _context.PpmpApprovals.Add(approval);
     }
 
     public void AddAuditLog(ApprovalAuditLog auditLog)

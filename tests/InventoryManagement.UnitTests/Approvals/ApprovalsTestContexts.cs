@@ -2,6 +2,7 @@ using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Entities;
+using Approvals.Domain.Enums;
 using Approvals.Infrastructure.Persistence;
 using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
@@ -135,9 +136,10 @@ internal sealed class DelegatingApprovalsRepository(
 
     public Task<DepartmentApprovalWorkflow?> GetActiveWorkflowByDepartmentAsync(
         Guid departmentId,
+        ApprovalType approvalType,
         CancellationToken cancellationToken = default) =>
         inner.GetActiveWorkflowByDepartmentAsync(
-            departmentId, cancellationToken);
+            departmentId, approvalType, cancellationToken);
 
     public Task<RequisitionApproval?> GetApprovalByRequisitionIdAsync(
         Guid requisitionId,
@@ -150,6 +152,11 @@ internal sealed class DelegatingApprovalsRepository(
             CancellationToken cancellationToken = default) =>
         inner.GetApprovalsByRequisitionIdsAsync(
             requisitionIds, cancellationToken);
+
+    public Task<PpmpApproval?> GetPpmpApprovalByPpmpIdAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default) =>
+        inner.GetPpmpApprovalByPpmpIdAsync(ppmpId, cancellationToken);
 
     public Task<IReadOnlyCollection<ApprovalAuditLog>>
         GetAuditLogsByRequisitionIdAsync(
@@ -164,23 +171,34 @@ internal sealed class DelegatingApprovalsRepository(
             CancellationToken cancellationToken = default) =>
         inner.GetAuditLogsByWorkflowIdAsync(workflowId, cancellationToken);
 
-    public Task<PendingApprovalStepPage> GetPendingApprovalStepsByApproverAsync(
+    public Task<PendingApprovalItemPage> GetPendingApprovalItemsByApproverAsync(
         Guid approverEmployeeId,
         Guid? departmentId,
         int skip,
         int take,
         CancellationToken cancellationToken = default) =>
-        inner.GetPendingApprovalStepsByApproverAsync(
+        inner.GetPendingApprovalItemsByApproverAsync(
             approverEmployeeId, departmentId, skip, take, cancellationToken);
 
     public void AddWorkflow(DepartmentApprovalWorkflow workflow) =>
         inner.AddWorkflow(workflow);
 
+    public void AddWorkflowSteps(
+        IEnumerable<DepartmentApprovalWorkflowStep> steps) =>
+        inner.AddWorkflowSteps(steps);
+
     public void AddApproval(RequisitionApproval approval) =>
         inner.AddApproval(approval);
 
+    public void AddPpmpApproval(PpmpApproval approval) =>
+        inner.AddPpmpApproval(approval);
+
     public void AddAuditLog(ApprovalAuditLog auditLog) =>
         inner.AddAuditLog(auditLog);
+
+    public Task<IApprovalsTransaction> BeginTransactionAsync(
+        CancellationToken cancellationToken = default) =>
+        inner.BeginTransactionAsync(cancellationToken);
 
     public Task SaveChangesAsync(
         CancellationToken cancellationToken = default) =>
@@ -219,6 +237,40 @@ internal sealed class FakeRequisitionLookup : IApprovalRequisitionLookup
         return Task.FromResult(
             Requisitions.TryGetValue(requisitionId, out var requisition)
                 ? requisition
+                : null);
+    }
+}
+
+internal sealed class FakePpmpLookup : IApprovalPpmpLookup
+{
+    public Dictionary<Guid, ApprovalPpmpInfo> Ppmps { get; } = [];
+
+    public FakePpmpLookup Add(
+        Guid id,
+        string code,
+        Guid departmentId,
+        Guid? createdByEmployeeId,
+        DateTime? submittedAtUtc,
+        string status = "Submitted")
+    {
+        Ppmps[id] = new ApprovalPpmpInfo(
+            id,
+            code,
+            departmentId,
+            createdByEmployeeId,
+            submittedAtUtc,
+            status);
+
+        return this;
+    }
+
+    public Task<ApprovalPpmpInfo?> GetAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(
+            Ppmps.TryGetValue(ppmpId, out var ppmp)
+                ? ppmp
                 : null);
     }
 }

@@ -4,6 +4,7 @@ public sealed record PpmpResponse(
     Guid Id,
     Guid FiscalYearId,
     Guid DepartmentId,
+    Guid? CreatedByEmployeeId,
     string Code,
     string? Description,
     string Status,

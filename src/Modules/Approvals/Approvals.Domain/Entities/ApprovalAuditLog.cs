@@ -9,8 +9,18 @@ namespace Approvals.Domain.Entities;
 public sealed class ApprovalAuditLog
 {
     public Guid Id { get; private set; }
+
+    /// <summary>
+    /// The business process this entry belongs to. Requisition entries fill
+    /// <see cref="RequisitionApprovalId"/>/<see cref="RequisitionId"/>; PPMP
+    /// entries fill <see cref="PpmpApprovalId"/>/<see cref="PpmpId"/>.
+    /// </summary>
+    public ApprovalType ApprovalType { get; private set; }
+
     public Guid? RequisitionApprovalId { get; private set; }
     public Guid? RequisitionId { get; private set; }
+    public Guid? PpmpApprovalId { get; private set; }
+    public Guid? PpmpId { get; private set; }
     public Guid? DepartmentId { get; private set; }
     public Guid? DepartmentApprovalWorkflowId { get; private set; }
     public Guid ActorEmployeeId { get; private set; }
@@ -35,12 +45,21 @@ public sealed class ApprovalAuditLog
         string? previousStatus = null,
         string? newStatus = null,
         string? comments = null,
-        Guid? departmentApprovalWorkflowId = null)
+        Guid? departmentApprovalWorkflowId = null,
+        ApprovalType approvalType = ApprovalType.Requisition,
+        Guid? ppmpApprovalId = null,
+        Guid? ppmpId = null)
     {
         if (actorEmployeeId == Guid.Empty)
             throw new ArgumentException(
                 "Actor employee ID is required.",
                 nameof(actorEmployeeId));
+
+        if (!Enum.IsDefined(approvalType))
+            throw new ArgumentOutOfRangeException(
+                nameof(approvalType),
+                approvalType,
+                "Unknown approval type.");
 
         if (requisitionApprovalId == Guid.Empty)
             throw new ArgumentException(
@@ -51,6 +70,16 @@ public sealed class ApprovalAuditLog
             throw new ArgumentException(
                 "Requisition ID cannot be empty.",
                 nameof(requisitionId));
+
+        if (ppmpApprovalId == Guid.Empty)
+            throw new ArgumentException(
+                "PPMP approval ID cannot be empty.",
+                nameof(ppmpApprovalId));
+
+        if (ppmpId == Guid.Empty)
+            throw new ArgumentException(
+                "PPMP ID cannot be empty.",
+                nameof(ppmpId));
 
         if (departmentId == Guid.Empty)
             throw new ArgumentException(
@@ -69,8 +98,11 @@ public sealed class ApprovalAuditLog
         Id = Guid.NewGuid();
         ActorEmployeeId = actorEmployeeId;
         Action = action;
+        ApprovalType = approvalType;
         RequisitionApprovalId = requisitionApprovalId;
         RequisitionId = requisitionId;
+        PpmpApprovalId = ppmpApprovalId;
+        PpmpId = ppmpId;
         DepartmentId = departmentId;
         DepartmentApprovalWorkflowId = departmentApprovalWorkflowId;
         SequenceOrder = sequenceOrder;

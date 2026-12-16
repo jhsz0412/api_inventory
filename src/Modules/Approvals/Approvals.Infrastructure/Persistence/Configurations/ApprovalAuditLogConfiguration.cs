@@ -14,6 +14,9 @@ public sealed class ApprovalAuditLogConfiguration
         builder.HasKey(x => x.Id);
 
         builder.Property(x => x.ActorEmployeeId).IsRequired();
+        builder.Property(x => x.ApprovalType)
+            .HasConversion<int>()
+            .IsRequired();
         builder.Property(x => x.DepartmentApprovalWorkflowId);
         builder.Property(x => x.Action).IsRequired();
         builder.Property(x => x.SequenceOrder);
@@ -23,6 +26,7 @@ public sealed class ApprovalAuditLogConfiguration
         builder.Property(x => x.OccurredAtUtc).IsRequired();
 
         builder.HasIndex(x => new { x.RequisitionId, x.OccurredAtUtc });
+        builder.HasIndex(x => new { x.PpmpId, x.OccurredAtUtc });
         builder.HasIndex(x => new { x.DepartmentId, x.OccurredAtUtc });
         builder.HasIndex(x => new { x.ActorEmployeeId, x.OccurredAtUtc });
         builder.HasIndex(x => new

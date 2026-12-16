@@ -9,7 +9,8 @@ namespace Planning.Presentation.Controllers;
 [ApiController]
 [Route("api/planning/ppmps")]
 public sealed class PpmpsController(
-    IPpmpService ppmpService) : ControllerBase
+    IPpmpService ppmpService,
+    IPpmpApprovalCoordinator approvalCoordinator) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = "permission:planning.ppmp.read")]
@@ -111,9 +112,12 @@ public sealed class PpmpsController(
         [FromBody] PpmpApprovalActionRequest? request,
         CancellationToken cancellationToken)
     {
+        var actorId = GetEmployeeId();
+        if (actorId is null) return Unauthorized();
+
         return await ExecuteStateTransitionAsync(
-            () => ppmpService.SubmitAsync(
-                id, GetEmployeeId(), request?.Comments, cancellationToken));
+            () => approvalCoordinator.SubmitAsync(
+                id, actorId.Value, request?.Comments, cancellationToken));
     }
 
     [HttpPost("{id:guid}/approve")]
@@ -123,9 +127,12 @@ public sealed class PpmpsController(
         [FromBody] PpmpApprovalActionRequest? request,
         CancellationToken cancellationToken)
     {
+        var actorId = GetEmployeeId();
+        if (actorId is null) return Unauthorized();
+
         return await ExecuteStateTransitionAsync(
-            () => ppmpService.ApproveAsync(
-                id, GetEmployeeId(), request?.Comments, cancellationToken));
+            () => approvalCoordinator.ApproveAsync(
+                id, actorId.Value, request?.Comments, cancellationToken));
     }
 
     [HttpPost("{id:guid}/return-for-revision")]
@@ -135,9 +142,12 @@ public sealed class PpmpsController(
         [FromBody] PpmpApprovalActionRequest? request,
         CancellationToken cancellationToken)
     {
+        var actorId = GetEmployeeId();
+        if (actorId is null) return Unauthorized();
+
         return await ExecuteStateTransitionAsync(
-            () => ppmpService.ReturnForRevisionAsync(
-                id, GetEmployeeId(), request?.Comments, cancellationToken));
+            () => approvalCoordinator.ReturnForRevisionAsync(
+                id, actorId.Value, request?.Comments, cancellationToken));
     }
 
     [HttpPost("{id:guid}/reject")]
@@ -147,9 +157,12 @@ public sealed class PpmpsController(
         [FromBody] PpmpApprovalActionRequest? request,
         CancellationToken cancellationToken)
     {
+        var actorId = GetEmployeeId();
+        if (actorId is null) return Unauthorized();
+
         return await ExecuteStateTransitionAsync(
-            () => ppmpService.RejectAsync(
-                id, GetEmployeeId(), request?.Comments, cancellationToken));
+            () => approvalCoordinator.RejectAsync(
+                id, actorId.Value, request?.Comments, cancellationToken));
     }
 
     [HttpPost("{id:guid}/items")]
@@ -282,6 +295,12 @@ public sealed class PpmpsController(
         catch (ArgumentException exception)
         {
             return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
         }
         catch (KeyNotFoundException exception)
         {

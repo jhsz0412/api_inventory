@@ -435,6 +435,7 @@ public class ApprovalDepartmentVisibilityTests
                 fixture.DepartmentId,
                 fixture.RequesterId,
                 DateTime.UtcNow),
+            new FakePpmpLookup(),
             new FakeOrganizationDirectory()
                 .AddDepartment(fixture.DepartmentId, "Administration"));
 
@@ -804,12 +805,14 @@ public class ApprovalDepartmentVisibilityTests
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentAsync(
                 Guid departmentId,
+                ApprovalType? approvalType = null,
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
 
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentForIntegrationAsync(
                 Guid departmentId,
+                ApprovalType approvalType = ApprovalType.Requisition,
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
 

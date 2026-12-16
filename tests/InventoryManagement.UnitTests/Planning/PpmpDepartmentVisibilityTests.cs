@@ -188,6 +188,45 @@ public class PpmpDepartmentVisibilityTests
     }
 
     [Fact]
+    public async Task GetByIdAsync_AssignedApproverOtherDepartment_ReturnsPpmp()
+    {
+        // Arrange
+        await using var app = await PpmpTestApp.CreateAsync();
+        var otherPpmp = await app.SeedPpmpAsync(
+            app.OtherDepartmentId, "PPMP-OTHER");
+
+        var service = app.CreateService(
+            CreateAccessContext(app.OwnDepartmentId),
+            isAssignedApprover: true);
+
+        // Act
+        var result = await service.GetByIdAsync(otherPpmp.Id);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(otherPpmp.Id, result.Id);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_UnassignedEmployeeOtherDepartment_ReturnsNull()
+    {
+        // Arrange
+        await using var app = await PpmpTestApp.CreateAsync();
+        var otherPpmp = await app.SeedPpmpAsync(
+            app.OtherDepartmentId, "PPMP-OTHER");
+
+        var service = app.CreateService(
+            CreateAccessContext(app.OwnDepartmentId),
+            isAssignedApprover: false);
+
+        // Act
+        var result = await service.GetByIdAsync(otherPpmp.Id);
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
     public async Task GetByIdAsync_MissingAccessContext_ReturnsNull()
     {
         // Arrange
@@ -641,7 +680,9 @@ public class PpmpDepartmentVisibilityTests
                 Guid.NewGuid());
         }
 
-        public PpmpService CreateService(AccessContext? accessContext)
+        public PpmpService CreateService(
+            AccessContext? accessContext,
+            bool isAssignedApprover = false)
         {
             return new PpmpService(
                 new PpmpRepository(Db),
@@ -651,6 +692,7 @@ public class PpmpDepartmentVisibilityTests
                 new FakeInventoryLookup(InventoryItemId),
                 new FakeEmployeeLookup(),
                 new FakeUsageProvider(),
+                new FakePpmpApprovalAccessProvider(isAssignedApprover),
                 new FakeAccessContextProvider(accessContext));
         }
 

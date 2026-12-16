@@ -23,6 +23,12 @@ public sealed class ApprovalsDbContext : DbContext
     public DbSet<RequisitionApprovalStep> RequisitionApprovalSteps =>
         Set<RequisitionApprovalStep>();
 
+    public DbSet<PpmpApproval> PpmpApprovals =>
+        Set<PpmpApproval>();
+
+    public DbSet<PpmpApprovalStep> PpmpApprovalSteps =>
+        Set<PpmpApprovalStep>();
+
     public DbSet<ApprovalAuditLog> ApprovalAuditLogs =>
         Set<ApprovalAuditLog>();
 

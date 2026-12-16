@@ -291,6 +291,7 @@ public class PpmpItemAdditionTests
                     otherInventoryItemId),
                 new FakeEmployeeLookup(),
                 new FakeUsageProvider(),
+                new FakePpmpApprovalAccessProvider(),
                 new FakeAccessContextProvider(accessContext));
 
             return new PpmpTestApp(

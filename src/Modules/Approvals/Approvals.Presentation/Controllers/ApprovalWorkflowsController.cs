@@ -1,6 +1,7 @@
 ﻿using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
+using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -60,10 +61,12 @@ public sealed class ApprovalWorkflowsController(
     [HttpGet("department/{departmentId:guid}")]
     [Authorize(Policy = "permission:approvals.workflows.read")]
     public async Task<IActionResult> GetByDepartment(
-        Guid departmentId, CancellationToken cancellationToken)
+        Guid departmentId,
+        [FromQuery] ApprovalType? approvalType,
+        CancellationToken cancellationToken)
     {
         return Ok(await workflowService.GetByDepartmentAsync(
-            departmentId, cancellationToken));
+            departmentId, approvalType, cancellationToken));
     }
 
     [HttpPut("{id:guid}")]

@@ -13,6 +13,7 @@ public sealed class PpmpService(
     IPlanningInventoryLookup inventoryLookup,
     IPlanningEmployeeLookup employeeLookup,
     IPpmpUsageProvider usageProvider,
+    IPpmpApprovalAccessProvider approvalAccessProvider,
     IAccessContextProvider accessContextProvider) : IPpmpService
 {
     public async Task<PpmpResponse> CreateAsync(
@@ -82,7 +83,8 @@ public sealed class PpmpService(
             request.FiscalYearId,
             request.DepartmentId,
             code,
-            request.Description);
+            request.Description,
+            actorEmployeeId);
 
         ppmp.AddHistory(
             PpmpApprovalAction.Created,
@@ -147,6 +149,31 @@ public sealed class PpmpService(
         return ppmp is null
             ? null
             : await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<PpmpResponse?> GetByIdForIntegrationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        // Trusted cross-module integration read (approval coordinator). The
+        // coordinator applies the approval authorization rules, which include
+        // an approver from another department. PPMP HTTP endpoints must keep
+        // using the department-scoped GetByIdAsync.
+        var ppmp = await repository.GetByIdAsync(id, cancellationToken);
+
+        return ppmp is null
+            ? null
+            : await MapToResponseAsync(ppmp, cancellationToken);
+    }
+
+    public async Task<bool> IsWritableByCurrentUserAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default)
+    {
+        if (ppmpId == Guid.Empty)
+            return false;
+
+        return await GetWritablePpmpAsync(ppmpId, cancellationToken) is not null;
     }
 
     public async Task<PpmpResponse?> UpdateAsync(
@@ -597,6 +624,7 @@ public sealed class PpmpService(
             ppmp.Id,
             ppmp.FiscalYearId,
             ppmp.DepartmentId,
+            ppmp.CreatedByEmployeeId,
             ppmp.Code,
             ppmp.Description,
             ppmp.Status.ToString(),
@@ -624,11 +652,26 @@ public sealed class PpmpService(
                 id, cancellationToken);
         }
 
-        if (access.DepartmentId is null)
-            return null;
+        if (access.DepartmentId is Guid departmentId)
+        {
+            var ppmp = await repository.GetByIdInDepartmentAsync(
+                id, departmentId, cancellationToken);
 
-        return await repository.GetByIdInDepartmentAsync(
-            id, access.DepartmentId.Value, cancellationToken);
+            if (ppmp is not null)
+                return ppmp;
+        }
+
+        // A cross-department assigned approver may read the specific PPMP they
+        // are assigned to act on. This is a narrow read-access lookup for one
+        // PPMP; it never grants access to PPMP lists or other departments.
+        if (await approvalAccessProvider.IsAssignedApproverAsync(
+                id, access.EmployeeId, cancellationToken))
+        {
+            return await repository.GetByIdAsync(
+                id, cancellationToken);
+        }
+
+        return null;
     }
 
     private async Task<Ppmp?> GetWritablePpmpAsync(

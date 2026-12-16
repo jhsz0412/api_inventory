@@ -10,6 +10,12 @@ public sealed class Ppmp
 
     public Guid DepartmentId { get; private set; }
 
+    /// <summary>
+    /// The employee who created the PPMP. Recorded so approval can refuse a
+    /// self-approval, the same rule requisitions apply to their requester.
+    /// </summary>
+    public Guid? CreatedByEmployeeId { get; private set; }
+
     public string Code { get; private set; } = string.Empty;
 
     public string? Description { get; private set; }
@@ -50,7 +56,8 @@ public sealed class Ppmp
         Guid fiscalYearId,
         Guid departmentId,
         string code,
-        string? description = null)
+        string? description = null,
+        Guid? createdByEmployeeId = null)
     {
         if (fiscalYearId == Guid.Empty)
             throw new ArgumentException(
@@ -66,6 +73,7 @@ public sealed class Ppmp
         Id = Guid.NewGuid();
         FiscalYearId = fiscalYearId;
         DepartmentId = departmentId;
+        CreatedByEmployeeId = createdByEmployeeId;
         Code = NormalizeCode(code);
         Description = NormalizeDescription(description);
         Status = PpmpStatus.Draft;

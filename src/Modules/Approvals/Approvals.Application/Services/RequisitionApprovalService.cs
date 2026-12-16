@@ -43,7 +43,7 @@ public sealed class RequisitionApprovalService
             return await MapAsync(existing, cancellationToken);
 
         var workflow = await _repository.GetActiveWorkflowByDepartmentAsync(
-            departmentId, cancellationToken);
+            departmentId, ApprovalType.Requisition, cancellationToken);
 
         if (workflow is null)
             throw new InvalidOperationException(

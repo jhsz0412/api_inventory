@@ -1,10 +1,17 @@
-﻿namespace Approvals.Application.DTOs.Workflows;
+﻿using Approvals.Domain.Enums;
+
+namespace Approvals.Application.DTOs.Workflows;
 
 public sealed class ApprovalWorkflowResponse
 {
     public Guid Id { get; init; }
 
     public Guid DepartmentId { get; init; }
+
+    /// <summary>
+    /// The business process this workflow approves: Requisition or PPMP.
+    /// </summary>
+    public ApprovalType ApprovalType { get; init; }
 
     public string Name { get; init; } = string.Empty;
 

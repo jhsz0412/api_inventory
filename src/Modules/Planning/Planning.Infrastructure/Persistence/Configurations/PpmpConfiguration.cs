@@ -23,6 +23,8 @@ public sealed class PpmpConfiguration
         builder.Property(x => x.DepartmentId)
             .IsRequired();
 
+        builder.Property(x => x.CreatedByEmployeeId);
+
         builder.Property(x => x.Code)
             .HasMaxLength(50)
             .IsRequired();

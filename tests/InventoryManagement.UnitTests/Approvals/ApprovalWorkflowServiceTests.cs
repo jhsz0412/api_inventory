@@ -13,7 +13,7 @@ namespace InventoryManagement.UnitTests.Approvals;
 public class ApprovalWorkflowServiceTests
 {
     [Fact]
-    public async Task CreateAsync_ValidRequest_CreatesInactiveWorkflowAndAudit()
+    public async Task CreateAsync_ValidRequest_CreatesActiveWorkflowAndAudit()
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();
 
@@ -36,7 +36,10 @@ public class ApprovalWorkflowServiceTests
             ]),
             actorId);
 
-        Assert.False(result.IsActive);
+        // Creating a workflow activates it, because a department that has just
+        // configured a workflow expects it to be in effect immediately.
+        Assert.True(result.IsActive);
+        Assert.Equal(ApprovalType.Requisition, result.ApprovalType);
         Assert.Equal("Administration Approval", result.Name);
         Assert.Equal(
             [1, 2],
@@ -47,6 +50,7 @@ public class ApprovalWorkflowServiceTests
         Assert.Equal(result.Id, audit.DepartmentApprovalWorkflowId);
         Assert.Equal(departmentId, audit.DepartmentId);
         Assert.Equal(actorId, audit.ActorEmployeeId);
+        Assert.Equal(ApprovalType.Requisition, audit.ApprovalType);
     }
 
     [Fact]
@@ -194,6 +198,12 @@ public class ApprovalWorkflowServiceTests
             CreateRequest(departmentId, "Second", [(approverId, 1)]),
             Guid.NewGuid());
 
+        // An active workflow cannot be edited, so deactivate it first.
+        await service.SetStatusAsync(
+            second.Id,
+            new SetApprovalWorkflowStatusRequest { IsActive = false },
+            Guid.NewGuid());
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.UpdateAsync(
                 second.Id,
@@ -206,7 +216,65 @@ public class ApprovalWorkflowServiceTests
     }
 
     [Fact]
-    public async Task SetStatusAsync_Activate_DeactivatesOtherWorkflow()
+    public async Task UpdateAsync_InactiveWorkflow_ReplacesStepsAndKeepsInactive()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+
+        var departmentId = Guid.NewGuid();
+        var firstApprover = Guid.NewGuid();
+        var secondApprover = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId)
+            .AddEmployee(firstApprover)
+            .AddEmployee(secondApprover);
+
+        var service = CreateService(context, directory, departmentId);
+
+        var created = await service.CreateAsync(
+            CreateRequest(departmentId, "Workflow", [(firstApprover, 1)]),
+            Guid.NewGuid());
+
+        await service.SetStatusAsync(
+            created.Id,
+            new SetApprovalWorkflowStatusRequest { IsActive = false },
+            Guid.NewGuid());
+
+        var updated = await service.UpdateAsync(
+            created.Id,
+            new UpdateApprovalWorkflowRequest
+            {
+                Name = "Workflow v2",
+                Steps = [Step(secondApprover, 1), Step(firstApprover, 2)]
+            },
+            Guid.NewGuid());
+
+        Assert.Equal("Workflow v2", updated.Name);
+        Assert.False(updated.IsActive);
+        Assert.Equal(
+            [secondApprover, firstApprover],
+            updated.Steps
+                .OrderBy(x => x.SequenceOrder)
+                .Select(x => x.ApproverEmployeeId));
+
+        context.ChangeTracker.Clear();
+
+        var reloaded = await new ApprovalsRepository(context)
+            .GetWorkflowByIdAsync(created.Id);
+
+        Assert.NotNull(reloaded);
+        Assert.Equal(
+            [secondApprover, firstApprover],
+            reloaded!.Steps
+                .OrderBy(x => x.SequenceOrder)
+                .Select(x => x.ApproverEmployeeId));
+
+        Assert.True(await context.ApprovalAuditLogs.AnyAsync(x =>
+            x.DepartmentApprovalWorkflowId == created.Id &&
+            x.Action == ApprovalAuditAction.WorkflowUpdated));
+    }
+
+    [Fact]
+    public async Task SetStatusAsync_Activate_DeactivatesOtherWorkflowOfSameType()
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();
 
@@ -229,17 +297,20 @@ public class ApprovalWorkflowServiceTests
             CreateRequest(departmentId, "First", [(firstApprover, 1)]),
             Guid.NewGuid());
 
+        // Creating the second workflow already activated it and deactivated
+        // the first one, because both are requisition workflows.
         var second = await service.CreateAsync(
             CreateRequest(departmentId, "Second", [(secondApprover, 1)]),
             Guid.NewGuid());
 
+        context.ChangeTracker.Clear();
+
+        Assert.False((await repository.GetWorkflowByIdAsync(first.Id))!.IsActive);
+        Assert.True((await repository.GetWorkflowByIdAsync(second.Id))!.IsActive);
+
+        // Re-activating the first workflow must deactivate the second one.
         await service.SetStatusAsync(
             first.Id,
-            new SetApprovalWorkflowStatusRequest { IsActive = true },
-            Guid.NewGuid());
-
-        await service.SetStatusAsync(
-            second.Id,
             new SetApprovalWorkflowStatusRequest { IsActive = true },
             Guid.NewGuid());
 
@@ -250,16 +321,22 @@ public class ApprovalWorkflowServiceTests
 
         Assert.NotNull(reloadedFirst);
         Assert.NotNull(reloadedSecond);
-        Assert.False(reloadedFirst!.IsActive);
-        Assert.True(reloadedSecond!.IsActive);
+        Assert.True(reloadedFirst!.IsActive);
+        Assert.False(reloadedSecond!.IsActive);
 
-        var activated = await context.ApprovalAuditLogs.SingleAsync(x =>
-            x.DepartmentApprovalWorkflowId == second.Id &&
-            x.Action == ApprovalAuditAction.WorkflowActivated);
+        var activated = await context.ApprovalAuditLogs
+            .Where(x =>
+                x.DepartmentApprovalWorkflowId == first.Id &&
+                x.Action == ApprovalAuditAction.WorkflowActivated)
+            .OrderByDescending(x => x.OccurredAtUtc)
+            .FirstAsync();
 
-        var deactivated = await context.ApprovalAuditLogs.SingleAsync(x =>
-            x.DepartmentApprovalWorkflowId == first.Id &&
-            x.Action == ApprovalAuditAction.WorkflowDeactivated);
+        var deactivated = await context.ApprovalAuditLogs
+            .Where(x =>
+                x.DepartmentApprovalWorkflowId == second.Id &&
+                x.Action == ApprovalAuditAction.WorkflowDeactivated)
+            .OrderByDescending(x => x.OccurredAtUtc)
+            .FirstAsync();
 
         Assert.Equal("Inactive", activated.PreviousStatus);
         Assert.Equal("Active", activated.NewStatus);
@@ -282,6 +359,11 @@ public class ApprovalWorkflowServiceTests
 
         var created = await service.CreateAsync(
             CreateRequest(departmentId, "Workflow", [(approverId, 1)]),
+            Guid.NewGuid());
+
+        await service.SetStatusAsync(
+            created.Id,
+            new SetApprovalWorkflowStatusRequest { IsActive = false },
             Guid.NewGuid());
 
         directory.Employees[approverId] =

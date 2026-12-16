@@ -34,6 +34,9 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ActorEmployeeId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("ApprovalType")
+                        .HasColumnType("int");
+
                     b.Property<string>("Comments")
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
@@ -50,6 +53,12 @@ namespace Approvals.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("OccurredAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("PpmpApprovalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("PpmpId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("PreviousStatus")
                         .HasMaxLength(100)
@@ -72,6 +81,8 @@ namespace Approvals.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DepartmentId", "OccurredAtUtc");
 
+                    b.HasIndex("PpmpId", "OccurredAtUtc");
+
                     b.HasIndex("RequisitionId", "OccurredAtUtc");
 
                     b.ToTable("ApprovalAuditLogs", (string)null);
@@ -82,6 +93,9 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ApprovalType")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -102,12 +116,12 @@ namespace Approvals.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DepartmentId")
+                    b.HasIndex("DepartmentId", "ApprovalType")
                         .IsUnique()
-                        .HasDatabaseName("IX_DepartmentApprovalWorkflows_DepartmentId_Active")
+                        .HasDatabaseName("IX_DepartmentApprovalWorkflows_DepartmentId_Type_Active")
                         .HasFilter("[IsActive] = 1");
 
-                    b.HasIndex("DepartmentId", "Name")
+                    b.HasIndex("DepartmentId", "ApprovalType", "Name")
                         .IsUnique();
 
                     b.ToTable("DepartmentApprovalWorkflows", (string)null);
@@ -137,6 +151,82 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("DepartmentApprovalWorkflowSteps", (string)null);
+                });
+
+            modelBuilder.Entity("Approvals.Domain.Entities.PpmpApproval", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsCancelled")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsCompleted")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsRejected")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("PpmpId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PpmpId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PpmpApprovals_PpmpId_Open")
+                        .HasFilter("[IsCompleted] = 0 AND [IsRejected] = 0 AND [IsCancelled] = 0");
+
+                    b.ToTable("PpmpApprovals", (string)null);
+                });
+
+            modelBuilder.Entity("Approvals.Domain.Entities.PpmpApprovalStep", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ActedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ApproverEmployeeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Comments")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<Guid>("PpmpApprovalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("SequenceOrder")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PpmpApprovalId", "SequenceOrder")
+                        .IsUnique();
+
+                    b.ToTable("PpmpApprovalSteps", (string)null);
                 });
 
             modelBuilder.Entity("Approvals.Domain.Entities.RequisitionApproval", b =>
@@ -221,6 +311,15 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Approvals.Domain.Entities.PpmpApprovalStep", b =>
+                {
+                    b.HasOne("Approvals.Domain.Entities.PpmpApproval", null)
+                        .WithMany("Steps")
+                        .HasForeignKey("PpmpApprovalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Approvals.Domain.Entities.RequisitionApprovalStep", b =>
                 {
                     b.HasOne("Approvals.Domain.Entities.RequisitionApproval", null)
@@ -231,6 +330,11 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Approvals.Domain.Entities.DepartmentApprovalWorkflow", b =>
+                {
+                    b.Navigation("Steps");
+                });
+
+            modelBuilder.Entity("Approvals.Domain.Entities.PpmpApproval", b =>
                 {
                     b.Navigation("Steps");
                 });

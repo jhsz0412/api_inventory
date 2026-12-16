@@ -359,8 +359,10 @@ These are confirmed in the current code. Verify again before changing them.
 - Approval workflows belong to a **department** and consist of ordered steps with
   assigned approver employees.
 - A requisition gets an approval instance with per-step state, plus an audit log.
-- **No self-approval prohibition is implemented in this module today.** Do not state
-  that one exists; if it is required, it must be designed and added.
+- Self-approval prevention is enforced by the API coordinator
+  (`RequisitionApprovalCoordinator.EnsureNotRequester`), not inside the Approvals
+  domain. The requester can never approve or reject their own requisition, even when
+  assigned as an approver.
 
 ### Planning
 
@@ -640,7 +642,6 @@ State these honestly when relevant.
 - `Notifications` and `Fulfillment` are empty scaffolds (only `Class1.cs`), not
   registered in the API host.
 - `ApiTests` and `ArchitectureTests` are template placeholders.
-- There is no self-approval prohibition in the Approvals module.
 - `Search` has no Domain or Infrastructure project; it consumes other modules'
   read contracts.
 - `BuildingBlocks.Domain` and `BuildingBlocks.Infrastructure` are placeholders; the

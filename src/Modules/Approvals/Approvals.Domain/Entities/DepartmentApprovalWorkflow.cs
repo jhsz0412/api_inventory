@@ -1,9 +1,18 @@
-﻿namespace Approvals.Domain.Entities;
+﻿using Approvals.Domain.Enums;
+
+namespace Approvals.Domain.Entities;
 
 public sealed class DepartmentApprovalWorkflow
 {
     public Guid Id { get; private set; }
     public Guid DepartmentId { get; private set; }
+
+    /// <summary>
+    /// The business process this workflow approves. The type is fixed when the
+    /// workflow is created; a workflow is never reused for another process.
+    /// </summary>
+    public ApprovalType ApprovalType { get; private set; }
+
     public string Name { get; private set; } = string.Empty;
     public bool IsActive { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
@@ -20,7 +29,8 @@ public sealed class DepartmentApprovalWorkflow
 
     public DepartmentApprovalWorkflow(
         Guid departmentId,
-        string name)
+        string name,
+        ApprovalType approvalType = ApprovalType.Requisition)
     {
         if (departmentId == Guid.Empty)
             throw new ArgumentException(
@@ -32,8 +42,15 @@ public sealed class DepartmentApprovalWorkflow
                 "Workflow name is required.",
                 nameof(name));
 
+        if (!Enum.IsDefined(approvalType))
+            throw new ArgumentOutOfRangeException(
+                nameof(approvalType),
+                approvalType,
+                "Unknown approval type.");
+
         Id = Guid.NewGuid();
         DepartmentId = departmentId;
+        ApprovalType = approvalType;
         Name = name.Trim();
         IsActive = false;
         CreatedAtUtc = DateTime.UtcNow;

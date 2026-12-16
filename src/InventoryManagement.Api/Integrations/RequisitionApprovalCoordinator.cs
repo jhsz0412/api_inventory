@@ -277,6 +277,7 @@ public sealed class RequisitionApprovalCoordinator(
     {
         var workflows = await workflowService.GetByDepartmentForIntegrationAsync(
             departmentId,
+            ApprovalType.Requisition,
             cancellationToken);
 
         if (!workflows.Any(workflow => workflow.IsActive))

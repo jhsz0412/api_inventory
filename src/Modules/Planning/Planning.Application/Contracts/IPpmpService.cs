@@ -17,6 +17,23 @@ public interface IPpmpService
         Guid id,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Trusted cross-module read used by the PPMP approval coordinator. It does
+    /// not apply departmental visibility because the coordinator authorizes the
+    /// approval action itself. Never expose it over HTTP.
+    /// </summary>
+    Task<PpmpResponse?> GetByIdForIntegrationAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True when the PPMP belongs to the caller's own department, which is the
+    /// only scope allowed to author or submit it.
+    /// </summary>
+    Task<bool> IsWritableByCurrentUserAsync(
+        Guid ppmpId,
+        CancellationToken cancellationToken = default);
+
     Task<PpmpResponse?> UpdateAsync(
         Guid id,
         UpdatePpmpRequest request,

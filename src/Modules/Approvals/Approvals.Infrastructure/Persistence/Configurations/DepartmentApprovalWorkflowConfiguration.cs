@@ -13,6 +13,10 @@ public sealed class DepartmentApprovalWorkflowConfiguration
 
         builder.HasKey(x => x.Id);
 
+        builder.Property(x => x.ApprovalType)
+            .HasConversion<int>()
+            .IsRequired();
+
         builder.Property(x => x.Name)
             .HasMaxLength(200)
             .IsRequired();
@@ -21,18 +25,29 @@ public sealed class DepartmentApprovalWorkflowConfiguration
         builder.Property(x => x.CreatedAtUtc).IsRequired();
         builder.Property(x => x.UpdatedAtUtc).IsRequired();
 
-        // Workflow names must be unique inside a department.
-        builder.HasIndex(x => new { x.DepartmentId, x.Name })
-            .IsUnique();
+        // Workflow names must be unique inside a department for a given
+        // approval type. The same name may exist once for requisitions and once
+        // for PPMPs in the same department.
+        builder.HasIndex(x => new
+        {
+            x.DepartmentId,
+            x.ApprovalType,
+            x.Name
+        }).IsUnique();
 
-        // A department can have at most one active workflow. The filtered
-        // unique index makes this safe even when two requests activate
-        // different workflows at the same time.
-        builder.HasIndex(x => x.DepartmentId)
+        // A department can have at most one active workflow per approval type.
+        // The filtered unique index makes this safe even when two requests
+        // activate different workflows of the same type at the same time. A
+        // requisition workflow and a PPMP workflow may both be active.
+        builder.HasIndex(x => new
+        {
+            x.DepartmentId,
+            x.ApprovalType
+        })
             .IsUnique()
             .HasFilter("[IsActive] = 1")
             .HasDatabaseName(
-                "IX_DepartmentApprovalWorkflows_DepartmentId_Active");
+                "IX_DepartmentApprovalWorkflows_DepartmentId_Type_Active");
 
         builder.HasMany(x => x.Steps)
             .WithOne()

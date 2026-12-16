@@ -31,20 +31,47 @@ internal static class ApprovalVisibility
     {
         ArgumentNullException.ThrowIfNull(approval);
 
+        return CanReadApproval(
+            access,
+            approval.DepartmentId,
+            approval.Steps.Select(step => step.ApproverEmployeeId));
+    }
+
+    /// <summary>
+    /// Same rule as <see cref="CanReadApproval(AccessContext?, RequisitionApproval)"/>,
+    /// applied to a PPMP approval snapshot.
+    /// </summary>
+    public static bool CanReadApproval(
+        AccessContext? access,
+        PpmpApproval approval)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+
+        return CanReadApproval(
+            access,
+            approval.DepartmentId,
+            approval.Steps.Select(step => step.ApproverEmployeeId));
+    }
+
+    private static bool CanReadApproval(
+        AccessContext? access,
+        Guid departmentId,
+        IEnumerable<Guid> approverEmployeeIds)
+    {
         if (access is null)
             return false;
 
         if (access.HasGlobalAccess)
             return true;
 
-        if (access.DepartmentId is Guid departmentId &&
-            departmentId == approval.DepartmentId)
+        if (access.DepartmentId is Guid ownDepartmentId &&
+            ownDepartmentId == departmentId)
         {
             return true;
         }
 
-        return approval.Steps.Any(step =>
-            step.ApproverEmployeeId == access.EmployeeId);
+        return approverEmployeeIds.Any(
+            employeeId => employeeId == access.EmployeeId);
     }
 
     /// <summary>

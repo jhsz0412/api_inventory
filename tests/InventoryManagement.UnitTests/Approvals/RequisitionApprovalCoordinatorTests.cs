@@ -1,6 +1,7 @@
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.DTOs.Workflows;
 using Approvals.Application.Interfaces;
+using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
 using InventoryManagement.Api.Integrations;
 using Requisitions.Application.DTOs;
@@ -286,12 +287,14 @@ public class RequisitionApprovalCoordinatorTests
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentAsync(
                 Guid departmentId,
+                ApprovalType? approvalType = null,
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
 
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentForIntegrationAsync(
                 Guid departmentId,
+                ApprovalType approvalType = ApprovalType.Requisition,
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<ApprovalWorkflowResponse>>([]);
 
