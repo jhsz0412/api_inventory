@@ -54,6 +54,28 @@ public class InventoryControllerHttpMappingTests
     }
 
     [Fact]
+    public async Task MissingAccessContext_OnCreateStock_MapsToForbidden()
+    {
+        // Arrange
+        var service = CreateService(
+            InventoryAccessTestData.MissingContextProvider());
+
+        var request = new CreateStockRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            1m,
+            0m);
+
+        // Act
+        var result = await new InventoryStockController(service)
+            .CreateStock(request, default);
+
+        // Assert
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(403, objectResult.StatusCode);
+    }
+
+    [Fact]
     public async Task MissingAccessContext_OnTransfer_MapsToForbidden()
     {
         // Arrange

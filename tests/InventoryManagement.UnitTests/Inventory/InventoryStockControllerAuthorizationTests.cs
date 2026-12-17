@@ -8,6 +8,7 @@ public class InventoryStockControllerAuthorizationTests
 {
     [Theory]
     [InlineData(nameof(InventoryStockController.GetStockBalances), "inventory.stock.read")]
+    [InlineData(nameof(InventoryStockController.CreateStock), "inventory.stock.receive")]
     [InlineData(nameof(InventoryStockController.GetStockBalance), "inventory.stock.read")]
     [InlineData(nameof(InventoryStockController.GetStockTransactions), "inventory.stock.read")]
     [InlineData(nameof(InventoryStockController.ReceiveStock), "inventory.stock.receive")]

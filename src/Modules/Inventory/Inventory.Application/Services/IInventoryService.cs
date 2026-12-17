@@ -149,6 +149,10 @@ public interface IInventoryService
 
     // Location stock balance methods
 
+    Task<InventoryStockBalanceSummaryResponse> CreateStockAsync(
+        CreateStockRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryLocationStockBalance?>
         GetLocationStockBalanceAsync(
             Guid inventoryItemId,

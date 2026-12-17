@@ -50,6 +50,49 @@ public sealed class InventoryStockController : ControllerBase
         }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.receive")]
+    [HttpPost]
+    [ProducesResponseType(
+        typeof(InventoryStockBalanceSummaryResponse),
+        StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CreateStock(
+        [FromBody] CreateStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var summary = await _inventoryService.CreateStockAsync(
+                request,
+                cancellationToken);
+
+            return StatusCode(
+                StatusCodes.Status201Created,
+                summary);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
     [Authorize(Policy = "permission:inventory.stock.read")]
     [HttpGet("{inventoryItemId:guid}")]
     public async Task<IActionResult> GetStockBalance(

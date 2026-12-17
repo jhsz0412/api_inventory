@@ -1298,6 +1298,146 @@ public sealed class InventoryService : IInventoryService
             cancellationToken);
     }
 
+    public async Task<InventoryStockBalanceSummaryResponse> CreateStockAsync(
+        CreateStockRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureAccessContextAsync(cancellationToken);
+
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.InventoryItemId == Guid.Empty)
+            throw new ArgumentException("Inventory item ID is required.");
+
+        if (request.StorageLocationId == Guid.Empty)
+            throw new ArgumentException("Storage location ID is required.");
+
+        if (request.QuantityOnHand <= 0)
+            throw new ArgumentException(
+                "Quantity on hand must be greater than zero.");
+
+        if (request.ReorderLevel < 0)
+            throw new ArgumentException(
+                "Reorder level cannot be negative.");
+
+        var item = await _repository.GetItemByIdAsync(
+            request.InventoryItemId,
+            cancellationToken);
+
+        if (item is null)
+            throw new KeyNotFoundException(
+                $"Inventory item '{request.InventoryItemId}' was not found.");
+
+        if (!item.IsActive)
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' is inactive and " +
+                "cannot be stocked.");
+
+        var location = await _repository.GetStorageLocationByIdAsync(
+            request.StorageLocationId,
+            cancellationToken);
+
+        if (location is null)
+            throw new KeyNotFoundException(
+                $"Storage location '{request.StorageLocationId}' was not found.");
+
+        if (!location.IsActive)
+            throw new InvalidOperationException(
+                "Stock cannot be created in an inactive storage location.");
+
+        var aggregateBalance = await _repository.GetStockBalanceByItemIdAsync(
+            request.InventoryItemId,
+            cancellationToken);
+
+        await EnsureAggregateMatchesLocationTotalAsync(
+            request.InventoryItemId,
+            aggregateBalance,
+            "Creating stock",
+            cancellationToken);
+
+        var locationBalances =
+            await _repository.GetLocationStockBalancesByItemIdAsync(
+                request.InventoryItemId,
+                cancellationToken);
+
+        var hasExistingStock =
+            (aggregateBalance?.QuantityOnHand ?? 0m) > 0m ||
+            locationBalances.Any(balance => balance.QuantityOnHand > 0m);
+
+        if (hasExistingStock)
+        {
+            throw new InvalidOperationException(
+                $"Inventory item '{item.ItemCode}' already has stock on hand. " +
+                "Use Receive stock to add more stock instead.");
+        }
+
+        var balance = await _repository.GetLocationStockBalanceAsync(
+            request.InventoryItemId,
+            request.StorageLocationId,
+            cancellationToken);
+
+        if (balance is null)
+        {
+            balance = new InventoryLocationStockBalance(
+                request.InventoryItemId,
+                request.StorageLocationId);
+
+            await _repository.AddLocationStockBalanceAsync(
+                balance,
+                cancellationToken);
+        }
+
+        if (aggregateBalance is null)
+        {
+            aggregateBalance = new InventoryStockBalance(
+                request.InventoryItemId);
+
+            await _repository.AddStockBalanceAsync(
+                aggregateBalance,
+                cancellationToken);
+        }
+
+        var quantityBefore = balance.QuantityOnHand;
+
+        balance.IncreaseStock(request.QuantityOnHand);
+        aggregateBalance.IncreaseStock(request.QuantityOnHand);
+
+        item.ChangeReorderLevel(request.ReorderLevel);
+
+        var referenceNumber =
+            $"OPENING-{item.StockNumber}-{Guid.NewGuid():N}";
+
+        var remarks = string.IsNullOrWhiteSpace(request.Remarks)
+            ? "Opening stock entry"
+            : request.Remarks.Trim();
+
+        var transaction = new InventoryStockTransaction(
+            request.InventoryItemId,
+            InventoryStockTransactionType.StockIn,
+            request.QuantityOnHand,
+            quantityBefore,
+            balance.QuantityOnHand,
+            referenceNumber,
+            remarks);
+
+        transaction.AssignStorageLocation(request.StorageLocationId);
+
+        await _repository.AddStockTransactionAsync(
+            transaction,
+            cancellationToken);
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return new InventoryStockBalanceSummaryResponse(
+            item.Id,
+            item.ItemCode,
+            item.Name,
+            aggregateBalance.QuantityOnHand,
+            item.ReorderLevel,
+            item.IsActive,
+            aggregateBalance.LastUpdatedUtc);
+    }
+
     public async Task<InventoryLocationStockBalance> ReceiveStockAtLocationAsync(
         ReceiveStockAtLocationRequest request,
         CancellationToken cancellationToken = default)
