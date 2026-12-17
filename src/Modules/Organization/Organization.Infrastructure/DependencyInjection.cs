@@ -9,6 +9,7 @@ using Organization.Application.Services.Groups;
 using Organization.Application.Services.Positions;
 using Organization.Infrastructure.Persistence;
 using Organization.Infrastructure.Repositories;
+using Organization.Infrastructure.Spreadsheets;
 
 namespace Organization.Infrastructure;
 
@@ -36,6 +37,12 @@ public static class DependencyInjection
         services.AddScoped<IPositionService, PositionService>();
         services.AddScoped<IEmployeeRepository, EmployeeRepository>();
         services.AddScoped<IEmployeeService, EmployeeService>();
+        services.AddScoped<
+            IEmployeeSpreadsheetCodec,
+            ClosedXmlEmployeeSpreadsheetCodec>();
+        services.AddScoped<
+            IEmployeeImportExportService,
+            EmployeeImportExportService>();
         services.AddScoped<IGroupMemberRepository, GroupMemberRepository>();
         services.AddScoped<IGroupMemberService, GroupMemberService>();
         services.AddScoped<

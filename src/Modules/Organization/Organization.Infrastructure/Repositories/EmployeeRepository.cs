@@ -87,6 +87,24 @@ public sealed class EmployeeRepository(
             cancellationToken);
     }
 
+    public async Task<IReadOnlyList<Employee>> GetByEmployeeNumbersAsync(
+        IReadOnlyCollection<string> employeeNumbers,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedNumbers = employeeNumbers
+            .Where(number => !string.IsNullOrWhiteSpace(number))
+            .Select(number => number.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (normalizedNumbers.Length == 0)
+            return [];
+
+        return await dbContext.Employees
+            .Where(employee => normalizedNumbers.Contains(employee.EmployeeNumber))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task AddAsync(
         Employee employee,
         CancellationToken cancellationToken = default)

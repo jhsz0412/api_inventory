@@ -29,6 +29,14 @@ public interface IEmployeeRepository
         string employeeNumber,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns tracked employees for the given employee numbers so a batch
+    /// import can update existing records in one save.
+    /// </summary>
+    Task<IReadOnlyList<Employee>> GetByEmployeeNumbersAsync(
+        IReadOnlyCollection<string> employeeNumbers,
+        CancellationToken cancellationToken = default);
+
     Task<bool> ExistsByEmployeeNumberAsync(
         string employeeNumber,
         CancellationToken cancellationToken = default);

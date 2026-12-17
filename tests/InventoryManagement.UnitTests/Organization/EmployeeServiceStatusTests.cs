@@ -187,6 +187,21 @@ public class EmployeeServiceStatusTests
                 StringComparison.OrdinalIgnoreCase)));
         }
 
+        public Task<IReadOnlyList<Employee>> GetByEmployeeNumbersAsync(
+            IReadOnlyCollection<string> employeeNumbers,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<Employee> employees = Employees
+                .Where(employee => employeeNumbers.Any(number =>
+                    string.Equals(
+                        employee.EmployeeNumber,
+                        number,
+                        StringComparison.OrdinalIgnoreCase)))
+                .ToArray();
+
+            return Task.FromResult(employees);
+        }
+
         public Task AddAsync(
             Employee employee,
             CancellationToken cancellationToken = default)

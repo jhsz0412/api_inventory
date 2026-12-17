@@ -12,6 +12,7 @@ public class EmployeesControllerAuthorizationTests
     [Theory]
     [InlineData(nameof(EmployeesController.GetAll))]
     [InlineData(nameof(EmployeesController.GetById))]
+    [InlineData(nameof(EmployeesController.Export))]
     public void EmployeeReadActions_RequireReadPermissionPolicy(
         string actionName)
     {
@@ -22,6 +23,8 @@ public class EmployeesControllerAuthorizationTests
     [InlineData(nameof(EmployeesController.Create))]
     [InlineData(nameof(EmployeesController.Update))]
     [InlineData(nameof(EmployeesController.UpdateStatus))]
+    [InlineData(nameof(EmployeesController.DownloadImportTemplate))]
+    [InlineData(nameof(EmployeesController.Import))]
     public void EmployeeWriteActions_RequireManagePermissionPolicy(
         string actionName)
     {
