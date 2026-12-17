@@ -68,30 +68,52 @@ public static class InventorySeeder
 
     private static readonly (string Code, string Name, string Description)[] Warehouses =
     [
-        ("MAIN", "Main Warehouse", "Primary inventory storage facility."),
-        ("NORTH", "North Warehouse", "Northern regional storage facility."),
-        ("SOUTH", "South Warehouse", "Southern regional storage facility."),
-        ("EAST", "East Warehouse", "Eastern regional storage facility."),
-        ("WEST", "West Warehouse", "Western regional storage facility.")
+        ("MAIN", "Main Warehouse", "Primary inventory storage facility.")
     ];
 
     private static readonly (string WarehouseCode, string Code, string Name, string Description)[]
         StorageLocations =
     [
         ("MAIN", "A-01", "A-01", "Primary storage location."),
-        ("MAIN", "A-02", "A-02", "Secondary storage location."),
-        ("NORTH", "B-01", "B-01", "Primary storage location."),
-        ("NORTH", "B-02", "B-02", "Secondary storage location."),
-        ("SOUTH", "C-01", "C-01", "Primary storage location."),
-        ("SOUTH", "C-02", "C-02", "Secondary storage location."),
-        ("EAST", "D-01", "D-01", "Primary storage location."),
-        ("EAST", "D-02", "D-02", "Secondary storage location."),
-        ("WEST", "E-01", "E-01", "Primary storage location."),
-        ("WEST", "E-02", "E-02", "Secondary storage location.")
+        ("MAIN", "A-02", "A-02", "Secondary storage location.")
     ];
 
-    private const int ItemsPerUnit = 5;
-    private const decimal DefaultReorderLevel = 10m;
+    // Curated sample items: (itemCode, name, categoryCode, unitCode).
+    private static readonly (string ItemCode, string Name, string CategoryCode, string UnitCode)[] Items =
+    [
+        ("ITEM-001", "Notebook", "OFFICE", "PCS"),
+        ("ITEM-002", "Ballpen", "OFFICE", "PCS"),
+        ("ITEM-003", "Pencil", "SCHOOL", "PCS"),
+        ("ITEM-004", "Eraser", "OFFICE", "PCS"),
+        ("ITEM-005", "Ruler", "OFFICE", "PCS"),
+        ("ITEM-006", "USB Flash Drive", "IT", "BOX"),
+        ("ITEM-007", "Wireless Mouse", "IT", "BOX"),
+        ("ITEM-008", "Keyboard", "IT", "BOX"),
+        ("ITEM-009", "Headphones", "IT", "BOX"),
+        ("ITEM-010", "Webcam", "IT", "BOX"),
+        ("ITEM-011", "Stapler", "OFFICE", "PCS"),
+        ("ITEM-012", "Paper Clips", "OFFICE", "BOX"),
+        ("ITEM-013", "Whiteboard Marker", "OFFICE", "PACK"),
+        ("ITEM-014", "Sticky Notes", "OFFICE", "PACK"),
+        ("ITEM-015", "Scissors", "OFFICE", "PAIR"),
+        ("ITEM-016", "Office Chair", "OFFICE-FURN", "SET"),
+        ("ITEM-017", "Office Desk", "OFFICE-FURN", "BOX"),
+        ("ITEM-018", "Bookshelf", "FURNITURE", "BOX"),
+        ("ITEM-019", "Filing Cabinet", "OFFICE-FURN", "BOX"),
+        ("ITEM-020", "Conference Table", "FURNITURE", "BOX"),
+        ("ITEM-021", "Envelope", "OFFICE", "BOX"),
+        ("ITEM-022", "Highlighter", "OFFICE", "BOX"),
+        ("ITEM-023", "Correction Fluid", "OFFICE", "BOX"),
+        ("ITEM-024", "Clear Tape", "OFFICE", "ROLL"),
+        ("ITEM-025", "Calculator", "ELECTRICAL", "BOX"),
+        ("ITEM-026", "Briefcase", "OFFICE", "BOX"),
+        ("ITEM-027", "Notepad", "OFFICE", "PCS"),
+        ("ITEM-028", "Folder", "OFFICE", "BOX"),
+        ("ITEM-029", "Ring Binder", "OFFICE", "BOX"),
+        ("ITEM-030", "Bulletin Board", "OFFICE", "BOX")
+    ];
+
+    private const decimal DefaultReorderLevel = 500m;
 
     public static async Task SeedAsync(
         InventoryDbContext inventoryDb,
@@ -202,40 +224,36 @@ public static class InventorySeeder
             inventoryDb.InventoryItemNumberSequences.Add(sequence);
         }
 
-        // 6. Create five items for every unit of measure.
+        // 6. Create the curated sample items.
         var existingItemCodes = await inventoryDb.InventoryItems
             .Select(x => x.ItemCode)
             .ToHashSetAsync(cancellationToken);
 
-        for (var unitIndex = 0; unitIndex < units.Count; unitIndex++)
+        foreach (var (itemCode, name, categoryCode, unitCode) in Items)
         {
-            var unit = units[unitIndex];
-
-            for (var number = 1; number <= ItemsPerUnit; number++)
+            if (existingItemCodes.Contains(itemCode))
             {
-                var itemCode = $"{unit.Code}-{number:D3}";
-
-                if (existingItemCodes.Contains(itemCode))
-                {
-                    continue;
-                }
-
-                var category = categories[
-                    (unitIndex * ItemsPerUnit + (number - 1)) %
-                    categories.Count];
-
-                var item = new InventoryItem(
-                    itemCode: itemCode,
-                    stockNumber: sequence.GetNextStockNumber(),
-                    name: $"{unit.Name} Item {number}",
-                    categoryId: category.Id,
-                    unitOfMeasureId: unit.Id,
-                    description: $"Seeded sample item measured in {unit.Name}.",
-                    reorderLevel: DefaultReorderLevel);
-
-                inventoryDb.InventoryItems.Add(item);
-                existingItemCodes.Add(itemCode);
+                continue;
             }
+
+            if (!categoriesByCode.TryGetValue(categoryCode, out var category) ||
+                !unitsByCode.TryGetValue(unitCode, out var unit))
+            {
+                throw new InvalidOperationException(
+                    $"Seeded item '{name}' has unknown category '{categoryCode}' " +
+                    $"or unit '{unitCode}'.");
+            }
+
+            var item = new InventoryItem(
+                itemCode: itemCode,
+                stockNumber: sequence.GetNextStockNumber(),
+                name: name,
+                categoryId: category.Id,
+                unitOfMeasureId: unit.Id,
+                reorderLevel: DefaultReorderLevel);
+
+            inventoryDb.InventoryItems.Add(item);
+            existingItemCodes.Add(itemCode);
         }
 
         await inventoryDb.SaveChangesAsync(cancellationToken);
@@ -245,6 +263,6 @@ public static class InventorySeeder
             $"{categories.Count} categories, {units.Count} units, " +
             $"{warehousesByCode.Count} warehouses, " +
             $"{StorageLocations.Length} storage locations, " +
-            $"{units.Count * ItemsPerUnit} items.");
+            $"{Items.Length} items.");
     }
 }

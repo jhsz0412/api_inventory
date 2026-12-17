@@ -64,11 +64,6 @@ public static class NavigationSeeder
             string? parentName,
             int sortOrder)
         {
-            if (menusByName.TryGetValue(name, out var existing))
-            {
-                return existing;
-            }
-
             Guid? parentId = null;
 
             if (parentName is not null)
@@ -81,6 +76,29 @@ public static class NavigationSeeder
                 }
 
                 parentId = parent.Id;
+            }
+
+            if (menusByName.TryGetValue(name, out var existing))
+            {
+                // The default structure is authoritative, so existing rows
+                // are corrected when labels, routes, icons, parents or sort
+                // orders have drifted.
+                if (existing.Label != label ||
+                    existing.Route != NormalizeOptionalValue(route) ||
+                    existing.Icon != NormalizeOptionalValue(icon) ||
+                    existing.ParentMenuItemId != parentId ||
+                    existing.SortOrder != sortOrder)
+                {
+                    existing.Update(
+                        name,
+                        label,
+                        route,
+                        icon,
+                        parentId,
+                        sortOrder);
+                }
+
+                return existing;
             }
 
             var menu = new MenuItem(
@@ -98,9 +116,11 @@ public static class NavigationSeeder
         }
 
         // 4. Seed the requested navigation structure.
+        // Parents are ensured before their children so the parent id is
+        // always available.
         EnsureMenu(
             "Dashboard", "Dashboard",
-            "/dashboard", "gauge", null, 1);
+            "/dashboard", "gauge", null, 0);
 
         EnsureMenu(
             "GeneralSettings", "General Settings",
@@ -126,19 +146,29 @@ public static class NavigationSeeder
             "GroupAccess", "Group Access",
             "/settings/menu-groups", "folder-key", "GeneralSettings", 5);
 
-        // The Organization parent keeps the Groups page grouped separately,
-        // matching the existing data where Groups was nested under a parent.
         EnsureMenu(
-            "Organization", "Organization",
-            null, "building", null, 3);
+            "Planning", "Planning",
+            null, "calendar-cog", null, 10);
 
         EnsureMenu(
-            "Groups", "Groups",
-            "/organization/groups", "user-group", "Organization", 1);
+            "Fiscal Years", "Fiscal Years",
+            "/planning/fiscal-years", "calendar-sync", "Planning", 0);
+
+        EnsureMenu(
+            "PPMP", "PPMP",
+            "/planning/ppmps", "lucide-square-chart-gantt", "Planning", 10);
+
+        EnsureMenu(
+            "Requisitions", "Requisitions",
+            null, "notepad-text-icon", null, 15);
+
+        EnsureMenu(
+            "Requisition List", "Requisition List",
+            "/requisitions", "clipboard-pen-line", "Requisitions", 10);
 
         EnsureMenu(
             "Inventory", "Inventory",
-            null, "boxes", null, 4);
+            null, "boxes", null, 20);
 
         EnsureMenu(
             "InventoryItems", "Items",
@@ -169,12 +199,45 @@ public static class NavigationSeeder
             "/inventory/stock-movements", "arrow-left-right", "Inventory", 7);
 
         EnsureMenu(
+            "Organization", "Organization",
+            null, "building", null, 30);
+
+        EnsureMenu(
+            "Employee", "Employee",
+            "/organization/employees", "users2-icon", "Organization", 0);
+
+        EnsureMenu(
+            "Groups", "Groups",
+            "/organization/groups", "user-group", "Organization", 1);
+
+        EnsureMenu(
+            "Departments", "Departments",
+            "/organization/departments", "building-icon", "Organization", 20);
+
+        EnsureMenu(
+            "Positions", "Positions",
+            "/organization/positions", "briefcase-business", "Organization", 30);
+
+        // Fulfillment keeps its existing parent menu name and icon.
+        EnsureMenu(
             "Fulfillment", "Fulfillment",
             null, "clipboard-check", null, 5);
 
         EnsureMenu(
             "FulfillmentQueue", "Fulfillment Queue",
             "/fulfillment", "list-checks", "Fulfillment", 1);
+
+        EnsureMenu(
+            "Approvals", "Approvals",
+            null, "lucide-users-round-collaboration", null, 50);
+
+        EnsureMenu(
+            "Inbox", "Inbox",
+            "/approvals/inbox", "inbox", "Approvals", 0);
+
+        EnsureMenu(
+            "Workflows", "Workflows",
+            "/approvals/workflows", "lucide-workflow", "Approvals", 10);
 
         await navigationDb.SaveChangesAsync(cancellationToken);
 
@@ -214,5 +277,10 @@ public static class NavigationSeeder
         Console.WriteLine(
             $"Group menu assignments ready. Group: {adminGroup.Code}; " +
             $"New assignments: {newAssignmentsCount}.");
+    }
+
+    private static string? NormalizeOptionalValue(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }
