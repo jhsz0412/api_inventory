@@ -117,6 +117,12 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddApprovalsInfrastructure(builder.Configuration);
 builder.Services.AddNavigationInfrastructure(builder.Configuration);
 builder.Services.AddFulfillmentInfrastructure(builder.Configuration);
+builder.Services.AddScoped<ReceivingDeliverySource>();
+builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(
+    provider => provider.GetRequiredService<ReceivingDeliverySource>());
+builder.Services.AddScoped<Requisitions.Application.Contracts.IDeliveryReturnScope>(
+    provider => provider.GetRequiredService<ReceivingDeliverySource>());
+builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingStockReturn, ReceivingStockReturn>();
 
 builder.Services.AddHttpContextAccessor();
 

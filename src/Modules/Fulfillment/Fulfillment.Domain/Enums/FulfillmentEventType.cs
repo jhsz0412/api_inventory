@@ -22,5 +22,8 @@ public enum FulfillmentEventType
     ItemPicked = 18,
     PackageCreated = 19,
     ItemPacked = 20,
-    VerificationInvalidated = 21
+    VerificationInvalidated = 21,
+    ReceivingDiscrepancyUnderReview = 22,
+    ReceivingDiscrepancyResolved = 23,
+    DeliveryReturnRecorded = 24
 }

@@ -55,12 +55,6 @@ public interface IFulfillmentService
         Guid employeeId,
         CancellationToken cancellationToken = default);
 
-    Task<FulfillmentDetailsResponse> ReceiveAsync(
-        Guid fulfillmentId,
-        ReceiveFulfillmentRequest request,
-        Guid employeeId,
-        CancellationToken cancellationToken = default);
-
     Task<FulfillmentDetailsResponse> PlaceOnHoldAsync(
         Guid fulfillmentId,
         HoldFulfillmentRequest request,

@@ -227,27 +227,6 @@ public sealed class IssueFulfillmentItemRequest
     public decimal QuantityIssued { get; init; }
 }
 
-public sealed class ReceiveFulfillmentRequest
-{
-    /// <summary>
-    /// Client idempotency identifier for the receiving confirmation.
-    /// </summary>
-    public Guid RequestId { get; init; }
-
-    public string? Remarks { get; init; }
-
-    public List<ReceiveFulfillmentItemRequest> Items { get; init; } = [];
-}
-
-public sealed class ReceiveFulfillmentItemRequest
-{
-    public Guid RequisitionItemId { get; init; }
-
-    public decimal QuantityReceived { get; init; }
-
-    public string? DiscrepancyNotes { get; init; }
-}
-
 public sealed class HoldFulfillmentRequest
 {
     public string Reason { get; init; } = string.Empty;

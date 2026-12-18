@@ -391,7 +391,11 @@ public sealed class FulfillmentRecord
         foreach (var (requisitionItemId, quantity) in issuedQuantities)
             GetItem(requisitionItemId).RecordIssuedQuantity(quantity);
 
-        if (_items.All(x => x.IssuedQuantity >= x.ApprovedQuantity))
+        if (_items.Any(x => x.ReceivedQuantity > 0))
+        {
+            Status = FulfillmentStatus.PartiallyReceived;
+        }
+        else if (_items.All(x => x.IssuedQuantity >= x.ApprovedQuantity))
         {
             Status = FulfillmentStatus.Released;
         }
@@ -408,7 +412,8 @@ public sealed class FulfillmentRecord
 
     public void RecordReceived(
         IReadOnlyDictionary<Guid, decimal> receivedQuantities,
-        Guid receivingEmployeeId)
+        Guid receivingEmployeeId,
+        bool allowCompletion)
     {
         ArgumentNullException.ThrowIfNull(receivedQuantities);
 
@@ -429,17 +434,34 @@ public sealed class FulfillmentRecord
         ReceivedByEmployeeId = receivingEmployeeId;
         LastReceivedAtUtc = DateTime.UtcNow;
 
-        if (_items.All(x => x.ReceivedQuantity >= x.ApprovedQuantity))
+        ReconcileReceivingCompletion(allowCompletion);
+        Touch();
+    }
+
+    public bool ReconcileReceivingCompletion(bool allowCompletion)
+    {
+        if (Status is FulfillmentStatus.Cancelled or FulfillmentStatus.OnHold)
+            return false;
+
+        if (allowCompletion && _items.All(item => item.ReceivedQuantity >= item.ApprovedQuantity))
         {
+            if (Status == FulfillmentStatus.Completed)
+                return false;
+
             Status = FulfillmentStatus.Completed;
             CompletedAtUtc = DateTime.UtcNow;
-        }
-        else if (_items.Any(x => x.ReceivedQuantity > 0))
-        {
-            Status = FulfillmentStatus.PartiallyReceived;
+            Touch();
+            return true;
         }
 
-        Touch();
+        if (_items.Any(item => item.ReceivedQuantity > 0) && Status != FulfillmentStatus.PartiallyReceived)
+        {
+            Status = FulfillmentStatus.PartiallyReceived;
+            CompletedAtUtc = null;
+            Touch();
+        }
+
+        return false;
     }
 
     public void PlaceOnHold(string reason)

@@ -311,6 +311,54 @@ public class FulfillmentIssuanceTransactionTests
         }
     }
 
+    [Fact]
+    public async Task Receiving_ReplaysConcurrentReceiptAndRollsBackFailedRestock()
+    {
+        if (!TryGetConnectionString(out var connectionString))
+            return;
+
+        await using var app = await FulfillmentTestApp.CreateAsync(connectionString, packedAndVerified: true, stockQuantity: 10m);
+        await using var issuing = app.CreateAttempt();
+        Assert.True((await TryIssueAsync(issuing.Service, app, 6m, Guid.NewGuid())).Success);
+
+        var source = await app.CreateDispatchedDeliveryAsync();
+        var delivery = source.Delivery;
+        var itemId = delivery.Items.Single().Id;
+        var receipt = new ReceiveDeliveryRequest(Guid.NewGuid(), app.RequesterId, [new(itemId, 4m)], "Partial receipt");
+
+        await using var first = app.CreateAttempt(receivingSource: source);
+        await using var second = app.CreateAttempt(receivingSource: source);
+        var receipts = await Task.WhenAll(first.Receiving!.ReceiveAsync(delivery.Id, receipt, CancellationToken.None),
+            second.Receiving!.ReceiveAsync(delivery.Id, receipt, CancellationToken.None));
+        Assert.Equal(Assert.Single(receipts[0].Receipts).Id, Assert.Single(receipts[1].Receipts).Id);
+        Assert.Equal(4m, receipts[0].Delivery.ReceivedQuantity);
+        Assert.Equal(4m, await app.ReadAggregateBalanceAsync());
+
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => first.Receiving.ReceiveAsync(delivery.Id,
+            receipt with { RequestId = Guid.NewGuid(), Items = [new(itemId, 3m)] }, CancellationToken.None));
+
+        var physicalReturn = new RecordDeliveryReturnRequest(Guid.NewGuid(), itemId, 1m, "Hold for inspection", null, false);
+        var recorded = await first.Receiving.ReturnAsync(delivery.Id, physicalReturn, CancellationToken.None);
+        Assert.Null(Assert.Single(recorded.Returns).WarehouseReturnId);
+        Assert.Equal(4m, await app.ReadLocationBalanceAsync());
+
+        var restock = new RecordDeliveryReturnRequest(Guid.NewGuid(), itemId, 2m, "Unopened", app.LocationId, true);
+        await using (var fails = app.CreateAttempt(receivingSource: source, failOnReceivingSave: true))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fails.Receiving!.ReturnAsync(delivery.Id, restock, CancellationToken.None));
+        }
+        Assert.Equal(4m, await app.ReadLocationBalanceAsync());
+        Assert.Single((await second.Receiving.GetByIdAsync(delivery.Id, CancellationToken.None)).Returns);
+
+        var restored = await second.Receiving.ReturnAsync(delivery.Id, restock, CancellationToken.None);
+        Assert.Single(restored.Returns, returned => returned.WarehouseReturnId.HasValue);
+        Assert.Equal(6m, await app.ReadLocationBalanceAsync());
+        await first.Receiving.ReturnAsync(delivery.Id, restock, CancellationToken.None);
+        Assert.Equal(6m, await app.ReadLocationBalanceAsync());
+        Assert.Equal(4m, (await app.ReadFulfillmentAsync()).Items.Single().ReceivedQuantity);
+    }
+
     private static bool TryGetConnectionString(out string connectionString)
     {
         connectionString =
@@ -548,7 +596,34 @@ public class FulfillmentIssuanceTransactionTests
             }
         }
 
-        public Attempt CreateAttempt(bool failOnFulfillmentSave = false)
+        public async Task<SealedReceivingSource> CreateDispatchedDeliveryAsync()
+        {
+            await using var requisitionsDb = new RequisitionsDbContext(
+                new DbContextOptionsBuilder<RequisitionsDbContext>().UseSqlServer(_connectionString).Options);
+            await using var deliveryDb = new DeliveryDbContext(
+                new DbContextOptionsBuilder<DeliveryDbContext>().UseSqlServer(_connectionString).Options);
+            var issuance = await requisitionsDb.RequisitionIssuances.AsNoTracking().Include(row => row.Items)
+                .SingleAsync(row => row.RequisitionId == RequisitionId);
+            var delivery = new global::Delivery.Domain.Entities.Delivery($"DEL-{Guid.NewGuid():N}", RequisitionId, ProcessingEmployeeId);
+            delivery.LinkToIssuance(issuance.Id);
+            delivery.AddItem(new global::Delivery.Domain.Entities.DeliveryItem(InventoryItemId, LocationId, 6m));
+            delivery.MarkReadyForDispatch(ProcessingEmployeeId);
+            delivery.Dispatch(ProcessingEmployeeId);
+            deliveryDb.Add(delivery);
+            await deliveryDb.SaveChangesAsync();
+
+            var source = new ReceivingDelivery(delivery.Id, delivery.DeliveryNumber, RequisitionId, RequisitionNumber,
+                "Requesting office", FulfillmentId, issuance.Id, delivery.DispatchedAtUtc, true,
+                delivery.Items.Select(item => new ReceivingDeliveryLine(item.Id, item.InventoryItemId, item.StorageLocationId,
+                    item.QuantityPrepared)).ToArray());
+            return new SealedReceivingSource(source, new ReceivingIssuance(issuance.Id, RequisitionId,
+                issuance.IssuanceNumber, "Issued", issuance.Items.Select(item => new ReceivingIssuanceLine(
+                    item.Id, item.RequisitionItemId, item.InventoryItemId, item.StorageLocationId, item.QuantityIssued,
+                    "Paper", "reams", "A01")).ToArray()), RequesterId, RequestingDepartmentId);
+        }
+
+        public Attempt CreateAttempt(bool failOnFulfillmentSave = false,
+            SealedReceivingSource? receivingSource = null, bool failOnReceivingSave = false)
         {
             var fulfillmentDb = new FulfillmentDbContext(
                 new DbContextOptionsBuilder<FulfillmentDbContext>()
@@ -585,7 +660,8 @@ public class FulfillmentIssuanceTransactionTests
                         "fulfillment.prepare",
                         "fulfillment.verify",
                         "fulfillment.issue",
-                        "fulfillment.receive"
+                        "fulfillment.receive",
+                        "requisitions.returns.create"
                     ]));
 
             var issuanceService = new RequisitionIssuanceService(
@@ -620,8 +696,31 @@ public class FulfillmentIssuanceTransactionTests
                 new SealedFulfillmentDeliveryLookup(),
                 accessProvider);
 
+            FulfillmentReceivingService? receiving = null;
+            if (receivingSource is not null)
+            {
+                IReceivingRepository receivingRepository = new ReceivingRepository(fulfillmentDb);
+                if (failOnReceivingSave)
+                    receivingRepository = new FailingReceivingSave(receivingRepository);
+
+                var warehouseReturn = new RequisitionIssuanceReturnService(
+                    new RequisitionIssuanceRepository(requisitionsDb),
+                    new RequisitionIssuanceReturnRepository(requisitionsDb),
+                    new RequisitionIssuanceCorrectionRepository(requisitionsDb),
+                    new RequisitionReturnNumberSequenceRepository(requisitionsDb),
+                    new RequisitionIssuanceInventoryService(inventoryService, new DeliveryRepository(deliveryDb)),
+                    new RequisitionIssuanceUnitOfWork(requisitionsDb, inventoryDb),
+                    processingDirectory, receivingSource, accessProvider);
+
+                receiving = new FulfillmentReceivingService(receivingRepository, repository, receivingSource,
+                    new FulfillmentIssuanceUnitOfWork(fulfillmentDb, requisitionsDb, inventoryDb),
+                    processingDirectory, accessProvider, receivingSource, new FulfillmentInventoryService(inventoryService),
+                    new ReceivingStockReturn(warehouseReturn));
+            }
+
             return new Attempt(
                 service,
+                receiving,
                 fulfillmentDb,
                 requisitionsDb,
                 inventoryDb,
@@ -820,12 +919,14 @@ public class FulfillmentIssuanceTransactionTests
 
         public Attempt(
             FulfillmentService service,
+            FulfillmentReceivingService? receiving,
             FulfillmentDbContext fulfillmentDb,
             RequisitionsDbContext requisitionsDb,
             InventoryDbContext inventoryDb,
             DeliveryDbContext deliveryDb)
         {
             Service = service;
+            Receiving = receiving;
             _fulfillmentDb = fulfillmentDb;
             _requisitionsDb = requisitionsDb;
             _inventoryDb = inventoryDb;
@@ -833,6 +934,7 @@ public class FulfillmentIssuanceTransactionTests
         }
 
         public FulfillmentService Service { get; }
+        public FulfillmentReceivingService? Receiving { get; }
 
         public async ValueTask DisposeAsync()
         {
@@ -841,6 +943,54 @@ public class FulfillmentIssuanceTransactionTests
             await _deliveryDb.DisposeAsync();
             await _requisitionsDb.DisposeAsync();
         }
+    }
+
+    private sealed class SealedReceivingSource(
+        ReceivingDelivery delivery, ReceivingIssuance issuance, Guid requesterId, Guid departmentId)
+        : IReceivingDeliverySource, IFulfillmentOrganizationDirectory, IDeliveryReturnScope
+    {
+        public ReceivingDelivery Delivery => delivery;
+
+        public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<ReceivingDelivery>>([delivery]);
+
+        public Task<ReceivingDelivery?> GetByIdAsync(Guid id, CancellationToken token) =>
+            Task.FromResult<ReceivingDelivery?>(id == delivery.Id ? delivery : null);
+
+        public Task<ReceivingIssuance?> GetIssuanceAsync(Guid id, CancellationToken token) =>
+            Task.FromResult<ReceivingIssuance?>(id == issuance.Id ? issuance : null);
+
+        public Task<bool> HasDeliveryAsync(Guid issuanceId, CancellationToken token) =>
+            Task.FromResult(issuanceId == issuance.Id);
+
+        public Task<IReadOnlyList<ReceivingEmployee>> GetActiveReceiversAsync(CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<ReceivingEmployee>>(
+                [new ReceivingEmployee(requesterId, "Receiving employee", departmentId, "Requesting office")]);
+
+        public Task<IReadOnlyDictionary<Guid, FulfillmentEmployeeInfo>> GetEmployeesAsync(
+            IReadOnlyCollection<Guid> ids, CancellationToken token) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, FulfillmentEmployeeInfo>>(new Dictionary<Guid, FulfillmentEmployeeInfo>
+            {
+                [requesterId] = new(requesterId, "EMP-01", "Receiving employee", departmentId, true)
+            });
+
+        public Task<IReadOnlyDictionary<Guid, FulfillmentDepartmentInfo>> GetDepartmentsAsync(
+            IReadOnlyCollection<Guid> ids, CancellationToken token) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, FulfillmentDepartmentInfo>>(new Dictionary<Guid, FulfillmentDepartmentInfo>
+            {
+                [departmentId] = new(departmentId, "REQ", "Requesting office", true)
+            });
+    }
+
+    private sealed class FailingReceivingSave(IReceivingRepository inner) : IReceivingRepository
+    {
+        public Task<ReceivingLedger> GetAsync(IReadOnlyCollection<Guid> requisitionIds, CancellationToken token) =>
+            inner.GetAsync(requisitionIds, token);
+        public void Add(DeliveryReceipt receipt) => inner.Add(receipt);
+        public void Add(DeliveryReceivingException exception) => inner.Add(exception);
+        public void Add(DeliveryReceivingReturn returned) => inner.Add(returned);
+        public Task SaveChangesAsync(CancellationToken token) =>
+            throw new InvalidOperationException("Receiving save failed.");
     }
 
     private sealed class FailingSaveFulfillmentRepository : IFulfillmentRepository

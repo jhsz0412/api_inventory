@@ -162,23 +162,15 @@ public class FulfillmentServiceTests
             },
             app.ProcessingEmployeeId);
 
-        var globalService = app.CreateService(app.GlobalAccessContext);
+        var source = app.CreateReceivingSource(requisition, accepted.FulfillmentId);
+        var globalService = app.CreateReceivingService(app.GlobalAccessContext, source);
+        var received = await globalService.ReceiveAsync(source.Delivery.Id,
+            new ReceiveDeliveryRequest(Guid.NewGuid(), app.RequesterId, [new(source.Delivery.Items[0].Id, 10m)], null),
+            CancellationToken.None);
 
-        var received = await globalService.ReceiveAsync(
-            accepted.FulfillmentId,
-            new ReceiveFulfillmentRequest
-            {
-                RequestId = Guid.NewGuid(),
-                Items = [new ReceiveFulfillmentItemRequest
-                {
-                    RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                    QuantityReceived = 10m
-                }]
-            },
-            app.RequesterId);
-
-        Assert.Equal("Completed", received.FulfillmentStatus);
-        Assert.Equal(10m, Assert.Single(received.Items).ReceivedQuantity);
+        Assert.Equal("Received", received.Delivery.Status);
+        var fulfillment = await processingService.GetByIdAsync(accepted.FulfillmentId);
+        Assert.Equal("Completed", fulfillment!.FulfillmentStatus);
     }
 
     [Fact]
@@ -464,94 +456,80 @@ public class FulfillmentServiceTests
             },
             app.ProcessingEmployeeId);
 
-        // Another requesting department cannot confirm receipt.
-        var otherDepartmentService = app.CreateService(app.SecondDepartmentAccessContext);
+        var source = app.CreateReceivingSource(requisition, accepted.FulfillmentId);
+        var deliveryId = source.Delivery.Id;
+        var deliveryItemId = source.Delivery.Items[0].Id;
+        var processing = app.CreateReceivingService(app.ProcessingAccessContext, source);
+        var request = new ReceiveDeliveryRequest(Guid.NewGuid(), app.RequesterId, [new(deliveryItemId, 4m)], "First batch");
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
-            () => otherDepartmentService.ReceiveAsync(
-                accepted.FulfillmentId,
-                new ReceiveFulfillmentRequest
-                {
-                    RequestId = Guid.NewGuid(),
-                    Items = [new ReceiveFulfillmentItemRequest
-                    {
-                        RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                        QuantityReceived = 4m
-                    }]
-                },
-                app.SecondRequesterId));
+        foreach (var denied in new[] { app.SecondDepartmentAccessContext, app.RequestingAccessContext,
+                     new AccessContext(Guid.NewGuid(), app.RequesterId, app.RequestingDepartmentId,
+                         [AccessPermissions.DataGlobalRead, "fulfillment.read"]) })
+        {
+            var service = app.CreateReceivingService(denied, source);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                service.ReceiveAsync(deliveryId, request, CancellationToken.None));
+        }
 
-        var requestingService = app.CreateService(app.RequestingAccessContext);
+        source.Delivery = source.Delivery with { IsDispatched = false };
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => processing.ReceiveAsync(
+            deliveryId, request, CancellationToken.None));
+        source.Delivery = source.Delivery with { IsDispatched = true };
 
-        // The requesting department cannot submit receiving confirmations.
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
-            () => requestingService.ReceiveAsync(
-                accepted.FulfillmentId,
-                new ReceiveFulfillmentRequest
-                {
-                    RequestId = Guid.NewGuid(),
-                    Items = [new ReceiveFulfillmentItemRequest
-                    {
-                        RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                        QuantityReceived = 4m
-                    }]
-                },
-                app.RequesterId));
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => processing.ReceiveAsync(deliveryId,
+            request with { Items = [new(deliveryItemId, 11m)] }, CancellationToken.None));
 
-        // Received quantity cannot exceed the issued quantity.
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => processingService.ReceiveAsync(
-                accepted.FulfillmentId,
-                new ReceiveFulfillmentRequest
-                {
-                    RequestId = Guid.NewGuid(),
-                    Items = [new ReceiveFulfillmentItemRequest
-                    {
-                        RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                        QuantityReceived = 11m
-                    }]
-                },
-                app.ProcessingEmployeeId));
+        var partial = await processing.ReceiveAsync(deliveryId, request, CancellationToken.None);
+        Assert.Equal("PartiallyReceived", partial.Delivery.Status);
+        Assert.Equal(6m, Assert.Single(partial.Items).RemainingQuantity);
+        var receipt = Assert.Single(partial.Receipts);
+        Assert.Equal(app.ProcessingEmployeeId, receipt.RecordedByEmployeeId);
+        Assert.Equal(app.RequesterId, receipt.ReceivedByEmployeeId);
+        Assert.Equal(app.RequestingDepartmentId, receipt.ReceiverDepartmentId);
+        Assert.Equal(receipt.Id, Assert.Single((await processing.ReceiveAsync(deliveryId, request,
+            CancellationToken.None)).Receipts).Id);
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => processing.ReceiveAsync(deliveryId,
+            request with { Remarks = "Conflicting retry" }, CancellationToken.None));
 
-        var partial = await processingService.ReceiveAsync(
-            accepted.FulfillmentId,
-            new ReceiveFulfillmentRequest
-            {
-                RequestId = Guid.NewGuid(),
-                Items = [new ReceiveFulfillmentItemRequest
-                {
-                    RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                    QuantityReceived = 4m,
-                    DiscrepancyNotes = "Two boxes received, remaining pending."
-                }]
-            },
-            app.ProcessingEmployeeId);
+        var reported = await processing.RecordExceptionAsync(deliveryId,
+            new RecordReceivingExceptionRequest(Guid.NewGuid(), deliveryItemId, "MissingQuantity", 6m, "Second batch late"),
+            CancellationToken.None);
+        var exception = Assert.Single(reported.Exceptions);
+        Assert.Equal("Open", exception.Status);
 
-        var partialItem = Assert.Single(partial.Items);
-        Assert.Equal(4m, partialItem.ReceivedQuantity);
-        Assert.Equal(6m, partialItem.OutstandingToReceiveQuantity);
-        Assert.Equal("PartiallyReceived", partial.FulfillmentStatus);
-        Assert.Contains(
-            partial.Events,
-            evt => evt.EventType == "ReceivingDiscrepancyReported");
+        var complete = await processing.ReceiveAsync(deliveryId,
+            new ReceiveDeliveryRequest(Guid.NewGuid(), app.RequesterId, [new(deliveryItemId, 6m)], null),
+            CancellationToken.None);
+        Assert.Equal("Received", complete.Delivery.Status);
+        Assert.Equal("PartiallyReceived", (await processingService.GetByIdAsync(accepted.FulfillmentId))!.FulfillmentStatus);
 
-        var complete = await processingService.ReceiveAsync(
-            accepted.FulfillmentId,
-            new ReceiveFulfillmentRequest
-            {
-                RequestId = Guid.NewGuid(),
-                Items = [new ReceiveFulfillmentItemRequest
-                {
-                    RequisitionItemId = requisition.Items.Single().RequisitionItemId,
-                    QuantityReceived = 6m
-                }]
-            },
-            app.ProcessingEmployeeId);
+        var reviewed = await processing.ReviewExceptionAsync(deliveryId, exception.Id,
+            new ReviewReceivingExceptionRequest(Guid.NewGuid()), CancellationToken.None);
+        Assert.Equal("UnderReview", Assert.Single(reviewed.Exceptions).Status);
+        var resolve = new ResolveReceivingExceptionRequest(Guid.NewGuid(), "Verified second batch", "Received missing items", null);
+        var resolved = await processing.ResolveExceptionAsync(deliveryId, exception.Id, resolve, CancellationToken.None);
+        Assert.Equal("Resolved", Assert.Single(resolved.Exceptions).Status);
+        var fulfillment = await processingService.GetByIdAsync(accepted.FulfillmentId);
+        Assert.Equal("Completed", fulfillment!.FulfillmentStatus);
+        Assert.Contains(fulfillment.Events, evt => evt.EventType == "FulfillmentCompleted");
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => processing.ResolveExceptionAsync(deliveryId, exception.Id,
+            resolve with { RequestId = Guid.NewGuid() }, CancellationToken.None));
 
-        Assert.Equal("Completed", complete.FulfillmentStatus);
-        Assert.NotNull(complete.CompletedAtUtc);
-        Assert.Equal(10m, Assert.Single(complete.Items).ReceivedQuantity);
-        Assert.Contains(complete.Events, evt => evt.EventType == "FulfillmentCompleted");
+        var returnRequest = new RecordDeliveryReturnRequest(Guid.NewGuid(), deliveryItemId, 3m, "Returned to storage", null, false);
+        var returned = await processing.ReturnAsync(deliveryId, returnRequest, CancellationToken.None);
+        Assert.Null(Assert.Single(returned.Returns).WarehouseReturnId);
+        Assert.Equal(0, source.StockReceipts);
+        Assert.Equal(Assert.Single(returned.Returns).Id,
+            Assert.Single((await processing.ReturnAsync(deliveryId, returnRequest, CancellationToken.None)).Returns).Id);
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => processing.ReturnAsync(deliveryId,
+            returnRequest with { RequestId = Guid.NewGuid(), Quantity = 8m }, CancellationToken.None));
+
+        returned = await processing.ReturnAsync(deliveryId, returnRequest with
+        {
+            RequestId = Guid.NewGuid(), StorageLocationId = app.LocationId, RestoreStock = true
+        }, CancellationToken.None);
+        Assert.Contains(returned.Returns, entry => entry.WarehouseReturnNumber == "RTR-TEST-001");
+        Assert.Equal(1, source.StockReceipts);
     }
 
     [Fact]
@@ -1537,6 +1515,30 @@ public class FulfillmentServiceTests
     }
 }
 
+internal sealed class FakeReceivingSource(ReceivingDelivery delivery, ReceivingIssuance issuance)
+    : IReceivingDeliverySource, IReceivingStockReturn
+{
+    public ReceivingDelivery Delivery { get; set; } = delivery;
+    public int StockReceipts { get; private set; }
+
+    public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(Delivery.IsDispatched ? [Delivery] : []);
+    public Task<ReceivingDelivery?> GetByIdAsync(Guid id, CancellationToken token) =>
+        Task.FromResult<ReceivingDelivery?>(Delivery.Id == id ? Delivery : null);
+    public Task<ReceivingIssuance?> GetIssuanceAsync(Guid id, CancellationToken token) =>
+        Task.FromResult<ReceivingIssuance?>(issuance.Id == id ? issuance : null);
+    public Task<IReadOnlyList<ReceivingEmployee>> GetActiveReceiversAsync(CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ReceivingEmployee>>([]);
+    public Task<WarehouseReturnReference> RestockAsync(Guid issuanceId, Guid requestId, Guid locationId,
+        string reason, IReadOnlyDictionary<Guid, decimal> quantitiesByIssuanceItem, CancellationToken token)
+    {
+        Assert.Equal(issuance.Id, issuanceId);
+        Assert.Equal(3m, Assert.Single(quantitiesByIssuanceItem).Value);
+        StockReceipts++;
+        return Task.FromResult(new WarehouseReturnReference(Guid.NewGuid(), "RTR-TEST-001"));
+    }
+}
+
 internal sealed class FulfillmentTestApp : IAsyncDisposable
 {
     private readonly FulfillmentDbContext _db;
@@ -1607,7 +1609,8 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         "fulfillment.prepare",
         "fulfillment.verify",
         "fulfillment.issue",
-        "fulfillment.receive"
+        "fulfillment.receive",
+        "requisitions.returns.create"
     ];
 
     public AccessContext ProcessingAccessContext =>
@@ -1766,6 +1769,22 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
 
         return deliveryId;
     }
+
+    public FakeReceivingSource CreateReceivingSource(FulfillmentRequisitionSource requisition, Guid fulfillmentId)
+    {
+        var item = requisition.Items.Single();
+        var issuanceId = Guid.NewGuid();
+        return new FakeReceivingSource(new ReceivingDelivery(Guid.NewGuid(), "DEL-01", requisition.RequisitionId,
+            requisition.RequisitionNumber, "Accounting", fulfillmentId, issuanceId, DateTime.UtcNow, true,
+            [new ReceivingDeliveryLine(Guid.NewGuid(), item.InventoryItemId, LocationId, item.QuantityRequested)]),
+            new ReceivingIssuance(issuanceId, requisition.RequisitionId, "ISS-01", "Issued",
+                [new ReceivingIssuanceLine(Guid.NewGuid(), item.RequisitionItemId, item.InventoryItemId, LocationId,
+                    item.QuantityRequested, "Ballpen", "Pieces", "A-01")]));
+    }
+
+    public FulfillmentReceivingService CreateReceivingService(AccessContext accessContext, FakeReceivingSource source) =>
+        new(new ReceivingRepository(_db), _repository, source, new FakeFulfillmentIssuanceUnitOfWork(),
+            ProcessingDepartment, new SingleAccessContextProvider(accessContext), Organization, Inventory, source);
 
     public FulfillmentService CreateService(AccessContext accessContext)
     {

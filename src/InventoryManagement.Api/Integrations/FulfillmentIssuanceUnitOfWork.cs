@@ -12,8 +12,8 @@ using System.Data.Common;
 namespace InventoryManagement.Api.Integrations;
 
 /// <summary>
-/// Runs the fulfillment update, the Requisitions issuance record, and the
-/// Inventory stock deduction inside one SQL Server transaction. The
+/// Runs fulfillment issuance and receiving writes inside one SQL Server
+/// transaction across Fulfillment, Requisitions, and Inventory. The
 /// Requisitions connection is the owner; Inventory and Fulfillment use the
 /// same physical connection and transaction, so one commit or rollback covers
 /// all three modules.
@@ -124,7 +124,7 @@ public sealed class FulfillmentIssuanceUnitOfWork
 
             throw new FulfillmentConflictException(
                 "Fulfillment or issuance data changed during processing. " +
-                "Reload the record and retry the issuance.");
+                "Reload the record and retry the action.");
         }
         catch
         {
@@ -175,8 +175,7 @@ public sealed class FulfillmentIssuanceUnitOfWork
         if (result < 0)
         {
             throw new FulfillmentConflictException(
-                "This requisition is currently being issued by another " +
-                "request. Reload the record and retry the issuance.");
+                "Another request is processing this requisition. Reload the record and retry the action.");
         }
     }
 

@@ -205,127 +205,47 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task GetByIssuanceIdAsync_OtherDepartmentReturns_ReturnsEmpty()
+    public async Task RequestingDepartmentWithReturnPermissions_CannotReadOrCreateReturns()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
+        var service = app.CreateReturnService(CreateAccessContext(app.OwnDepartmentId,
+            "requisitions.returns.read", "requisitions.returns.create"));
 
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
-
-        var result = await service.GetByIssuanceIdAsync(
-            app.OtherIssuance.Id);
-
-        Assert.Empty(result);
+        Assert.Empty(await service.GetByIssuanceIdAsync(app.OwnIssuance.Id));
+        Assert.Null(await service.GetByIdAsync(app.OwnReturn.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CreateAsync(
+            app.OwnUncorrectedIssuance.Id, app.CreateReturnRequest(app.OwnUncorrectedIssuance)));
     }
 
     [Fact]
-    public async Task GetByIssuanceIdAsync_GlobalRead_ReturnsOtherDepartmentReturns()
+    public async Task GlobalUserWithFunctionalRead_CanReadReturnsAcrossDepartments()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
+        var service = app.CreateReturnService(CreateAccessContext(null,
+            AccessPermissions.DataGlobalRead, "requisitions.returns.read"));
 
-        var service = app.CreateReturnService(
-            app.GlobalReadAccessContext);
-
-        var result = await service.GetByIssuanceIdAsync(
-            app.OtherIssuance.Id);
-
-        Assert.Equal(app.OtherReturn.Id, Assert.Single(result).Id);
+        Assert.Equal(app.OtherReturn.Id, Assert.Single(await service.GetByIssuanceIdAsync(app.OtherIssuance.Id)).Id);
+        Assert.Equal(app.OwnReturn.Id, (await service.GetByIdAsync(app.OwnReturn.Id))?.Id);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.CreateAsync(
+            app.OtherUncorrectedIssuance.Id, app.CreateReturnRequest(app.OtherUncorrectedIssuance)));
     }
 
     [Fact]
-    public async Task GetReturnByIdAsync_OwnDepartment_ReturnsReturn()
+    public async Task ProcessingDepartmentCanReturnStandaloneIssuanceButCannotBypassDeliveryReceiving()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
+        var processing = CreateAccessContext(app.ProcessingDepartmentId, "requisitions.returns.create");
+        var standalone = app.CreateReturnService(processing);
+        var request = app.CreateReturnRequest(app.OtherUncorrectedIssuance);
 
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
+        var returned = await standalone.CreateAsync(app.OtherUncorrectedIssuance.Id, request);
+        Assert.Equal(app.OtherUncorrectedIssuance.Id, returned.IssuanceDocumentId);
+        Assert.Equal(processing.EmployeeId, returned.ReturnedByEmployeeId);
 
-        var result = await service.GetByIdAsync(app.OwnReturn.Id);
-
-        Assert.NotNull(result);
-        Assert.Equal(app.OwnReturn.Id, result.Id);
-    }
-
-    [Fact]
-    public async Task GetReturnByIdAsync_OtherDepartment_ReturnsNull()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
-
-        var result = await service.GetByIdAsync(app.OtherReturn.Id);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public async Task CreateReturnAsync_OtherDepartment_ThrowsKeyNotFound()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.CreateAsync(
-                app.OtherIssuance.Id,
-                app.CreateReturnRequest(app.OtherIssuance),
-                app.EmployeeId));
-    }
-
-    [Fact]
-    public async Task CreateReturnAsync_OtherDepartmentDraftIssuance_ThrowsKeyNotFound()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
-
-        // A foreign issuance must look missing even when it is not issued.
-        // Otherwise the error differs by status and discloses that the
-        // document exists in another department.
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.CreateAsync(
-                app.OtherDraftIssuance.Id,
-                app.CreateReturnRequest(app.OtherDraftIssuance),
-                app.EmployeeId));
-    }
-
-    [Fact]
-    public async Task CreateReturnAsync_GlobalReadAcrossDepartments_ThrowsKeyNotFound()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        // data.global.read widens read visibility only. It must never
-        // authorize receiving returned stock for another department.
-        var service = app.CreateReturnService(
-            app.GlobalReadAccessContext);
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(
-            () => service.CreateAsync(
-                app.OtherUncorrectedIssuance.Id,
-                app.CreateReturnRequest(app.OtherUncorrectedIssuance),
-                app.EmployeeId));
-    }
-
-    [Fact]
-    public async Task CreateReturnAsync_OwnDepartment_CreatesReturn()
-    {
-        await using var app = await WarehouseTestApp.CreateAsync();
-
-        var service = app.CreateReturnService(
-            app.StandardAccessContext);
-
-        var result = await service.CreateAsync(
-            app.OwnUncorrectedIssuance.Id,
-            app.CreateReturnRequest(app.OwnUncorrectedIssuance),
-            app.EmployeeId);
-
-        Assert.NotNull(result);
-        Assert.Equal(
-            app.OwnUncorrectedIssuance.Id,
-            result.IssuanceDocumentId);
+        var linked = app.CreateReturnService(processing, hasDelivery: true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => linked.CreateAsync(app.OtherUncorrectedIssuance.Id, request));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            linked.CreateForDeliveryAsync(app.OtherUncorrectedIssuance.Id, request));
     }
 
     [Fact]
@@ -460,6 +380,12 @@ public class RequisitionWarehouseDepartmentVisibilityTests
             Guid.NewGuid(),
             departmentId,
             permissions);
+    }
+
+    private sealed class ReturnDeliveryScope(bool hasDelivery) : IDeliveryReturnScope
+    {
+        public Task<bool> HasDeliveryAsync(Guid issuanceId, CancellationToken cancellationToken) =>
+            Task.FromResult(hasDelivery);
     }
 
     private sealed class WarehouseTestApp : IAsyncDisposable
@@ -736,7 +662,7 @@ public class RequisitionWarehouseDepartmentVisibilityTests
         }
 
         public RequisitionIssuanceReturnService CreateReturnService(
-            AccessContext? accessContext)
+            AccessContext? accessContext, bool hasDelivery = false)
         {
             return new RequisitionIssuanceReturnService(
                 _issuanceRepository,
@@ -745,7 +671,8 @@ public class RequisitionWarehouseDepartmentVisibilityTests
                 _returnSequenceRepository,
                 new FakeIssuanceInventory(),
                 _unitOfWork,
-                _requisitionRepository,
+                new FakeProcessingDepartmentDirectory(_processingDepartmentId),
+                new ReturnDeliveryScope(hasDelivery),
                 new FakeAccessContextProvider(accessContext));
         }
 

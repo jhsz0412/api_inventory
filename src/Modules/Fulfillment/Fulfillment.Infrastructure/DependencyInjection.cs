@@ -24,6 +24,8 @@ public static class DependencyInjection
 
         services.AddScoped<IFulfillmentRepository, FulfillmentRepository>();
         services.AddScoped<IFulfillmentService, FulfillmentService>();
+        services.AddScoped<IReceivingRepository, ReceivingRepository>();
+        services.AddScoped<FulfillmentReceivingService>();
 
         return services;
     }

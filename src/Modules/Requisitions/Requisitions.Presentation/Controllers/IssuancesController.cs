@@ -57,17 +57,11 @@ public sealed class IssuancesController : ControllerBase
             [FromBody] CreateRequisitionIssuanceReturnRequest request,
             CancellationToken cancellationToken)
     {
-        var returnedByEmployeeId = GetEmployeeId();
-
-        if (returnedByEmployeeId is null)
-            return Unauthorized();
-
         try
         {
             var returnDocument = await _returnService.CreateAsync(
                 issuanceId,
                 request,
-                returnedByEmployeeId.Value,
                 cancellationToken);
 
             return CreatedAtAction(
@@ -75,6 +69,10 @@ public sealed class IssuancesController : ControllerBase
                 "Returns",
                 new { returnId = returnDocument.Id },
                 returnDocument);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = exception.Message });
         }
         catch (KeyNotFoundException exception)
         {

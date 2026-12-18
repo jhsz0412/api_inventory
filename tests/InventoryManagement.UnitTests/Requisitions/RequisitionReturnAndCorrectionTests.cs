@@ -32,8 +32,7 @@ public class RequisitionReturnAndCorrectionTests
 
         var response = await app.ReturnService.CreateAsync(
             app.Issuance.Id,
-            app.CreateReturnRequest(2m),
-            app.EmployeeId);
+            app.CreateReturnRequest(2m));
 
         Assert.Matches(@"^RTR-\d{6}-\d{4}$", response.ReferenceNumber);
         var line = Assert.Single(response.Items);
@@ -70,14 +69,12 @@ public class RequisitionReturnAndCorrectionTests
 
         await app.ReturnService.CreateAsync(
             app.Issuance.Id,
-            app.CreateReturnRequest(3m),
-            app.EmployeeId);
+            app.CreateReturnRequest(3m));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.ReturnService.CreateAsync(
                 app.Issuance.Id,
-                app.CreateReturnRequest(3m),
-                app.EmployeeId));
+                app.CreateReturnRequest(3m)));
 
         Assert.Contains("would exceed", exception.Message);
 
@@ -94,13 +91,11 @@ public class RequisitionReturnAndCorrectionTests
 
         var first = await app.ReturnService.CreateAsync(
             app.Issuance.Id,
-            request,
-            app.EmployeeId);
+            request);
 
         var second = await app.ReturnService.CreateAsync(
             app.Issuance.Id,
-            request,
-            app.EmployeeId);
+            request);
 
         Assert.Equal(first.Id, second.Id);
 
@@ -118,8 +113,7 @@ public class RequisitionReturnAndCorrectionTests
                 app.Issuance.Id,
                 app.CreateReturnRequest(
                     1m,
-                    storageLocationId: Guid.NewGuid()),
-                app.EmployeeId));
+                    storageLocationId: Guid.NewGuid())));
 
         Assert.Contains("was not found", exception.Message);
 
@@ -227,8 +221,7 @@ public class RequisitionReturnAndCorrectionTests
 
         await app.ReturnService.CreateAsync(
             app.Issuance.Id,
-            app.CreateReturnRequest(4m),
-            app.EmployeeId);
+            app.CreateReturnRequest(4m));
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.CorrectionService.CreateAsync(
@@ -252,10 +245,21 @@ public class RequisitionReturnAndCorrectionTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.ReturnService.CreateAsync(
                 app.Issuance.Id,
-                app.CreateReturnRequest(4m),
-                app.EmployeeId));
+                app.CreateReturnRequest(4m)));
 
         Assert.Contains("would exceed", exception.Message);
+    }
+
+    private sealed class ReturnProcessingDepartment(Guid departmentId) : IProcessingDepartmentDirectory
+    {
+        public Task<Guid?> GetProcessingDepartmentIdAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<Guid?>(departmentId);
+    }
+
+    private sealed class StandaloneReturnScope : IDeliveryReturnScope
+    {
+        public Task<bool> HasDeliveryAsync(Guid issuanceId, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
     }
 
     private sealed class ReturnCorrectionTestApp : IAsyncDisposable
@@ -427,7 +431,7 @@ public class RequisitionReturnAndCorrectionTests
                     Guid.NewGuid(),
                     employeeId,
                     departmentId,
-                    []));
+                    ["requisitions.returns.create", "requisitions.returns.read"]));
 
             var inventoryAdapter = new RequisitionIssuanceInventoryService(
                 inventoryService,
@@ -442,7 +446,8 @@ public class RequisitionReturnAndCorrectionTests
                 new RequisitionReturnNumberSequenceRepository(requisitionsDb),
                 inventoryAdapter,
                 unitOfWork,
-                requisitionRepository,
+                new ReturnProcessingDepartment(departmentId),
+                new StandaloneReturnScope(),
                 accessContextProvider);
 
             var correctionService =

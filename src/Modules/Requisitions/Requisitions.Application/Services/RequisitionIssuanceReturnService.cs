@@ -19,7 +19,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
     private readonly IRequisitionReturnNumberSequenceRepository _returnSequenceRepository;
     private readonly IRequisitionIssuanceInventoryService _inventoryService;
     private readonly IRequisitionIssuanceUnitOfWork _unitOfWork;
-    private readonly IRequisitionRepository _requisitionRepository;
+    private readonly IProcessingDepartmentDirectory _processingDepartmentDirectory;
+    private readonly IDeliveryReturnScope _deliveryReturnScope;
     private readonly IAccessContextProvider _accessContextProvider;
 
     public RequisitionIssuanceReturnService(
@@ -29,7 +30,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         IRequisitionReturnNumberSequenceRepository returnSequenceRepository,
         IRequisitionIssuanceInventoryService inventoryService,
         IRequisitionIssuanceUnitOfWork unitOfWork,
-        IRequisitionRepository requisitionRepository,
+        IProcessingDepartmentDirectory processingDepartmentDirectory,
+        IDeliveryReturnScope deliveryReturnScope,
         IAccessContextProvider accessContextProvider)
     {
         _issuanceRepository = issuanceRepository;
@@ -38,30 +40,38 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         _returnSequenceRepository = returnSequenceRepository;
         _inventoryService = inventoryService;
         _unitOfWork = unitOfWork;
-        _requisitionRepository = requisitionRepository;
+        _processingDepartmentDirectory = processingDepartmentDirectory;
+        _deliveryReturnScope = deliveryReturnScope;
         _accessContextProvider = accessContextProvider;
     }
 
-    public async Task<RequisitionIssuanceReturnResponse> CreateAsync(
+    public Task<RequisitionIssuanceReturnResponse> CreateAsync(
         Guid issuanceId,
         CreateRequisitionIssuanceReturnRequest request,
-        Guid returnedByEmployeeId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CreateCoreAsync(issuanceId, request, fromDelivery: false, cancellationToken);
+
+    public Task<RequisitionIssuanceReturnResponse> CreateForDeliveryAsync(
+        Guid issuanceId, CreateRequisitionIssuanceReturnRequest request, CancellationToken cancellationToken = default) =>
+        CreateCoreAsync(issuanceId, request, fromDelivery: true, cancellationToken);
+
+    private async Task<RequisitionIssuanceReturnResponse> CreateCoreAsync(
+        Guid issuanceId, CreateRequisitionIssuanceReturnRequest request, bool fromDelivery, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        var access = await GetAuthorizedEmployeeAsync("requisitions.returns.create", cancellationToken);
+        if (access is null || (fromDelivery &&
+            (!access.HasPermission("fulfillment.receive") || !access.HasPermission("fulfillment.read"))))
+        {
+            throw new UnauthorizedAccessException("Processing Department or global access and return permissions are required.");
+        }
 
         if (issuanceId == Guid.Empty)
         {
             throw new ArgumentException(
                 "Issuance ID is required.",
                 nameof(issuanceId));
-        }
-
-        if (returnedByEmployeeId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "The returning employee is required.",
-                nameof(returnedByEmployeeId));
         }
 
         ValidateRequestShape(request);
@@ -72,14 +82,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             ?? throw new KeyNotFoundException(
                 $"Issuance '{issuanceId}' was not found.");
 
-        // Receiving returned stock is a department-scoped write. Resolve the
-        // parent requisition ownership before the issuance state is examined,
-        // so another department's issuance always reports not found regardless
-        // of its status. This prevents existence and state disclosure.
-        await EnsureRequisitionIsWritableAsync(
-            issuance.RequisitionId,
-            cancellationToken);
-
+        await EnsureReturnEntryPointAsync(issuanceId, fromDelivery, cancellationToken);
         EnsureIssuanceIsIssued(issuance);
 
         // Replaying the same request must return the already-created
@@ -98,8 +101,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
 
         var now = DateTime.UtcNow;
 
-        // The sequence is reserved outside the return transaction. A
-        // gap is acceptable; reusing a return number is not.
+        // Standalone returns reserve a number independently. Delivery returns
+        // share the receiving transaction, including number allocation.
         var sequence = await _returnSequenceRepository.GetNextMonthlySequenceAsync(
             now.Year,
             now.Month,
@@ -114,8 +117,9 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             token => CreateReturnAsync(
                 issuance,
                 request,
-                returnedByEmployeeId,
+                access.EmployeeId,
                 referenceNumber,
+                fromDelivery,
                 token),
             cancellationToken);
 
@@ -139,9 +143,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             cancellationToken);
 
         if (issuance is null ||
-            !await CanReadRequisitionAsync(
-                issuance.RequisitionId,
-                cancellationToken))
+            await GetAuthorizedEmployeeAsync("requisitions.returns.read", cancellationToken) is null)
         {
             return [];
         }
@@ -169,9 +171,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             cancellationToken);
 
         if (returnDocument is null ||
-            !await CanReadRequisitionAsync(
-                returnDocument.RequisitionId,
-                cancellationToken))
+            await GetAuthorizedEmployeeAsync("requisitions.returns.read", cancellationToken) is null)
         {
             return null;
         }
@@ -179,75 +179,24 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         return MapResponse(returnDocument);
     }
 
-    /// <summary>
-    /// Resolves read visibility through the parent requisition. A missing
-    /// access context or department denies access; data.global.read allows
-    /// cross-department reads.
-    /// </summary>
-    private async Task<bool> CanReadRequisitionAsync(
-        Guid requisitionId,
-        CancellationToken cancellationToken)
+    private async Task<AccessContext?> GetAuthorizedEmployeeAsync(string permission, CancellationToken cancellationToken)
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
-
-        if (access is null)
-            return false;
+        if (access is null || !access.HasPermission(permission))
+            return null;
 
         if (access.HasGlobalAccess)
-        {
-            return await _requisitionRepository.GetByIdAsync(
-                requisitionId,
-                cancellationToken) is not null;
-        }
+            return access;
 
-        if (access.DepartmentId is null)
-            return false;
-
-        return await _requisitionRepository.GetByIdInDepartmentAsync(
-            requisitionId,
-            access.DepartmentId.Value,
-            cancellationToken) is not null;
+        return access.DepartmentId is Guid departmentId &&
+            departmentId == await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(cancellationToken)
+                ? access : null;
     }
 
-    /// <summary>
-    /// Warehouse returns are a department-scoped write. The caller must belong
-    /// to the parent requisition's own department. Read visibility from
-    /// data.global.read never authorizes receiving returned stock. The
-    /// functional return permission is enforced by the controller policy. A
-    /// missing access context or department, or another department's
-    /// requisition, denies the operation.
-    /// </summary>
-    private async Task EnsureRequisitionIsWritableAsync(
-        Guid requisitionId,
-        CancellationToken cancellationToken)
+    private async Task EnsureReturnEntryPointAsync(Guid issuanceId, bool fromDelivery, CancellationToken token)
     {
-        if (!await CanWriteRequisitionAsync(
-                requisitionId,
-                cancellationToken))
-        {
-            throw new KeyNotFoundException(
-                $"Requisition '{requisitionId}' was not found.");
-        }
-    }
-
-    /// <summary>
-    /// Resolves write authorization through the parent requisition. Only the
-    /// caller's own department qualifies; data.global.read widens read
-    /// visibility only and is intentionally ignored here.
-    /// </summary>
-    private async Task<bool> CanWriteRequisitionAsync(
-        Guid requisitionId,
-        CancellationToken cancellationToken)
-    {
-        var access = await _accessContextProvider.GetAsync(cancellationToken);
-
-        if (access?.DepartmentId is null)
-            return false;
-
-        return await _requisitionRepository.GetByIdInDepartmentAsync(
-            requisitionId,
-            access.DepartmentId.Value,
-            cancellationToken) is not null;
+        if (fromDelivery != await _deliveryReturnScope.HasDeliveryAsync(issuanceId, token))
+            throw new InvalidOperationException("Returns linked to a delivery must be processed in Receiving & Exceptions.");
     }
 
     private async Task<RequisitionIssuanceReturn> CreateReturnAsync(
@@ -255,6 +204,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         CreateRequisitionIssuanceReturnRequest request,
         Guid returnedByEmployeeId,
         string referenceNumber,
+        bool fromDelivery,
         CancellationToken cancellationToken)
     {
         // The lock is transaction-scoped and serializes returns for
@@ -263,6 +213,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         await _issuanceRepository.AcquireIssuanceLockAsync(
             issuance.RequisitionId,
             cancellationToken);
+
+        await EnsureReturnEntryPointAsync(issuance.Id, fromDelivery, cancellationToken);
 
         // The replay check is repeated inside the transaction so a
         // concurrent retry cannot create a second return.

@@ -43,11 +43,21 @@ public sealed class RequisitionReturnNumberSequenceRepository
                 cancellationToken);
         }
 
+        if (_context.Database.CurrentTransaction is not null)
+            return await AllocateInTransactionAsync(year, month, cancellationToken);
+
         await using var transaction =
             await _context.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable,
                 cancellationToken);
 
+        var nextNumber = await AllocateInTransactionAsync(year, month, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return nextNumber;
+    }
+
+    private async Task<int> AllocateInTransactionAsync(int year, int month, CancellationToken cancellationToken)
+    {
         await _context.Database.ExecuteSqlInterpolatedAsync(
             $"""
             MERGE INTO dbo.RequisitionReturnNumberSequences WITH (HOLDLOCK) AS target
@@ -72,16 +82,12 @@ public sealed class RequisitionReturnNumberSequenceRepository
         {
             // Roll back so the sequence is not advanced further. Every
             // retry will stop here until the month is handled explicitly.
-            await transaction.RollbackAsync(cancellationToken);
-
             throw new InvalidOperationException(
                 $"The monthly return sequence for {year:D4}-{month:D2} " +
                 $"has reached its maximum of " +
                 $"{RequisitionReturnNumberSequence.MaximumMonthlyNumber}. " +
                 "No further return numbers can be generated for this month.");
         }
-
-        await transaction.CommitAsync(cancellationToken);
 
         return nextNumber;
     }

@@ -478,52 +478,6 @@ public sealed class FulfillmentController(
         }
     }
 
-    [HttpPost("{id:guid}/receive")]
-    [Authorize(Policy = "permission:fulfillment.receive")]
-    [ProducesResponseType(typeof(FulfillmentDetailsResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<FulfillmentDetailsResponse>> Receive(
-        Guid id,
-        [FromBody] ReceiveFulfillmentRequest request,
-        CancellationToken cancellationToken)
-    {
-        var employeeId = GetEmployeeId();
-
-        if (employeeId is null)
-            return Unauthorized();
-
-        try
-        {
-            var details = await fulfillmentService.ReceiveAsync(
-                id,
-                request,
-                employeeId.Value,
-                cancellationToken);
-
-            return Ok(details);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            return StatusCode(
-                StatusCodes.Status403Forbidden,
-                new { message = exception.Message });
-        }
-        catch (KeyNotFoundException exception)
-        {
-            return NotFound(new { message = exception.Message });
-        }
-        catch (ArgumentException exception)
-        {
-            return BadRequest(new { message = exception.Message });
-        }
-        catch (InvalidOperationException exception)
-        {
-            return BadRequest(new { message = exception.Message });
-        }
-    }
-
     [HttpPost("{id:guid}/hold")]
     [Authorize(Policy = "permission:fulfillment.prepare")]
     [ProducesResponseType(typeof(FulfillmentDetailsResponse), StatusCodes.Status200OK)]
