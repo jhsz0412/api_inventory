@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Reporting.Application.DTOs;
 using Reporting.Application.Interfaces;
@@ -104,6 +104,7 @@ public sealed class ReportingController : ControllerBase
 
     [HttpGet("deliveries")]
     [Authorize(Policy = "permission:deliveries.read")]
+    [Authorize(Policy = "delivery-operations")]
     public async Task<IActionResult> GetDeliveryReport(
         [FromQuery] DeliveryReportRequest request,
         CancellationToken cancellationToken)

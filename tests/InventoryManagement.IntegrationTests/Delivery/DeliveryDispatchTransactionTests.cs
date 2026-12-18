@@ -1,3 +1,4 @@
+using Delivery.Application.Contracts;
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Application.Services;
@@ -51,8 +52,7 @@ public class DeliveryDispatchTransactionTests
 
         // Act
         var response = await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Assert
         Assert.Equal(DeliveryStatus.Dispatched, response.Status);
@@ -81,8 +81,7 @@ public class DeliveryDispatchTransactionTests
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         // The Inventory save happened before the failure. The shared
         // transaction must roll that deduction back.
@@ -111,8 +110,7 @@ public class DeliveryDispatchTransactionTests
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         Assert.Equal(5m, await app.ReadAggregateBalanceAsync());
         Assert.Empty(await app.ReadStockOutTransactionsAsync());
@@ -134,14 +132,12 @@ public class DeliveryDispatchTransactionTests
             stockQuantity: 5m);
 
         await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         Assert.Equal(2m, await app.ReadAggregateBalanceAsync());
         Assert.Equal(2m, await app.ReadLocationBalanceAsync());
@@ -241,8 +237,7 @@ public class DeliveryDispatchTransactionTests
 
         // Act
         var dispatchTask = dispatcher.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         await Task.Delay(1000);
 
@@ -282,8 +277,7 @@ public class DeliveryDispatchTransactionTests
         {
             await Assert.ThrowsAsync<InvalidOperationException>(
                 () => failing.Service.DispatchAsync(
-                    app.Delivery.Id,
-                    app.DispatchedByEmployeeId));
+                    app.Delivery.Id));
         }
 
         // Assert: the failed attempt left no trace and released the lock.
@@ -298,8 +292,7 @@ public class DeliveryDispatchTransactionTests
         await using var retry = app.CreateDispatcher();
 
         var response = await retry.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Assert
         Assert.Equal(DeliveryStatus.Dispatched, response.Status);
@@ -322,8 +315,7 @@ public class DeliveryDispatchTransactionTests
         try
         {
             var response = await service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId);
+                app.Delivery.Id);
 
             return new DispatchAttempt(true, response, null);
         }
@@ -339,6 +331,66 @@ public class DeliveryDispatchTransactionTests
         bool Success,
         DeliveryResponse? Response,
         Exception? Error);
+
+    [Fact]
+    public async Task IssuanceLinkedDelivery_ConcurrentAllocationAndDispatch_AreSerialized()
+    {
+        if (!TryGetConnectionString(out var connectionString))
+            return;
+
+        await using var app = await DispatchTestApp.CreateAsync(connectionString,
+            quantityPrepared: 3m, stockQuantity: 5m);
+        var original = app.Delivery.Items.Single();
+        var requisitionId = Guid.NewGuid();
+        var issuance = new DeliveryIssuanceSource(Guid.NewGuid(), "ISS-SQL-001", requisitionId, "Issued",
+            [new DeliveryIssuanceLineSource(original.InventoryItemId, original.StorageLocationId, 5m)]);
+        var requisition = new IssuedRequisitionLookup(issuance);
+        var issuanceLookup = new FakeDeliveryIssuanceLookup { Issuance = issuance };
+
+        CreateDeliveryRequest Request() => new()
+        {
+            RequisitionId = requisitionId,
+            IssuanceId = issuance.IssuanceId,
+            RequestId = Guid.NewGuid(),
+            Items = [new CreateDeliveryItemRequest
+            {
+                InventoryItemId = original.InventoryItemId,
+                StorageLocationId = original.StorageLocationId,
+                QuantityPrepared = 3m
+            }]
+        };
+
+        static async Task<DeliveryResponse?> TryOperationAsync(Func<Task<DeliveryResponse>> operation)
+        {
+            try { return await operation(); }
+            catch (InvalidOperationException) { return null; }
+        }
+
+        await using var first = app.CreateDispatcher(requisitionLookup: requisition, issuanceLookup: issuanceLookup);
+        await using var second = app.CreateDispatcher(requisitionLookup: requisition, issuanceLookup: issuanceLookup);
+        var allocations = await Task.WhenAll(
+            TryOperationAsync(() => first.Service.CreateAsync(Request())),
+            TryOperationAsync(() => second.Service.CreateAsync(Request())));
+        var successful = Assert.Single(allocations.OfType<DeliveryResponse>());
+        var ready = await first.Service.MarkReadyForDispatchAsync(successful.Id);
+        Assert.Equal(DeliveryStatus.ReadyForDispatch, ready.Status);
+
+        var dispatches = await Task.WhenAll(
+            TryOperationAsync(() => first.Service.DispatchAsync(successful.Id)),
+            TryOperationAsync(() => second.Service.DispatchAsync(successful.Id)));
+        Assert.Equal(DeliveryStatus.Dispatched, Assert.Single(dispatches.OfType<DeliveryResponse>()).Status);
+        Assert.Equal(5m, await app.ReadLocationBalanceAsync());
+        Assert.Empty(await app.ReadStockOutTransactionsAsync());
+    }
+
+    private sealed class IssuedRequisitionLookup(DeliveryIssuanceSource issuance) : IRequisitionDeliveryLookup
+    {
+        public Task<RequisitionDeliverySource?> GetRequisitionAsync(
+            Guid requisitionId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RequisitionDeliverySource?>(new RequisitionDeliverySource(
+                requisitionId, "RIS-SQL-001", "Fulfilled", Guid.NewGuid(), issuance.Lines.Select(line =>
+                    new RequisitionDeliveryItemSource(line.InventoryItemId, line.QuantityIssued)).ToArray()));
+    }
 
     private static bool TryGetConnectionString(out string connectionString)
     {
@@ -380,8 +432,7 @@ public class DeliveryDispatchTransactionTests
             DeliveryService service,
             DeliveryEntity delivery,
             Guid inventoryItemId,
-            Guid locationId,
-            Guid dispatchedByEmployeeId)
+            Guid locationId)
         {
             _connectionString = connectionString;
             DeliveryDb = deliveryDb;
@@ -390,7 +441,6 @@ public class DeliveryDispatchTransactionTests
             Delivery = delivery;
             _inventoryItemId = inventoryItemId;
             _locationId = locationId;
-            DispatchedByEmployeeId = dispatchedByEmployeeId;
         }
 
         public DeliveryDbContext DeliveryDb { get; }
@@ -401,7 +451,6 @@ public class DeliveryDispatchTransactionTests
 
         public DeliveryEntity Delivery { get; }
 
-        public Guid DispatchedByEmployeeId { get; }
 
         public static async Task<DispatchTestApp> CreateAsync(
             string connectionString,
@@ -507,7 +556,7 @@ public class DeliveryDispatchTransactionTests
                     Guid.NewGuid(),
                     Guid.NewGuid(),
                     ProcessingDepartmentId,
-                    []),
+                    ["deliveries.read", "deliveries.create", "deliveries.update", "deliveries.dispatch"]),
                 new FakeDeliveryIssuanceLookup(),
                 new FakeDeliveryProcessingDepartmentDirectory(
                     ProcessingDepartmentId));
@@ -519,11 +568,13 @@ public class DeliveryDispatchTransactionTests
                 service,
                 delivery,
                 item.Id,
-                location.Id,
-                Guid.NewGuid());
+                location.Id);
         }
 
-        public Dispatcher CreateDispatcher(bool failOnDeliverySave = false)
+        public Dispatcher CreateDispatcher(
+            bool failOnDeliverySave = false,
+            IRequisitionDeliveryLookup? requisitionLookup = null,
+            FakeDeliveryIssuanceLookup? issuanceLookup = null)
         {
             var deliveryDb = new DeliveryDbContext(
                 new DbContextOptionsBuilder<DeliveryDbContext>()
@@ -548,14 +599,14 @@ public class DeliveryDispatchTransactionTests
             var service = new DeliveryService(
                 repository,
                 inventoryService,
-                new ThrowingRequisitionLookup(),
+                requisitionLookup ?? new ThrowingRequisitionLookup(),
                 new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb),
                 new FakeAccessContextProvider(
                     Guid.NewGuid(),
                     Guid.NewGuid(),
                     ProcessingDepartmentId,
-                    []),
-                new FakeDeliveryIssuanceLookup(),
+                    ["deliveries.read", "deliveries.create", "deliveries.update", "deliveries.dispatch"]),
+                issuanceLookup ?? new FakeDeliveryIssuanceLookup(),
                 new FakeDeliveryProcessingDepartmentDirectory(
                     ProcessingDepartmentId));
 
@@ -745,6 +796,10 @@ public class DeliveryDispatchTransactionTests
         public Task<IReadOnlyList<DeliveryEntity>> GetAllAsync(
             CancellationToken cancellationToken = default) =>
             _inner.GetAllAsync(cancellationToken);
+
+        public Task LockRequisitionAllocationsAsync(Guid requisitionId,
+            CancellationToken cancellationToken = default) =>
+            _inner.LockRequisitionAllocationsAsync(requisitionId, cancellationToken);
 
         public Task<IReadOnlyList<DeliveryEntity>> GetByRequisitionIdAsync(
             Guid requisitionId,

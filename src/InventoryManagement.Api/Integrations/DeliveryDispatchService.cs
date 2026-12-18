@@ -1,4 +1,4 @@
-﻿using Delivery.Application.DTOs;
+using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Requisitions.Application.Interfaces;
 using Delivery.Domain.Enums;
@@ -23,7 +23,6 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
 
     public async Task<DeliveryResponse> DispatchAsync(
         Guid deliveryId,
-        Guid dispatchedByEmployeeId,
         CancellationToken cancellationToken = default)
     {
         var existingDelivery = await _deliveryService.GetByIdAsync(
@@ -39,7 +38,6 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
         {
             return await _deliveryService.DispatchAsync(
                 deliveryId,
-                dispatchedByEmployeeId,
                 cancellationToken);
         }
 
@@ -58,7 +56,6 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
 
         var delivery = await _deliveryService.DispatchAsync(
             deliveryId,
-            dispatchedByEmployeeId,
             cancellationToken);
 
         var requisition =
@@ -90,6 +87,9 @@ public sealed class DeliveryDispatchService : IDeliveryDispatchWorkflow
             throw new KeyNotFoundException(
                 $"Delivery {deliveryId} was not found.");
         }
+
+        if (delivery.IsFulfillmentLinked)
+            throw new InvalidOperationException("Formal issuance already updates requisition fulfillment.");
 
         if (delivery.Status != DeliveryStatus.Dispatched)
         {

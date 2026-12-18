@@ -34,6 +34,10 @@ public interface IRequisitionDeliveryLookup
         return result;
     }
 
+    Task<IReadOnlyDictionary<Guid, RequisitionDeliverySource>> GetDispatchReferencesAsync(
+        IReadOnlyCollection<Guid> requisitionIds, CancellationToken cancellationToken = default)
+        => GetRequisitionsAsync(requisitionIds, cancellationToken);
+
     /// <summary>
     /// Finds requisitions whose number matches the search term so delivery
     /// search can also match the related requisition number.

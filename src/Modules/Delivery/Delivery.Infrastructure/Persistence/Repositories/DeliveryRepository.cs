@@ -1,6 +1,5 @@
-﻿
+
 using Delivery.Application.Interfaces;
-using Delivery.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using DeliveryEntity = Delivery.Domain.Entities.Delivery;
 
@@ -31,6 +30,7 @@ public sealed class DeliveryRepository : IDeliveryRepository
         CancellationToken cancellationToken = default)
     {
         return await _context.Deliveries
+            .AsNoTracking()
             .Include(x => x.Items)
             .FirstOrDefaultAsync(
                 x => x.Id == id,
@@ -52,9 +52,8 @@ public sealed class DeliveryRepository : IDeliveryRepository
                 .AsNoTracking()
                 .FirstOrDefaultAsync(cancellationToken);
 
-            // An earlier read in the same request may already track a copy
-            // that was loaded before the lock was taken. Detach it so the
-            // caller validates the current status, not the stale one.
+            // Refresh the delivery and its items if this scope previously
+            // wrote either of them before acquiring the lock.
             var tracked = _context.ChangeTracker
                 .Entries<DeliveryEntity>()
                 .FirstOrDefault(entry =>
@@ -62,7 +61,12 @@ public sealed class DeliveryRepository : IDeliveryRepository
                     entry.Entity.Id == id);
 
             if (tracked is not null)
+            {
+                foreach (var item in tracked.Entity.Items.ToArray())
+                    _context.Entry(item).State = EntityState.Detached;
+
                 tracked.State = EntityState.Detached;
+            }
         }
 
         return await _context.Deliveries
@@ -76,9 +80,29 @@ public sealed class DeliveryRepository : IDeliveryRepository
         CancellationToken cancellationToken = default)
     {
         return await _context.Deliveries
+            .AsNoTracking()
             .Include(x => x.Items)
             .OrderByDescending(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task LockRequisitionAllocationsAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_context.Database.IsRelational())
+            return;
+
+        // There may be no delivery row to lock when the first request arrives.
+        // Serialize allocations for this requisition until the transaction commits.
+        var resource = $"DeliveryAllocations:{requisitionId:D}";
+        await _context.Database.ExecuteSqlInterpolatedAsync($"""
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock
+                @Resource = {resource}, @LockMode = 'Exclusive', @LockOwner = 'Transaction';
+            IF @result < 0
+                THROW 51000, 'Unable to lock allocations for the requisition.', 1;
+            """, cancellationToken);
     }
 
     public async Task<IReadOnlyList<DeliveryEntity>> GetByRequisitionIdAsync(
@@ -86,6 +110,7 @@ public sealed class DeliveryRepository : IDeliveryRepository
         CancellationToken cancellationToken = default)
     {
         return await _context.Deliveries
+            .AsNoTracking()
             .Include(x => x.Items)
             .Where(x => x.RequisitionId == requisitionId)
             .ToListAsync(cancellationToken);

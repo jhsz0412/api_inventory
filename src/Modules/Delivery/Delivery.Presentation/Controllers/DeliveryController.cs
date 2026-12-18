@@ -1,7 +1,6 @@
-﻿using Delivery.Application.DTOs;
+using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Microsoft.AspNetCore.Mvc;
-using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Delivery.Presentation.Controllers;
@@ -9,6 +8,7 @@ namespace Delivery.Presentation.Controllers;
 [ApiController]
 [Route("api/deliveries")]
 [Authorize(Policy = "permission:deliveries.read")]
+[Authorize(Policy = "delivery-operations")]
 public sealed class DeliveryController : ControllerBase
 {
     private readonly IDeliveryService _deliveryService;
@@ -59,6 +59,94 @@ public sealed class DeliveryController : ControllerBase
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpGet("operational-access")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetOperationalAccess(CancellationToken cancellationToken)
+    {
+        return await _deliveryService.CanAccessAsync(cancellationToken) ? NoContent() : Forbid();
+    }
+
+    [HttpGet("eligible-issuances")]
+    [Authorize(Policy = "permission:deliveries.create")]
+    [ProducesResponseType(typeof(IReadOnlyList<DeliveryIssuanceOption>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IReadOnlyList<DeliveryIssuanceOption>>> GetEligibleIssuances(
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await _deliveryService.GetEligibleIssuancesAsync(cancellationToken));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
+        }
+    }
+
+    [HttpGet("eligible-issuances/{issuanceId:guid}")]
+    [Authorize(Policy = "permission:deliveries.create")]
+    [ProducesResponseType(typeof(DeliveryIssuanceAvailability), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DeliveryIssuanceAvailability>> GetIssuanceAvailability(
+        Guid issuanceId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await _deliveryService.GetIssuanceAvailabilityAsync(issuanceId, cancellationToken));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPatch("{id:guid}/preparation")]
+    [Authorize(Policy = "permission:deliveries.update")]
+    [ProducesResponseType(typeof(DeliveryResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<DeliveryResponse>> UpdatePreparation(
+        Guid id, [FromBody] DeliveryPreparationRequest request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await _deliveryService.UpdatePreparationAsync(id, request, cancellationToken));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
         }
     }
 
@@ -127,14 +215,12 @@ public sealed class DeliveryController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<DeliveryResponse>> Dispatch(
         Guid id,
-        [FromQuery] Guid dispatchedByEmployeeId,
         CancellationToken cancellationToken)
     {
         try
         {
             return Ok(await _dispatchWorkflow.DispatchAsync(
                 id,
-                dispatchedByEmployeeId,
                 cancellationToken));
         }
         catch (UnauthorizedAccessException ex)

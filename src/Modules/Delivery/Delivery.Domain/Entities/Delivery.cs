@@ -1,4 +1,4 @@
-﻿
+
 using Delivery.Domain.Enums;
 
 namespace Delivery.Domain.Entities;
@@ -22,9 +22,13 @@ public sealed class Delivery
 
     public bool IsFulfillmentLinked => IssuanceId.HasValue;
 
+    public Guid? ClientRequestId { get; private set; }
+
     public DeliveryStatus Status { get; private set; }
 
     public Guid? PreparedByEmployeeId { get; private set; }
+
+    public Guid? ReadyForDispatchByEmployeeId { get; private set; }
 
     public Guid? DispatchedByEmployeeId { get; private set; }
 
@@ -36,6 +40,16 @@ public sealed class Delivery
 
     public string? Remarks { get; private set; }
 
+    public DateOnly? PlannedDispatchDate { get; private set; }
+
+    public string? TransportMethod { get; private set; }
+
+    public string? VehicleDetails { get; private set; }
+
+    public string? TransportContact { get; private set; }
+
+    public string? DispatchRemarks { get; private set; }
+
     public IReadOnlyCollection<DeliveryItem> Items => _items.AsReadOnly();
 
     private Delivery()
@@ -46,7 +60,8 @@ public sealed class Delivery
         string deliveryNumber,
         Guid requisitionId,
         Guid preparedByEmployeeId,
-        string? remarks = null)
+        string? remarks = null,
+        Guid? clientRequestId = null)
     {
         if (string.IsNullOrWhiteSpace(deliveryNumber))
         {
@@ -80,6 +95,7 @@ public sealed class Delivery
         DeliveryNumber = deliveryNumber.Trim();
         RequisitionId = requisitionId;
         PreparedByEmployeeId = preparedByEmployeeId;
+        ClientRequestId = clientRequestId;
         Status = DeliveryStatus.Preparing;
         CreatedAtUtc = DateTime.UtcNow;
         Remarks = NormalizeRemarks(remarks);
@@ -113,17 +129,62 @@ public sealed class Delivery
                 "Items can only be added while the delivery is being prepared.");
         }
 
-        if (_items.Any(x => x.InventoryItemId == item.InventoryItemId))
+        if (_items.Any(x => x.InventoryItemId == item.InventoryItemId &&
+            x.StorageLocationId == item.StorageLocationId))
         {
             throw new InvalidOperationException(
-                "An inventory item can only appear once in a delivery.");
+                "An inventory item and storage location can only appear once in a delivery.");
         }
 
         item.AssignToDelivery(Id);
         _items.Add(item);
     }
 
-    public void MarkReadyForDispatch()
+    public void UpdatePreparation(
+        Guid employeeId,
+        IReadOnlyCollection<DeliveryItem> items,
+        string? remarks,
+        DateOnly? plannedDispatchDate,
+        string? transportMethod,
+        string? vehicleDetails,
+        string? transportContact,
+        string? dispatchRemarks)
+    {
+        if (Status != DeliveryStatus.Preparing)
+            throw new InvalidOperationException("Only a delivery being prepared can be edited.");
+
+        if (employeeId == Guid.Empty || items.Count == 0)
+            throw new ArgumentException("A preparing employee and at least one delivery item are required.");
+
+        var itemKeys = items.ToDictionary(item => (item.InventoryItemId, item.StorageLocationId));
+        var normalizedRemarks = NormalizeRemarks(remarks);
+        var normalizedMethod = NormalizeText(transportMethod, 80, "Transport method");
+        var normalizedVehicle = NormalizeText(vehicleDetails, 150, "Vehicle details");
+        var normalizedContact = NormalizeText(transportContact, 150, "Transport contact");
+        var normalizedDispatchRemarks = NormalizeText(dispatchRemarks, 500, "Dispatch remarks");
+
+        _items.RemoveAll(item => !itemKeys.ContainsKey((item.InventoryItemId, item.StorageLocationId)));
+
+        foreach (var item in _items)
+        {
+            var key = (item.InventoryItemId, item.StorageLocationId);
+            item.UpdateQuantity(itemKeys[key].QuantityPrepared);
+            itemKeys.Remove(key);
+        }
+
+        foreach (var item in itemKeys.Values)
+            AddItem(item);
+
+        PreparedByEmployeeId = employeeId;
+        Remarks = normalizedRemarks;
+        PlannedDispatchDate = plannedDispatchDate;
+        TransportMethod = normalizedMethod;
+        VehicleDetails = normalizedVehicle;
+        TransportContact = normalizedContact;
+        DispatchRemarks = normalizedDispatchRemarks;
+    }
+
+    public void MarkReadyForDispatch(Guid? employeeId = null)
     {
         if (Status != DeliveryStatus.Preparing)
         {
@@ -137,6 +198,7 @@ public sealed class Delivery
                 "A delivery must contain at least one item.");
         }
 
+        ReadyForDispatchByEmployeeId = employeeId;
         ReadyForDispatchAtUtc = DateTime.UtcNow;
         Status = DeliveryStatus.ReadyForDispatch;
     }
@@ -183,21 +245,17 @@ public sealed class Delivery
         }
     }
 
-    private static string? NormalizeRemarks(string? remarks)
+    private static string? NormalizeRemarks(string? remarks) =>
+        NormalizeText(remarks, 500, "Remarks");
+
+    private static string? NormalizeText(string? value, int maxLength, string label)
     {
-        if (string.IsNullOrWhiteSpace(remarks))
-        {
+        if (string.IsNullOrWhiteSpace(value))
             return null;
-        }
 
-        var normalized = remarks.Trim();
-
-        if (normalized.Length > 500)
-        {
-            throw new ArgumentException(
-                "Remarks cannot exceed 500 characters.",
-                nameof(remarks));
-        }
+        var normalized = value.Trim();
+        if (normalized.Length > maxLength)
+            throw new ArgumentException($"{label} cannot exceed {maxLength} characters.");
 
         return normalized;
     }

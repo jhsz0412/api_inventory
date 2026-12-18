@@ -215,6 +215,12 @@ builder.Services.AddAuthorization(options =>
     options.FallbackPolicy = new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
+
+    options.AddPolicy("delivery-operations", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(async context => context.Resource is HttpContext httpContext &&
+            await httpContext.RequestServices.GetRequiredService<IDeliveryService>()
+                .CanAccessAsync(httpContext.RequestAborted)));
 });
 
 builder.Services.AddScoped<

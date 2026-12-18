@@ -38,8 +38,7 @@ public class DeliveryDispatchTests
 
         // Act
         var response = await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Assert
         Assert.Equal(DeliveryStatus.Dispatched, response.Status);
@@ -69,8 +68,7 @@ public class DeliveryDispatchTests
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         Assert.Contains("Insufficient stock", exception.Message);
 
@@ -95,8 +93,7 @@ public class DeliveryDispatchTests
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         Assert.Contains("ready for dispatch", exception.Message);
 
@@ -123,8 +120,7 @@ public class DeliveryDispatchTests
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         var aggregateBalance = await app.GetAggregateBalanceAsync();
 
@@ -144,14 +140,12 @@ public class DeliveryDispatchTests
             stockQuantity: 5m);
 
         await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Act and assert
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
 
         var locationBalance = await app.GetLocationBalanceAsync();
         var aggregateBalance = await app.GetAggregateBalanceAsync();
@@ -197,8 +191,7 @@ public class DeliveryDispatchTests
             stockQuantity: 5m);
 
         await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -329,18 +322,13 @@ public class DeliveryDispatchTests
             var effectiveProcessingDepartmentId =
                 processingDepartmentId ?? DefaultProcessingDepartmentId;
 
+            var access = accessContext ?? CreateAccessContext(effectiveProcessingDepartmentId);
             var service = new DeliveryService(
                 repository,
                 inventoryService,
                 requisitionLookup ?? new ThrowingRequisitionLookup(),
                 new DeliveryDispatchUnitOfWork(deliveryDb, inventoryDb),
-                accessContext is null
-                    ? new FakeAccessContextProvider(
-                        Guid.NewGuid(),
-                        Guid.NewGuid(),
-                        effectiveProcessingDepartmentId,
-                        [])
-                    : new FixedAccessContextProvider(accessContext),
+                new FixedAccessContextProvider(access),
                 issuanceLookup ?? new FakeDeliveryIssuanceLookup(),
                 new FakeDeliveryProcessingDepartmentDirectory(
                     effectiveProcessingDepartmentId));
@@ -352,7 +340,7 @@ public class DeliveryDispatchTests
                 delivery,
                 item.Id,
                 location,
-                Guid.NewGuid());
+                access.EmployeeId);
         }
 
         public Task<InventoryLocationStockBalance?> GetLocationBalanceAsync()
@@ -435,7 +423,7 @@ public class DeliveryDispatchTests
             {
                 RequisitionId = requisitionId,
                 IssuanceId = issuanceId,
-                PreparedByEmployeeId = Guid.NewGuid(),
+                RequestId = Guid.NewGuid(),
                 Items = [
                     new CreateDeliveryItemRequest
                     {
@@ -469,12 +457,12 @@ public class DeliveryDispatchTests
         requisitionLookup.ItemQuantityRequested = 2m;
         requisitionLookup.InventoryItemId = app.InventoryItemId;
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
             () => app.Service.CreateAsync(
                 new CreateDeliveryRequest
                 {
                     RequisitionId = requisitionId,
-                    PreparedByEmployeeId = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid(),
                     Items = [
                         new CreateDeliveryItemRequest
                         {
@@ -485,7 +473,7 @@ public class DeliveryDispatchTests
                     ]
                 }));
 
-        Assert.Contains("approved requisition", exception.Message);
+        Assert.Contains("formal issuance", exception.Message);
     }
 
     [Fact]
@@ -503,7 +491,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
 
         // Act
         var response = await app.Service.MarkReadyForDispatchAsync(
@@ -527,7 +515,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                []));
+                DeliveryPermissions));
 
         // Act and assert
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
@@ -549,12 +537,11 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
 
         // Act
         var response = await app.Service.DispatchAsync(
-            app.Delivery.Id,
-            app.DispatchedByEmployeeId);
+            app.Delivery.Id);
 
         // Assert
         Assert.Equal(DeliveryStatus.Dispatched, response.Status);
@@ -575,7 +562,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
 
         // Act
         await app.Service.CancelAsync(
@@ -649,6 +636,8 @@ public class DeliveryDispatchTests
     public async Task ProcessingDepartment_CanReadAndCreateDeliveries()
     {
         var requisitionId = Guid.NewGuid();
+        var issuanceId = Guid.NewGuid();
+        var issuanceLookup = new FakeDeliveryIssuanceLookup();
         var requestingDepartmentId = Guid.NewGuid();
         var requisitionLookup = new FixedRequisitionLookup(
             requisitionId,
@@ -658,16 +647,21 @@ public class DeliveryDispatchTests
         await using var app = await DeliveryDispatchTestApp.CreateAsync(
             quantityPrepared: 2m,
             stockQuantity: 5m,
-            requisitionLookup: requisitionLookup);
+            requisitionLookup: requisitionLookup,
+            issuanceLookup: issuanceLookup);
 
         requisitionLookup.ItemQuantityRequested = 2m;
         requisitionLookup.InventoryItemId = app.InventoryItemId;
+        issuanceLookup.Issuances[issuanceId] = new DeliveryIssuanceSource(
+            issuanceId, "ISS-202612-0002", requisitionId, "Issued",
+            [new DeliveryIssuanceLineSource(app.InventoryItemId, app.Location.Id, 2m)]);
 
         var created = await app.Service.CreateAsync(
             new CreateDeliveryRequest
             {
                 RequisitionId = requisitionId,
-                PreparedByEmployeeId = Guid.NewGuid(),
+                IssuanceId = issuanceId,
+                RequestId = Guid.NewGuid(),
                 Items = [
                     new CreateDeliveryItemRequest
                     {
@@ -713,7 +707,7 @@ public class DeliveryDispatchTests
                 new CreateDeliveryRequest
                 {
                     RequisitionId = requisitionId,
-                    PreparedByEmployeeId = Guid.NewGuid(),
+                    RequestId = Guid.NewGuid(),
                     Items = [
                         new CreateDeliveryItemRequest
                         {
@@ -739,8 +733,7 @@ public class DeliveryDispatchTests
             () => app.Service.MarkReadyForDispatchAsync(app.Delivery.Id));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => app.Service.DispatchAsync(
-                app.Delivery.Id,
-                app.DispatchedByEmployeeId));
+                app.Delivery.Id));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => app.Service.CancelAsync(app.Delivery.Id, "test"));
 
@@ -760,7 +753,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
 
         var byId = await app.Service.GetByIdAsync(app.Delivery.Id);
         Assert.NotNull(byId);
@@ -771,17 +764,226 @@ public class DeliveryDispatchTests
         Assert.Equal(app.Delivery.Id, delivery.Id);
     }
 
+    [Fact]
+    public async Task GlobalReadWithDeliveryRead_CannotWriteWithoutFunctionalPermissions()
+    {
+        var access = new AccessContext(Guid.NewGuid(), Guid.NewGuid(), null,
+            [AccessPermissions.DataGlobalRead, "deliveries.read"]);
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m, stockQuantity: 5m, markReadyForDispatch: false, accessContext: access);
+
+        Assert.True(await app.Service.CanAccessAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.CreateAsync(new CreateDeliveryRequest()));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.UpdatePreparationAsync(app.Delivery.Id, new DeliveryPreparationRequest()));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.MarkReadyForDispatchAsync(app.Delivery.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Service.DispatchAsync(app.Delivery.Id));
+    }
+
+    [Fact]
+    public async Task RequestingDepartment_CannotOpenWorkspaceOrReadIssuanceAvailability()
+    {
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m, stockQuantity: 5m, accessContext: CreateAccessContext(Guid.NewGuid()));
+        var controller = new DeliveryController(app.Service, new StubDispatchWorkflow());
+
+        Assert.IsType<ForbidResult>(await controller.GetOperationalAccess(CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => app.Service.GetEligibleIssuancesAsync());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.GetIssuanceAvailabilityAsync(Guid.NewGuid()));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.UpdatePreparationAsync(app.Delivery.Id, new DeliveryPreparationRequest()));
+    }
+
+    [Fact]
+    public async Task PartialDeliveries_ReservePreparingAndDispatchedQuantities_AndIgnoreCancelledQuantities()
+    {
+        var (app, request, _) = await SetUpIssuedDeliveryAsync();
+        await using var dispose = app;
+
+        var firstRequest = request(2m);
+        var first = await app.Service.CreateAsync(firstRequest);
+        var replay = await app.Service.CreateAsync(firstRequest);
+        Assert.Equal(first.Id, replay.Id);
+        Assert.Equal(app.DispatchedByEmployeeId, first.PreparedByEmployeeId);
+
+        var availability = await app.Service.GetIssuanceAvailabilityAsync(first.IssuanceId!.Value);
+        Assert.Equal(3m, Assert.Single(availability.Items).QuantityRemaining);
+
+        var exceedsIssued = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(request(6m)));
+        Assert.Contains("exceed the issued quantity", exceedsIssued.Message);
+
+        var exceedsRemaining = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(request(4m)));
+        Assert.Contains("remaining undelivered quantity", exceedsRemaining.Message);
+
+        var second = await app.Service.CreateAsync(request(3m));
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Empty(await app.Service.GetEligibleIssuancesAsync());
+
+        await app.Service.CancelAsync(second.Id);
+        await app.Service.MarkReadyForDispatchAsync(first.Id);
+        await app.Service.DispatchAsync(first.Id);
+
+        availability = await app.Service.GetIssuanceAvailabilityAsync(first.IssuanceId.Value);
+        Assert.Equal(3m, Assert.Single(availability.Items).QuantityRemaining);
+        Assert.Single(await app.Service.GetEligibleIssuancesAsync());
+    }
+
+    [Fact]
+    public async Task IssuanceLinkedDelivery_PersistsPreparationAndAudit_AndDispatchDoesNotDeductStock()
+    {
+        var (app, request, issuanceLookup) = await SetUpIssuedDeliveryAsync();
+        await using var dispose = app;
+        var secondLocationId = Guid.NewGuid();
+        var create = request(2m);
+        var issuance = issuanceLookup.Issuances[create.IssuanceId];
+        issuanceLookup.Issuances[create.IssuanceId] = issuance with
+        {
+            Lines = [issuance.Lines.Single() with { QuantityIssued = 3m },
+                new DeliveryIssuanceLineSource(app.InventoryItemId, secondLocationId, 2m)]
+        };
+
+        var created = await app.Service.CreateAsync(create);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.DispatchAsync(created.Id));
+
+        var prepare = new DeliveryPreparationRequest
+        {
+            Items = [new CreateDeliveryItemRequest
+            {
+                InventoryItemId = app.InventoryItemId,
+                StorageLocationId = secondLocationId,
+                QuantityPrepared = 1m
+            }],
+            PlannedDispatchDate = new DateOnly(2026, 12, 20),
+            TransportMethod = "Vehicle",
+            VehicleDetails = "Unit 14",
+            TransportContact = "Warehouse dispatcher",
+            Remarks = "Packed in one box",
+            DispatchRemarks = "Use the service entrance"
+        };
+        await app.Service.UpdatePreparationAsync(created.Id, prepare);
+        var withSecondLocation = new DeliveryPreparationRequest
+        {
+            Items = [.. prepare.Items, .. create.Items],
+            PlannedDispatchDate = prepare.PlannedDispatchDate,
+            TransportMethod = prepare.TransportMethod,
+            VehicleDetails = prepare.VehicleDetails,
+            TransportContact = prepare.TransportContact,
+            Remarks = prepare.Remarks,
+            DispatchRemarks = prepare.DispatchRemarks
+        };
+        await app.Service.UpdatePreparationAsync(created.Id, withSecondLocation);
+
+        var ready = await app.Service.MarkReadyForDispatchAsync(created.Id);
+        Assert.Equal(DeliveryStatus.ReadyForDispatch, ready.Status);
+        Assert.Equal(app.DispatchedByEmployeeId, ready.ReadyForDispatchByEmployeeId);
+        Assert.NotNull(ready.ReadyForDispatchAtUtc);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.MarkReadyForDispatchAsync(created.Id));
+
+        var dispatched = await app.Service.DispatchAsync(created.Id);
+        Assert.Equal(DeliveryStatus.Dispatched, dispatched.Status);
+        Assert.Equal(app.DispatchedByEmployeeId, dispatched.DispatchedByEmployeeId);
+        Assert.NotNull(dispatched.DispatchedAtUtc);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.DispatchAsync(created.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.UpdatePreparationAsync(created.Id, prepare));
+
+        var persisted = await app.Service.GetByIdAsync(created.Id);
+        Assert.Equal(2, persisted!.Items.Count);
+        Assert.Equal(prepare.PlannedDispatchDate, persisted.PlannedDispatchDate);
+        Assert.Equal(prepare.TransportMethod, persisted.TransportMethod);
+        Assert.Equal(prepare.VehicleDetails, persisted.VehicleDetails);
+        Assert.Equal(prepare.TransportContact, persisted.TransportContact);
+        Assert.Equal(prepare.Remarks, persisted.Remarks);
+        Assert.Equal(prepare.DispatchRemarks, persisted.DispatchRemarks);
+        Assert.NotNull(persisted.IssuanceAvailability);
+        Assert.Equal(5m, (await app.GetLocationBalanceAsync())!.QuantityOnHand);
+        Assert.Empty(await app.GetStockOutTransactionsAsync());
+    }
+
+    [Theory]
+    [InlineData("Cancelled", false, false)]
+    [InlineData("Issued", true, false)]
+    [InlineData("Issued", false, true)]
+    public async Task CreateAsync_RejectsInvalidIssuanceStatusRequisitionAndStorageLocation(
+        string status, bool otherRequisition, bool otherLocation)
+    {
+        var (app, request, lookup) = await SetUpIssuedDeliveryAsync();
+        await using var dispose = app;
+        var create = request(1m);
+        var issuance = lookup.Issuances[create.IssuanceId];
+        lookup.Issuances[create.IssuanceId] = issuance with
+        {
+            Status = status,
+            RequisitionId = otherRequisition ? Guid.NewGuid() : issuance.RequisitionId,
+            Lines = otherLocation ? [issuance.Lines.Single() with { StorageLocationId = Guid.NewGuid() }] : issuance.Lines
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.CreateAsync(create));
+    }
+
+    private static async Task<(DeliveryDispatchTestApp App, Func<decimal, CreateDeliveryRequest> Request,
+        FakeDeliveryIssuanceLookup IssuanceLookup)> SetUpIssuedDeliveryAsync()
+    {
+        var requisitionId = Guid.NewGuid();
+        var issuanceId = Guid.NewGuid();
+        var requisition = new FixedRequisitionLookup(requisitionId, "Fulfilled", Guid.NewGuid())
+        {
+            ItemQuantityRequested = 5m
+        };
+        var lookup = new FakeDeliveryIssuanceLookup();
+        var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m, stockQuantity: 5m, requisitionLookup: requisition, issuanceLookup: lookup);
+        requisition.InventoryItemId = app.InventoryItemId;
+        lookup.Issuances.Add(issuanceId, new DeliveryIssuanceSource(issuanceId, "ISS-01", requisitionId,
+            "Issued", [new DeliveryIssuanceLineSource(app.InventoryItemId, app.Location.Id, 5m)]));
+
+        return (app, quantity => new CreateDeliveryRequest
+        {
+            RequisitionId = requisitionId,
+            IssuanceId = issuanceId,
+            RequestId = Guid.NewGuid(),
+            Items = [new CreateDeliveryItemRequest
+            {
+                InventoryItemId = app.InventoryItemId,
+                StorageLocationId = app.Location.Id,
+                QuantityPrepared = quantity
+            }]
+        }, lookup);
+    }
+
+    private static readonly string[] DeliveryPermissions =
+        ["deliveries.read", "deliveries.create", "deliveries.update", "deliveries.dispatch", "deliver.cancel"];
+
     private static AccessContext CreateAccessContext(Guid? departmentId)
     {
         return new AccessContext(
             Guid.NewGuid(),
             Guid.NewGuid(),
             departmentId,
-            []);
+            DeliveryPermissions);
     }
 
     private sealed class DenyingDeliveryService : IDeliveryService
     {
+        public Task<bool> CanAccessAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<DeliveryResponse> UpdatePreparationAsync(
+            Guid id, DeliveryPreparationRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<DeliveryIssuanceOption>> GetEligibleIssuancesAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<DeliveryIssuanceAvailability> GetIssuanceAvailabilityAsync(
+            Guid issuanceId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<DeliveryResponse> CreateAsync(
             CreateDeliveryRequest request,
             CancellationToken cancellationToken = default)
@@ -811,7 +1013,6 @@ public class DeliveryDispatchTests
 
         public Task<DeliveryResponse> DispatchAsync(
             Guid id,
-            Guid dispatchedByEmployeeId,
             CancellationToken cancellationToken = default)
         {
             throw new UnauthorizedAccessException("Denied.");
@@ -830,7 +1031,6 @@ public class DeliveryDispatchTests
     {
         public Task<DeliveryResponse> DispatchAsync(
             Guid deliveryId,
-            Guid dispatchedByEmployeeId,
             CancellationToken cancellationToken = default)
         {
             throw new UnauthorizedAccessException("Denied.");
@@ -923,22 +1123,4 @@ public class DeliveryDispatchTests
         }
     }
 
-    private sealed class FakeAccessContextProvider(
-        Guid userId,
-        Guid employeeId,
-        Guid? departmentId,
-        IReadOnlyCollection<string> permissions)
-        : IAccessContextProvider
-    {
-        public Task<AccessContext?> GetAsync(
-            CancellationToken cancellationToken = default)
-        {
-            return Task.FromResult<AccessContext?>(
-                new AccessContext(
-                    userId,
-                    employeeId,
-                    departmentId,
-                    permissions));
-        }
-    }
 }

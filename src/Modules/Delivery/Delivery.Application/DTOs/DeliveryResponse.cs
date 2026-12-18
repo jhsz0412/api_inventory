@@ -1,4 +1,4 @@
-﻿
+
 using Delivery.Domain.Enums;
 
 namespace Delivery.Application.DTOs;
@@ -13,11 +13,21 @@ public sealed class DeliveryResponse
 
     public Guid? IssuanceId { get; init; }
 
+    public string? RequisitionNumber { get; init; }
+
+    public string? DepartmentName { get; init; }
+
+    public string? IssuanceNumber { get; init; }
+
+    public Guid? FulfillmentId { get; init; }
+
     public bool IsFulfillmentLinked => IssuanceId.HasValue;
 
     public DeliveryStatus Status { get; init; }
 
     public Guid? PreparedByEmployeeId { get; init; }
+
+    public Guid? ReadyForDispatchByEmployeeId { get; init; }
 
     public Guid? DispatchedByEmployeeId { get; init; }
 
@@ -28,6 +38,18 @@ public sealed class DeliveryResponse
     public DateTime? DispatchedAtUtc { get; init; }
 
     public string? Remarks { get; init; }
+
+    public DateOnly? PlannedDispatchDate { get; init; }
+
+    public string? TransportMethod { get; init; }
+
+    public string? VehicleDetails { get; init; }
+
+    public string? TransportContact { get; init; }
+
+    public string? DispatchRemarks { get; init; }
+
+    public DeliveryIssuanceAvailability? IssuanceAvailability { get; init; }
 
     public List<DeliveryItemResponse> Items { get; init; } = [];
 }

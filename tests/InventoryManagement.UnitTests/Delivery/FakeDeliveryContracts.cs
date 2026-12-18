@@ -7,6 +7,12 @@ internal sealed class FakeDeliveryIssuanceLookup
 {
     public Dictionary<Guid, DeliveryIssuanceSource> Issuances { get; } = [];
 
+    public Task<IReadOnlyList<DeliveryIssuanceSource>> GetIssuancesAsync(
+        IReadOnlyCollection<Guid>? issuanceIds, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DeliveryIssuanceSource>>(Issuances.Values
+            .Where(issuance => issuanceIds?.Contains(issuance.IssuanceId) ?? issuance.Status == "Issued")
+            .ToArray());
+
     public Task<DeliveryIssuanceSource?> GetIssuanceAsync(
         Guid issuanceId,
         CancellationToken cancellationToken = default)

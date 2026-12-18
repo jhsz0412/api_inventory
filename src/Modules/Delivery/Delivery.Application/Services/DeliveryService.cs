@@ -1,520 +1,449 @@
-﻿using BuildingBlocks.Application.Security;
+using BuildingBlocks.Application.Security;
 using Delivery.Application.Contracts;
 using Delivery.Application.DTOs;
 using Delivery.Application.Interfaces;
 using Delivery.Domain.Entities;
 using Delivery.Domain.Enums;
 using Inventory.Application.DTOs;
-using Inventory.Application.Interfaces;
 using Inventory.Application.Services;
+using DeliveryEntity = Delivery.Domain.Entities.Delivery;
 
 namespace Delivery.Application.Services;
 
-public sealed class DeliveryService : IDeliveryService
-{
-    private static readonly HashSet<string> DeliverableRequisitionStatuses =
-        new(StringComparer.Ordinal)
-        {
-            "Approved",
-            "FulfillmentInProgress"
-        };
-
-    private readonly IDeliveryRepository _repository;
-    private readonly IInventoryService _inventoryService;
-    private readonly IRequisitionDeliveryLookup _requisitionLookup;
-    private readonly IDeliveryDispatchUnitOfWork _dispatchUnitOfWork;
-    private readonly IAccessContextProvider _accessContextProvider;
-    private readonly IDeliveryIssuanceLookup _issuanceLookup;
-    private readonly IProcessingDepartmentDirectory _processingDepartmentDirectory;
-
-public DeliveryService(
+public sealed class DeliveryService(
     IDeliveryRepository repository,
     IInventoryService inventoryService,
     IRequisitionDeliveryLookup requisitionLookup,
     IDeliveryDispatchUnitOfWork dispatchUnitOfWork,
     IAccessContextProvider accessContextProvider,
     IDeliveryIssuanceLookup issuanceLookup,
-    IProcessingDepartmentDirectory processingDepartmentDirectory)
+    IProcessingDepartmentDirectory processingDepartmentDirectory) : IDeliveryService
 {
-    _repository = repository;
-    _inventoryService = inventoryService;
-    _requisitionLookup = requisitionLookup;
-    _dispatchUnitOfWork = dispatchUnitOfWork;
-    _accessContextProvider = accessContextProvider;
-    _issuanceLookup = issuanceLookup;
-    _processingDepartmentDirectory = processingDepartmentDirectory;
-}
+    private const string ReadPermission = "deliveries.read";
+    private const string UpdatePermission = "deliveries.update";
 
-private async Task<AccessContext?> GetAccessContextAsync(
-    CancellationToken cancellationToken = default)
-{
-    return await _accessContextProvider.GetAsync(cancellationToken);
-}
-
-    /// <summary>
-    /// Operational delivery access belongs to the designated centralized
-    /// processing department and to global (System Administrator) access.
-    /// Requesting departments never receive operational delivery access.
-    /// </summary>
-    private async Task<bool> CanManageDeliveriesAsync(
-        AccessContext? access,
-        CancellationToken cancellationToken)
+    public async Task<bool> CanAccessAsync(CancellationToken cancellationToken = default)
     {
-        if (access is null)
-            return false;
-
-        if (access.HasGlobalAccess)
-            return true;
-
-        if (access.DepartmentId is not Guid ownDepartmentId)
-            return false;
-
-        var processingDepartmentId =
-            await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
-                cancellationToken);
-
-        return processingDepartmentId.HasValue &&
-               processingDepartmentId.Value == ownDepartmentId;
-    }
-
-    private async Task RequireOperationalAccessAsync(
-        string action,
-        CancellationToken cancellationToken)
-    {
-        var access = await GetAccessContextAsync(cancellationToken);
-
-        if (!await CanManageDeliveriesAsync(access, cancellationToken))
-        {
-            throw new UnauthorizedAccessException(
-                $"Only the designated processing department or a System " +
-                $"Administrator can {action}.");
-        }
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+        return await CanOperateAsync(access, ReadPermission, cancellationToken);
     }
 
     public async Task<DeliveryResponse> CreateAsync(
         CreateDeliveryRequest request,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-
-        await RequireOperationalAccessAsync("create a delivery", cancellationToken);
-
-        if (request.Items is null || request.Items.Count == 0)
+        var employeeId = await RequireEmployeeAsync("deliveries.create", cancellationToken);
+        if (request.RequestId == Guid.Empty || request.RequisitionId == Guid.Empty ||
+            request.IssuanceId == Guid.Empty)
         {
-            throw new ArgumentException(
-                "A delivery must contain at least one item.",
-                nameof(request));
+            throw new ArgumentException("A request ID, requisition and formal issuance are required.");
         }
 
-        var requisition = await _requisitionLookup.GetRequisitionAsync(
-            request.RequisitionId,
-            cancellationToken);
+        var items = BuildItems(request);
 
-        if (requisition is null)
+        return await dispatchUnitOfWork.ExecuteAsync(async token =>
         {
-            throw new KeyNotFoundException(
-                $"Requisition '{request.RequisitionId}' was not found.");
-        }
-
-        // A formal issuance can fully issue a requisition and move it to
-        // Fulfilled before its delivery is prepared. A fulfillment-linked
-        // delivery is therefore allowed for a fulfilled requisition; an
-        // unlinked delivery is not.
-        var isDeliverableStatus =
-            DeliverableRequisitionStatuses.Contains(requisition.Status) ||
-            (request.IssuanceId.HasValue &&
-             string.Equals(
-                 requisition.Status,
-                 "Fulfilled",
-                 StringComparison.Ordinal));
-
-        if (!isDeliverableStatus)
-        {
-            throw new InvalidOperationException(
-                $"A delivery can only be prepared for an approved requisition. " +
-                $"Requisition '{requisition.RequisitionNumber}' is currently " +
-                $"'{requisition.Status}'.");
-        }
-
-        foreach (var item in request.Items)
-        {
-            var inventoryItem = await _inventoryService.GetItemByIdAsync(
-                item.InventoryItemId,
-                cancellationToken);
-
-            if (inventoryItem is null)
+            await repository.LockRequisitionAllocationsAsync(request.RequisitionId, token);
+            var deliveries = await repository.GetByRequisitionIdAsync(request.RequisitionId, token);
+            var existing = deliveries.SingleOrDefault(delivery => delivery.ClientRequestId == request.RequestId);
+            if (existing is not null)
             {
-                throw new KeyNotFoundException(
-                    $"Inventory item '{item.InventoryItemId}' was not found.");
+                if (existing.IssuanceId != request.IssuanceId)
+                    throw new InvalidOperationException("This request ID was already used for a different issuance.");
+
+                return MapToResponse(existing);
             }
 
-            if (!inventoryItem.IsActive)
-            {
-                throw new InvalidOperationException(
-                    $"Inventory item '{inventoryItem.ItemCode}' is inactive " +
-                    "and cannot be prepared for delivery.");
-            }
-        }
+            var requisition = await GetDeliverableRequisitionAsync(request.RequisitionId, token);
+            var issuance = await GetIssuedSourceAsync(request.IssuanceId, request.RequisitionId, token);
+            ValidateAllocation(items, issuance, requisition, deliveries, excludedDeliveryId: null);
 
-        var requestedQuantities = requisition.Items
-            .GroupBy(item => item.InventoryItemId)
-            .ToDictionary(
-                group => group.Key,
-                group => group.Sum(item => (decimal)item.QuantityRequested));
-
-        var existingDeliveries = await _repository.GetByRequisitionIdAsync(
-            requisition.RequisitionId,
-            cancellationToken);
-
-        var preparedQuantities = existingDeliveries
-            .Where(delivery => delivery.Status != DeliveryStatus.Cancelled)
-            .SelectMany(delivery => delivery.Items)
-            .GroupBy(item => item.InventoryItemId)
-            .ToDictionary(
-                group => group.Key,
-                group => group.Sum(item => item.QuantityPrepared));
-
-        foreach (var item in request.Items)
-        {
-            if (!requestedQuantities.TryGetValue(
-                    item.InventoryItemId,
-                    out var requestedQuantity))
-            {
-                throw new InvalidOperationException(
-                    $"Inventory item '{item.InventoryItemId}' is not part of " +
-                    $"requisition '{requisition.RequisitionNumber}'.");
-            }
-
-            preparedQuantities.TryGetValue(
-                item.InventoryItemId,
-                out var alreadyPrepared);
-
-            if (alreadyPrepared + item.QuantityPrepared > requestedQuantity)
-            {
-                throw new InvalidOperationException(
-                    $"Quantity prepared for inventory item " +
-                    $"'{item.InventoryItemId}' exceeds the quantity requested on " +
-                    $"requisition '{requisition.RequisitionNumber}'. " +
-                    $"Requested: {requestedQuantity}, already prepared: " +
-                    $"{alreadyPrepared}, requested in this delivery: " +
-                    $"{item.QuantityPrepared}.");
-            }
-        }
-
-        DeliveryIssuanceSource? issuance = null;
-
-        if (request.IssuanceId is Guid issuanceId)
-        {
-            issuance = await _issuanceLookup.GetIssuanceAsync(
-                issuanceId,
-                cancellationToken)
-                ?? throw new KeyNotFoundException(
-                    $"Issuance document '{issuanceId}' was not found.");
-
-            if (!string.Equals(
-                    issuance.Status,
-                    "Issued",
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    "A delivery can only be linked to an issued issuance document.");
-            }
-
-            if (issuance.RequisitionId != requisition.RequisitionId)
-            {
-                throw new InvalidOperationException(
-                    "The issuance document does not belong to the selected requisition.");
-            }
-
-            ValidateLinkedQuantities(
-                request,
-                issuance,
-                existingDeliveries);
-        }
-
-        var deliveryNumber =
-            $"DEL-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..32];
-
-        var delivery = new Delivery.Domain.Entities.Delivery(
-            deliveryNumber,
-            request.RequisitionId,
-            request.PreparedByEmployeeId,
-            request.Remarks);
-
-        if (issuance is not null)
+            var number = $"DEL-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..32];
+            var delivery = new DeliveryEntity(number, requisition.RequisitionId, employeeId,
+                clientRequestId: request.RequestId);
             delivery.LinkToIssuance(issuance.IssuanceId);
+            SetPreparation(delivery, employeeId, request, items);
 
-        foreach (var item in request.Items)
-        {
-            var deliveryItem = new DeliveryItem(
-                item.InventoryItemId,
-                item.StorageLocationId,
-                item.QuantityPrepared);
-
-            delivery.AddItem(deliveryItem);
-        }
-
-        await _repository.AddAsync(delivery, cancellationToken);
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return MapToResponse(delivery);
+            await repository.AddAsync(delivery, token);
+            await repository.SaveChangesAsync(token);
+            return MapToResponse(delivery, requisition, issuance);
+        }, cancellationToken);
     }
 
-    public async Task<DeliveryResponse?> GetByIdAsync(
+    public async Task<DeliveryResponse> UpdatePreparationAsync(
         Guid id,
+        DeliveryPreparationRequest request,
         CancellationToken cancellationToken = default)
     {
-        var access = await GetAccessContextAsync(cancellationToken);
+        var employeeId = await RequireEmployeeAsync(UpdatePermission, cancellationToken);
+        var items = BuildItems(request);
 
-        if (!await CanManageDeliveriesAsync(access, cancellationToken))
+        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
         {
-            return null;
-        }
+            if (delivery.Status != DeliveryStatus.Preparing || delivery.IssuanceId is not Guid issuanceId)
+                throw new InvalidOperationException("Only a Preparing delivery linked to an issuance can be edited.");
 
-        var delivery = await _repository.GetByIdAsync(
-            id,
-            cancellationToken);
+            var requisition = await GetDeliverableRequisitionAsync(delivery.RequisitionId, token);
+            var issuance = await GetIssuedSourceAsync(issuanceId, delivery.RequisitionId, token);
+            var deliveries = await repository.GetByRequisitionIdAsync(delivery.RequisitionId, token);
+            ValidateAllocation(items, issuance, requisition, deliveries, delivery.Id);
+            SetPreparation(delivery, employeeId, request, items);
 
-        return delivery is null ? null : MapToResponse(delivery);
+            await repository.SaveChangesAsync(token);
+            return MapToResponse(delivery, requisition, issuance);
+        }, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<DeliveryResponse>> GetAllAsync(
+    public async Task<DeliveryResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        if (!await CanAccessAsync(cancellationToken))
+            return null;
+
+        var delivery = await repository.GetByIdAsync(id, cancellationToken);
+        if (delivery is null)
+            return null;
+
+        var requisitions = await requisitionLookup.GetDispatchReferencesAsync([delivery.RequisitionId], cancellationToken);
+        var requisition = requisitions.GetValueOrDefault(delivery.RequisitionId);
+        if (delivery.IssuanceId is not Guid issuanceId)
+            return MapToResponse(delivery, requisition);
+
+        var issuance = await issuanceLookup.GetIssuanceAsync(issuanceId, cancellationToken);
+        if (issuance is null || issuance.RequisitionId != delivery.RequisitionId)
+            return MapToResponse(delivery, requisition);
+
+        var deliveries = await repository.GetByRequisitionIdAsync(delivery.RequisitionId, cancellationToken);
+        var availability = MapAvailability(issuance, requisition, deliveries, delivery);
+        return MapToResponse(delivery, requisition, issuance, availability);
+    }
+
+    public async Task<IReadOnlyList<DeliveryResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await CanAccessAsync(cancellationToken))
+            return [];
+
+        var deliveries = await repository.GetAllAsync(cancellationToken);
+        var requisitions = await requisitionLookup.GetDispatchReferencesAsync(
+            deliveries.Select(delivery => delivery.RequisitionId).Distinct().ToArray(), cancellationToken);
+        var issuanceIds = deliveries.Select(delivery => delivery.IssuanceId).OfType<Guid>().Distinct().ToArray();
+        var issuances = (await issuanceLookup.GetIssuancesAsync(issuanceIds, cancellationToken))
+            .ToDictionary(issuance => issuance.IssuanceId);
+
+        return deliveries.Select(delivery => MapToResponse(delivery,
+            requisitions.GetValueOrDefault(delivery.RequisitionId),
+            delivery.IssuanceId is Guid id ? issuances.GetValueOrDefault(id) : null)).ToArray();
+    }
+
+    public async Task<IReadOnlyList<DeliveryIssuanceOption>> GetEligibleIssuancesAsync(
         CancellationToken cancellationToken = default)
     {
-        var access = await GetAccessContextAsync(cancellationToken);
+        await RequireEmployeeAsync("deliveries.create", cancellationToken);
+        var issuances = await issuanceLookup.GetIssuancesAsync(null, cancellationToken);
+        var requisitions = await requisitionLookup.GetDispatchReferencesAsync(
+            issuances.Select(issuance => issuance.RequisitionId).Distinct().ToArray(), cancellationToken);
+        var deliveriesByIssuance = (await repository.GetAllAsync(cancellationToken))
+            .ToLookup(delivery => delivery.IssuanceId);
 
-        if (!await CanManageDeliveriesAsync(access, cancellationToken))
+        var result = new List<DeliveryIssuanceOption>();
+        foreach (var issuance in issuances)
         {
-            return [];
+            if (!requisitions.TryGetValue(issuance.RequisitionId, out var requisition) ||
+                !IsDeliverable(requisition))
+                continue;
+
+            var availability = MapAvailability(issuance, requisition, deliveriesByIssuance[issuance.IssuanceId]);
+            if (availability.Items.Any(item => item.QuantityRemaining > 0))
+                result.Add(availability.Reference);
         }
 
-        var deliveries = await _repository.GetAllAsync(cancellationToken);
+        return result;
+    }
 
-        return deliveries.Select(MapToResponse).ToList();
+    public async Task<DeliveryIssuanceAvailability> GetIssuanceAvailabilityAsync(
+        Guid issuanceId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireEmployeeAsync("deliveries.create", cancellationToken);
+        var issuance = await GetIssuedSourceAsync(issuanceId, requisitionId: null, cancellationToken);
+        var requisitions = await requisitionLookup.GetDispatchReferencesAsync([issuance.RequisitionId], cancellationToken);
+        if (!requisitions.TryGetValue(issuance.RequisitionId, out var requisition) || !IsDeliverable(requisition))
+            throw new InvalidOperationException("The requisition is unavailable for delivery.");
+
+        var deliveries = await repository.GetByRequisitionIdAsync(issuance.RequisitionId, cancellationToken);
+        return MapAvailability(issuance, requisition, deliveries);
     }
 
     public async Task<DeliveryResponse> MarkReadyForDispatchAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        await RequireOperationalAccessAsync(
-            "mark a delivery ready for dispatch",
-            cancellationToken);
+        var employeeId = await RequireEmployeeAsync(UpdatePermission, cancellationToken);
+        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        {
+            if (delivery.Status != DeliveryStatus.Preparing)
+                throw new InvalidOperationException("Only a delivery being prepared can be marked ready for dispatch.");
 
-        var delivery = await GetDeliveryOrThrowAsync(
-            id,
-            cancellationToken);
+            if (delivery.IssuanceId is Guid issuanceId)
+                await ValidatePreparedDeliveryAsync(delivery, issuanceId, token);
 
-        delivery.MarkReadyForDispatch();
-
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        return MapToResponse(delivery);
+            delivery.MarkReadyForDispatch(employeeId);
+            await repository.SaveChangesAsync(token);
+            return MapToResponse(delivery);
+        }, cancellationToken);
     }
 
-    public async Task<DeliveryResponse> DispatchAsync(
+    public async Task<DeliveryResponse> DispatchAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var employeeId = await RequireEmployeeAsync("deliveries.dispatch", cancellationToken);
+        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        {
+            if (delivery.Status != DeliveryStatus.ReadyForDispatch)
+                throw new InvalidOperationException("Only deliveries ready for dispatch can be dispatched.");
+
+            if (delivery.IssuanceId is Guid issuanceId)
+            {
+                // Formal issuance has already written the stock deduction.
+                await ValidatePreparedDeliveryAsync(delivery, issuanceId, token);
+            }
+            else
+            {
+                // Keep the original transaction for historical, unlinked deliveries.
+                await inventoryService.IssueStockAtLocationBatchAsync(new IssueStockAtLocationBatchRequest(
+                    ReferenceNumber: delivery.DeliveryNumber,
+                    Items: delivery.Items.Select(item => new IssueStockAtLocationBatchItemRequest(
+                        item.InventoryItemId, item.StorageLocationId, item.QuantityPrepared)).ToArray(),
+                    Remarks: $"Stock issued for delivery {delivery.DeliveryNumber}"), token);
+            }
+
+            delivery.Dispatch(employeeId);
+            await repository.SaveChangesAsync(token);
+            return MapToResponse(delivery);
+        }, cancellationToken);
+    }
+
+    public async Task CancelAsync(Guid id, string? remarks = null, CancellationToken cancellationToken = default)
+    {
+        await RequireEmployeeAsync("deliver.cancel", cancellationToken);
+        await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        {
+            delivery.Cancel(remarks);
+            await repository.SaveChangesAsync(token);
+            return true;
+        }, cancellationToken);
+    }
+
+    private async Task<T> WithLockedDeliveryAsync<T>(
         Guid id,
-        Guid dispatchedByEmployeeId,
-        CancellationToken cancellationToken = default)
+        Func<DeliveryEntity, CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken)
     {
         if (id == Guid.Empty)
+            throw new ArgumentException("A delivery ID is required.");
+
+        var existing = await repository.GetByIdAsync(id, cancellationToken)
+            ?? throw new KeyNotFoundException($"Delivery '{id}' was not found.");
+
+        return await dispatchUnitOfWork.ExecuteAsync(async token =>
         {
-            throw new ArgumentException(
-                "Delivery ID cannot be empty.",
-                nameof(id));
-        }
+            if (existing.IsFulfillmentLinked)
+                await repository.LockRequisitionAllocationsAsync(existing.RequisitionId, token);
 
-        if (dispatchedByEmployeeId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "The dispatching employee ID is required.",
-                nameof(dispatchedByEmployeeId));
-        }
+            var delivery = await repository.GetByIdForDispatchAsync(id, token)
+                ?? throw new KeyNotFoundException($"Delivery '{id}' was not found.");
 
-        await RequireOperationalAccessAsync("dispatch a delivery", cancellationToken);
-
-        // A fulfillment-linked delivery transfers stock that a formal issuance
-        // already deducted. It must not deduct the same quantity again, so it
-        // only changes its own status.
-        var existing = await _repository.GetByIdAsync(id, cancellationToken)
-            ?? throw new KeyNotFoundException(
-                $"Delivery '{id}' was not found.");
-
-        if (existing.IsFulfillmentLinked)
-        {
-            if (existing.Status != DeliveryStatus.ReadyForDispatch)
-            {
-                throw new InvalidOperationException(
-                    "Only deliveries ready for dispatch can be dispatched.");
-            }
-
-            if (existing.IssuanceId is Guid linkedIssuanceId)
-            {
-                var issuance = await _issuanceLookup.GetIssuanceAsync(
-                    linkedIssuanceId,
-                    cancellationToken);
-
-                if (issuance is null ||
-                    !string.Equals(
-                        issuance.Status,
-                        "Issued",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException(
-                        "The linked issuance document is no longer valid for dispatch.");
-                }
-            }
-
-            existing.Dispatch(dispatchedByEmployeeId);
-
-            await _repository.SaveChangesAsync(cancellationToken);
-
-            return MapToResponse(existing);
-        }
-
-        // The status check, the stock deduction and the status save belong to
-        // one operation. They are written through two module DbContexts, so
-        // the unit of work puts both into one database transaction.
-        return await _dispatchUnitOfWork.ExecuteAsync(
-            async token =>
-            {
-                // Read the delivery while its row is locked. A second
-                // dispatch of the same delivery waits here until this
-                // transaction commits or rolls back, so it sees the new
-                // status and does not deduct stock twice.
-                var delivery = await _repository.GetByIdForDispatchAsync(
-                    id,
-                    token)
-                    ?? throw new KeyNotFoundException(
-                        $"Delivery '{id}' was not found.");
-
-                if (delivery.Status != DeliveryStatus.ReadyForDispatch)
-                {
-                    throw new InvalidOperationException(
-                        "Only deliveries ready for dispatch can be dispatched.");
-                }
-
-                var stockIssueRequest = new IssueStockAtLocationBatchRequest(
-                    ReferenceNumber: delivery.DeliveryNumber,
-                    Items: delivery.Items.Select(item =>
-                        new IssueStockAtLocationBatchItemRequest(
-                            item.InventoryItemId,
-                            item.StorageLocationId,
-                            item.QuantityPrepared)).ToArray(),
-                    Remarks: $"Stock issued for delivery {delivery.DeliveryNumber}");
-
-                // Deduct stock from the specified storage locations.
-                await _inventoryService.IssueStockAtLocationBatchAsync(
-                    stockIssueRequest,
-                    token);
-
-                // Update delivery status only after the stock issue succeeds.
-                delivery.Dispatch(dispatchedByEmployeeId);
-
-                await _repository.SaveChangesAsync(token);
-
-                return MapToResponse(delivery);
-            },
-            cancellationToken);
+            return await operation(delivery, token);
+        }, cancellationToken);
     }
 
-    public async Task CancelAsync(
-        Guid id,
-        string? remarks = null,
-        CancellationToken cancellationToken = default)
+    private async Task<Guid> RequireEmployeeAsync(string permission, CancellationToken cancellationToken)
     {
-        await RequireOperationalAccessAsync("cancel a delivery", cancellationToken);
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+        if (access is null || !await CanOperateAsync(access, permission, cancellationToken))
+        {
+            throw new UnauthorizedAccessException(
+                "The designated Processing Department or global access and the required Delivery permissions are needed.");
+        }
 
-        var delivery = await GetDeliveryOrThrowAsync(
-            id,
-            cancellationToken);
-
-        delivery.Cancel(remarks);
-
-        await _repository.SaveChangesAsync(cancellationToken);
+        return access.EmployeeId;
     }
 
-    private static void ValidateLinkedQuantities(
-        CreateDeliveryRequest request,
+    private async Task<bool> CanOperateAsync(
+        AccessContext? access, string permission, CancellationToken cancellationToken)
+    {
+        if (access is null || !access.HasPermission(ReadPermission) || !access.HasPermission(permission))
+            return false;
+
+        if (access.HasGlobalAccess)
+            return true;
+
+        return access.DepartmentId is Guid departmentId &&
+            departmentId == await processingDepartmentDirectory.GetProcessingDepartmentIdAsync(cancellationToken);
+    }
+
+    private async Task ValidatePreparedDeliveryAsync(
+        DeliveryEntity delivery, Guid issuanceId, CancellationToken cancellationToken)
+    {
+        if (delivery.PreparedByEmployeeId is not Guid employeeId || employeeId == Guid.Empty ||
+            delivery.Items.Count == 0 || delivery.Items.Any(item => item.QuantityPrepared <= 0))
+        {
+            throw new InvalidOperationException("Complete delivery preparation before continuing.");
+        }
+
+        var requisition = await GetDeliverableRequisitionAsync(delivery.RequisitionId, cancellationToken);
+        var issuance = await GetIssuedSourceAsync(issuanceId, delivery.RequisitionId, cancellationToken);
+        var deliveries = await repository.GetByRequisitionIdAsync(delivery.RequisitionId, cancellationToken);
+        ValidateAllocation(delivery.Items, issuance, requisition, deliveries, delivery.Id);
+    }
+
+    private async Task<RequisitionDeliverySource> GetDeliverableRequisitionAsync(
+        Guid requisitionId, CancellationToken cancellationToken)
+    {
+        var requisition = await requisitionLookup.GetRequisitionAsync(requisitionId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Requisition '{requisitionId}' was not found.");
+
+        if (!IsDeliverable(requisition))
+            throw new InvalidOperationException(
+                $"Requisition '{requisition.RequisitionNumber}' is currently '{requisition.Status}' and cannot be delivered.");
+
+        return requisition;
+    }
+
+    private static bool IsDeliverable(RequisitionDeliverySource requisition) =>
+        requisition.Status is "Approved" or "FulfillmentInProgress" or "Fulfilled";
+
+    private async Task<DeliveryIssuanceSource> GetIssuedSourceAsync(
+        Guid issuanceId, Guid? requisitionId, CancellationToken cancellationToken)
+    {
+        var issuance = await issuanceLookup.GetIssuanceAsync(issuanceId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Issuance '{issuanceId}' was not found.");
+
+        if (requisitionId.HasValue && issuance.RequisitionId != requisitionId)
+            throw new InvalidOperationException("The issuance does not belong to the selected requisition.");
+
+        if (!string.Equals(issuance.Status, "Issued", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The delivery must reference an issued issuance document.");
+
+        return issuance;
+    }
+
+    private static List<DeliveryItem> BuildItems(DeliveryPreparationRequest request)
+    {
+        if (request.Items is not { Count: > 0 })
+            throw new ArgumentException("Select at least one delivery item.");
+
+        var items = request.Items.Select(item =>
+        {
+            if (item is null)
+                throw new ArgumentException("Each delivery line needs an item, storage location and quantity.");
+
+            return new DeliveryItem(item.InventoryItemId, item.StorageLocationId, item.QuantityPrepared);
+        }).ToList();
+        if (items.DistinctBy(item => (item.InventoryItemId, item.StorageLocationId)).Count() != items.Count)
+            throw new ArgumentException("Select each item and storage location only once.");
+
+        return items;
+    }
+
+    private static void SetPreparation(DeliveryEntity delivery, Guid employeeId,
+        DeliveryPreparationRequest request, IReadOnlyCollection<DeliveryItem> items) =>
+        delivery.UpdatePreparation(employeeId, items, request.Remarks, request.PlannedDispatchDate,
+            request.TransportMethod, request.VehicleDetails, request.TransportContact, request.DispatchRemarks);
+
+    private static void ValidateAllocation(
+        IReadOnlyCollection<DeliveryItem> items,
         DeliveryIssuanceSource issuance,
-        IReadOnlyList<Domain.Entities.Delivery> existingDeliveries)
+        RequisitionDeliverySource requisition,
+        IEnumerable<DeliveryEntity> deliveries,
+        Guid? excludedDeliveryId)
     {
-        var issuedByKey = issuance.Lines
-            .GroupBy(line => (line.InventoryItemId, line.StorageLocationId))
-            .ToDictionary(
-                group => group.Key,
-                group => group.Sum(line => line.QuantityIssued));
-
-        // Quantities already linked to other non-cancelled deliveries for the
-        // same issuance count against the issued quantity, so partial
-        // deliveries can never exceed what was actually issued.
-        var alreadyLinked = existingDeliveries
-            .Where(delivery =>
-                delivery.Status != DeliveryStatus.Cancelled &&
-                delivery.IssuanceId == issuance.IssuanceId)
-            .SelectMany(delivery => delivery.Items)
-            .GroupBy(item => (item.InventoryItemId, item.StorageLocationId))
-            .ToDictionary(
-                group => group.Key,
-                group => group.Sum(item => item.QuantityPrepared));
-
-        foreach (var item in request.Items)
+        var allocated = deliveries.Where(delivery =>
+            delivery.Id != excludedDeliveryId && delivery.Status != DeliveryStatus.Cancelled).ToArray();
+        var issued = issuance.Lines.GroupBy(line => (line.InventoryItemId, line.StorageLocationId))
+            .ToDictionary(group => group.Key, group => group.Sum(line => line.QuantityIssued));
+        var reserved = GetReservedQuantities(allocated, issuance.IssuanceId);
+        foreach (var item in items)
         {
             var key = (item.InventoryItemId, item.StorageLocationId);
+            if (!issued.TryGetValue(key, out var issuedQuantity))
+                throw new InvalidOperationException("Select an item and storage location from the linked issuance.");
 
-            if (!issuedByKey.TryGetValue(key, out var issuedQuantity))
-            {
-                throw new InvalidOperationException(
-                    "The delivery item and storage location do not exist on " +
-                    $"issuance document '{issuance.IssuanceNumber}'.");
-            }
+            if (item.QuantityPrepared > issuedQuantity)
+                throw new InvalidOperationException("The delivery quantity cannot exceed the issued quantity.");
 
-            alreadyLinked.TryGetValue(key, out var linkedQuantity);
-
-            if (linkedQuantity + item.QuantityPrepared > issuedQuantity)
-            {
-                throw new InvalidOperationException(
-                    "The delivery quantity cannot exceed the quantity formally " +
-                    $"issued on '{issuance.IssuanceNumber}'. Issued: " +
-                    $"{issuedQuantity}, already linked: {linkedQuantity}, " +
-                    $"requested: {item.QuantityPrepared}.");
-            }
+            if (item.QuantityPrepared > issuedQuantity - reserved.GetValueOrDefault(key))
+                throw new InvalidOperationException("The delivery quantity cannot exceed the remaining undelivered quantity.");
         }
+
+        var requested = requisition.Items.GroupBy(item => item.InventoryItemId)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.QuantityRequested));
+        var prepared = allocated.SelectMany(delivery => delivery.Items)
+            .Concat(items).GroupBy(item => item.InventoryItemId);
+        if (prepared.Any(group => group.Sum(item => item.QuantityPrepared) > requested.GetValueOrDefault(group.Key)))
+            throw new InvalidOperationException("The combined delivery quantities cannot exceed the requisition quantities.");
     }
 
-    private async Task<Delivery.Domain.Entities.Delivery>
-        GetDeliveryOrThrowAsync(
-            Guid id,
-            CancellationToken cancellationToken)
-    {
-        if (id == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "Delivery ID cannot be empty.",
-                nameof(id));
-        }
+    private static Dictionary<(Guid ItemId, Guid LocationId), decimal> GetReservedQuantities(
+        IEnumerable<DeliveryEntity> deliveries, Guid issuanceId, Guid? excludedDeliveryId = null) =>
+        deliveries.Where(delivery => delivery.IssuanceId == issuanceId &&
+                delivery.Id != excludedDeliveryId && delivery.Status != DeliveryStatus.Cancelled)
+            .SelectMany(delivery => delivery.Items)
+            .GroupBy(item => (item.InventoryItemId, item.StorageLocationId))
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.QuantityPrepared));
 
-        return await _repository.GetByIdAsync(id, cancellationToken)
-            ?? throw new KeyNotFoundException(
-                $"Delivery '{id}' was not found.");
+    private static DeliveryIssuanceAvailability MapAvailability(
+        DeliveryIssuanceSource issuance,
+        RequisitionDeliverySource? requisition,
+        IEnumerable<DeliveryEntity> deliveries,
+        DeliveryEntity? current = null)
+    {
+        var reserved = GetReservedQuantities(deliveries, issuance.IssuanceId, current?.Id);
+        var prepared = current?.Items.ToDictionary(item => (item.InventoryItemId, item.StorageLocationId),
+            item => item.QuantityPrepared);
+        var lines = issuance.Lines.GroupBy(line => (line.InventoryItemId, line.StorageLocationId))
+            .Select(group =>
+            {
+                var line = group.First();
+                var issued = group.Sum(source => source.QuantityIssued);
+                return new DeliveryIssuanceQuantity(line.InventoryItemId, line.StorageLocationId, line.ItemName,
+                    line.UnitOfMeasure, line.StorageLocationCode, line.WarehouseName, issued,
+                    Math.Max(0, issued - reserved.GetValueOrDefault(group.Key)),
+                    prepared?.GetValueOrDefault(group.Key) ?? 0);
+            }).ToArray();
+
+        return new DeliveryIssuanceAvailability(new DeliveryIssuanceOption(issuance.IssuanceId,
+            issuance.IssuanceNumber, issuance.RequisitionId, requisition?.RequisitionNumber,
+            requisition?.DepartmentName, requisition?.FulfillmentId), issuance.Status, lines);
     }
 
     private static DeliveryResponse MapToResponse(
-        Delivery.Domain.Entities.Delivery delivery)
-    {
-        return new DeliveryResponse
+        DeliveryEntity delivery,
+        RequisitionDeliverySource? requisition = null,
+        DeliveryIssuanceSource? issuance = null,
+        DeliveryIssuanceAvailability? availability = null) =>
+        new()
         {
             Id = delivery.Id,
             DeliveryNumber = delivery.DeliveryNumber,
             RequisitionId = delivery.RequisitionId,
+            RequisitionNumber = requisition?.RequisitionNumber,
+            DepartmentName = requisition?.DepartmentName,
             IssuanceId = delivery.IssuanceId,
+            IssuanceNumber = issuance?.IssuanceNumber,
+            FulfillmentId = requisition?.FulfillmentId,
             Status = delivery.Status,
             PreparedByEmployeeId = delivery.PreparedByEmployeeId,
+            ReadyForDispatchByEmployeeId = delivery.ReadyForDispatchByEmployeeId,
             DispatchedByEmployeeId = delivery.DispatchedByEmployeeId,
             CreatedAtUtc = delivery.CreatedAtUtc,
             ReadyForDispatchAtUtc = delivery.ReadyForDispatchAtUtc,
             DispatchedAtUtc = delivery.DispatchedAtUtc,
             Remarks = delivery.Remarks,
+            PlannedDispatchDate = delivery.PlannedDispatchDate,
+            TransportMethod = delivery.TransportMethod,
+            VehicleDetails = delivery.VehicleDetails,
+            TransportContact = delivery.TransportContact,
+            DispatchRemarks = delivery.DispatchRemarks,
+            IssuanceAvailability = availability,
             Items = delivery.Items.Select(item => new DeliveryItemResponse
             {
                 Id = item.Id,
@@ -523,5 +452,4 @@ private async Task<AccessContext?> GetAccessContextAsync(
                 QuantityPrepared = item.QuantityPrepared
             }).ToList()
         };
-    }
 }

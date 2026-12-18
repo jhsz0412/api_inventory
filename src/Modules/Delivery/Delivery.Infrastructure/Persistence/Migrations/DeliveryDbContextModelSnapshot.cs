@@ -28,6 +28,9 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -35,6 +38,10 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("DispatchRemarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<DateTime?>("DispatchedAtUtc")
                         .HasColumnType("datetime2");
@@ -45,11 +52,17 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("IssuanceId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateOnly?>("PlannedDispatchDate")
+                        .HasColumnType("date");
+
                     b.Property<Guid?>("PreparedByEmployeeId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime?>("ReadyForDispatchAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ReadyForDispatchByEmployeeId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Remarks")
                         .HasMaxLength(500)
@@ -61,6 +74,18 @@ namespace Delivery.Infrastructure.Persistence.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
+                    b.Property<string>("TransportContact")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("TransportMethod")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("VehicleDetails")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DeliveryNumber")
@@ -70,13 +95,16 @@ namespace Delivery.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("RequisitionId");
 
+                    b.HasIndex("RequisitionId", "ClientRequestId")
+                        .IsUnique()
+                        .HasFilter("[ClientRequestId] IS NOT NULL");
+
                     b.ToTable("Deliveries", (string)null);
                 });
 
             modelBuilder.Entity("Delivery.Domain.Entities.DeliveryItem", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("DeliveryId")
@@ -94,7 +122,7 @@ namespace Delivery.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DeliveryId", "InventoryItemId")
+                    b.HasIndex("DeliveryId", "InventoryItemId", "StorageLocationId")
                         .IsUnique();
 
                     b.ToTable("DeliveryItems", null, t =>

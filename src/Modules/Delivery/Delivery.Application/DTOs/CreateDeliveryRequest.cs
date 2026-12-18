@@ -1,20 +1,27 @@
-﻿
 namespace Delivery.Application.DTOs;
 
-public sealed class CreateDeliveryRequest
+public sealed class CreateDeliveryRequest : DeliveryPreparationRequest
 {
+    public Guid RequestId { get; init; }
+
     public Guid RequisitionId { get; init; }
 
-    /// <summary>
-    /// Optional formal issuance document already deducted for this delivery.
-    /// When supplied the delivery is fulfillment-linked and dispatch will not
-    /// deduct stock again.
-    /// </summary>
-    public Guid? IssuanceId { get; init; }
+    public Guid IssuanceId { get; init; }
+}
 
-    public Guid PreparedByEmployeeId { get; init; }
-
+public class DeliveryPreparationRequest
+{
     public string? Remarks { get; init; }
+
+    public DateOnly? PlannedDispatchDate { get; init; }
+
+    public string? TransportMethod { get; init; }
+
+    public string? VehicleDetails { get; init; }
+
+    public string? TransportContact { get; init; }
+
+    public string? DispatchRemarks { get; init; }
 
     public List<CreateDeliveryItemRequest> Items { get; init; } = [];
 }

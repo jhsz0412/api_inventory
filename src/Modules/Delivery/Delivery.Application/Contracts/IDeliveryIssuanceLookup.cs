@@ -1,14 +1,13 @@
 namespace Delivery.Application.Contracts;
 
-/// <summary>
-/// Read-only lookup of a formal Requisitions issuance document, used to
-/// validate fulfillment-linked deliveries without referencing the Requisitions
-/// module directly.
-/// </summary>
 public interface IDeliveryIssuanceLookup
 {
     Task<DeliveryIssuanceSource?> GetIssuanceAsync(
         Guid issuanceId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<DeliveryIssuanceSource>> GetIssuancesAsync(
+        IReadOnlyCollection<Guid>? issuanceIds,
         CancellationToken cancellationToken = default);
 }
 
@@ -22,4 +21,8 @@ public sealed record DeliveryIssuanceSource(
 public sealed record DeliveryIssuanceLineSource(
     Guid InventoryItemId,
     Guid StorageLocationId,
-    decimal QuantityIssued);
+    decimal QuantityIssued,
+    string? ItemName = null,
+    string? UnitOfMeasure = null,
+    string? StorageLocationCode = null,
+    string? WarehouseName = null);

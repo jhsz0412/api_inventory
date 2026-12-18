@@ -1,4 +1,4 @@
-﻿
+
 using DeliveryEntity = Delivery.Domain.Entities.Delivery;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -20,6 +20,11 @@ public sealed class DeliveryConfiguration : IEntityTypeConfiguration<DeliveryEnt
         builder.Property(x => x.RequisitionId).IsRequired();
         builder.Property(x => x.IssuanceId);
         builder.HasIndex(x => x.IssuanceId);
+        builder.HasIndex(x => new { x.RequisitionId, x.ClientRequestId }).IsUnique();
+        builder.Property(x => x.TransportMethod).HasMaxLength(80);
+        builder.Property(x => x.VehicleDetails).HasMaxLength(150);
+        builder.Property(x => x.TransportContact).HasMaxLength(150);
+        builder.Property(x => x.DispatchRemarks).HasMaxLength(500);
         builder.Property(x => x.Status).HasConversion<int>().IsRequired();
         builder.Property(x => x.Remarks).HasMaxLength(500);
         builder.Property(x => x.CreatedAtUtc).IsRequired();

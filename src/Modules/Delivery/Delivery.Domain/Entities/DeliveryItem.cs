@@ -1,4 +1,4 @@
-﻿
+
 namespace Delivery.Domain.Entities;
 
 public sealed class DeliveryItem
@@ -36,18 +36,26 @@ public sealed class DeliveryItem
                 nameof(storageLocationId));
         }
 
-        if (quantityPrepared <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(quantityPrepared),
-                "Prepared quantity must be greater than zero.");
-        }
+        UpdateQuantity(quantityPrepared);
 
         Id = Guid.NewGuid();
         InventoryItemId = inventoryItemId;
         StorageLocationId = storageLocationId;
+    }
+
+    internal void UpdateQuantity(decimal quantityPrepared)
+    {
+        if (quantityPrepared <= 0 || quantityPrepared > 99999999999999.9999m ||
+            decimal.Round(quantityPrepared, 4) != quantityPrepared)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(quantityPrepared),
+                "Prepared quantity must be positive with at most 14 whole digits and four decimal places.");
+        }
+
         QuantityPrepared = quantityPrepared;
     }
+
     internal void AssignToDelivery(Guid deliveryId)
     {
         if (deliveryId == Guid.Empty)

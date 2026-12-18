@@ -1,4 +1,4 @@
-﻿using BuildingBlocks.Application.Security;
+using BuildingBlocks.Application.Security;
 using System.Reflection;
 using Delivery.Domain.Entities;
 using Delivery.Infrastructure.Persistence;
@@ -291,6 +291,13 @@ public class ReportingDepartmentIsolationTests
                 .GetCustomAttributes<AuthorizeAttribute>()
                 .Select(attribute => attribute.Policy ?? string.Empty)
                 .ToArray();
+
+            if (action.Name == nameof(ReportingController.GetDeliveryReport))
+            {
+                Assert.Contains("permission:deliveries.read", policies);
+                Assert.Contains("delivery-operations", policies);
+                policies = policies.Where(policy => policy != "delivery-operations").ToArray();
+            }
 
             Assert.True(
                 policies.Length > 0,

@@ -1,4 +1,4 @@
-﻿
+
 using DeliveryEntity = Delivery.Domain.Entities.Delivery;
 
 namespace Delivery.Application.Interfaces;
@@ -23,6 +23,10 @@ public interface IDeliveryRepository
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DeliveryEntity>> GetAllAsync(
+        CancellationToken cancellationToken = default);
+
+    Task LockRequisitionAllocationsAsync(
+        Guid requisitionId,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DeliveryEntity>> GetByRequisitionIdAsync(

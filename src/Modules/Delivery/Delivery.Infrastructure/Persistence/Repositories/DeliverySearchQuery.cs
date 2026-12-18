@@ -44,7 +44,7 @@ public sealed class DeliverySearchQuery(
             .AsNoTracking()
             .Where(delivery =>
                 delivery.DeliveryNumber.ToLower().Contains(term)
-                || (delivery.Remarks != null
+                || (hasGlobalAccess && delivery.Remarks != null
                     && delivery.Remarks.ToLower().Contains(term))
                 || matchingRequisitionIds.Contains(delivery.RequisitionId))
             .OrderByDescending(delivery => delivery.CreatedAtUtc)
@@ -92,7 +92,7 @@ public sealed class DeliverySearchQuery(
                 candidate.RequisitionId,
                 requisition?.RequisitionNumber,
                 candidate.Status.ToString(),
-                candidate.Remarks));
+                hasGlobalAccess ? candidate.Remarks : null));
 
             if (results.Count >= limit)
             {

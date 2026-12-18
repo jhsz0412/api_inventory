@@ -5,7 +5,9 @@ public sealed record RequisitionDeliverySource(
     string RequisitionNumber,
     string Status,
     Guid DepartmentId,
-    IReadOnlyCollection<RequisitionDeliveryItemSource> Items);
+    IReadOnlyCollection<RequisitionDeliveryItemSource> Items,
+    string? DepartmentName = null,
+    Guid? FulfillmentId = null);
 
 public sealed record RequisitionDeliveryItemSource(
     Guid InventoryItemId,

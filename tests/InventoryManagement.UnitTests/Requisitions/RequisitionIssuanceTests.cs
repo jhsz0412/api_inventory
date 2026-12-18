@@ -819,9 +819,7 @@ public class RequisitionIssuanceTests
 
         // Act and assert
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => workflow.DispatchAsync(
-                deliveryService.Delivery.Id,
-                Guid.NewGuid()));
+            () => workflow.DispatchAsync(deliveryService.Delivery.Id));
 
         Assert.Contains("deduct stock twice", exception.Message);
         Assert.False(deliveryService.DispatchCalled);
@@ -1288,6 +1286,21 @@ public class RequisitionIssuanceTests
 
     private sealed class FakeDeliveryService : IDeliveryService
     {
+        public Task<bool> CanAccessAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<DeliveryResponse> UpdatePreparationAsync(
+            Guid id, DeliveryPreparationRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<DeliveryIssuanceOption>> GetEligibleIssuancesAsync(
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<DeliveryIssuanceAvailability> GetIssuanceAvailabilityAsync(
+            Guid issuanceId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public DeliveryResponse Delivery { get; } = new()
         {
             Id = Guid.NewGuid(),
@@ -1319,7 +1332,6 @@ public class RequisitionIssuanceTests
 
         public Task<DeliveryResponse> DispatchAsync(
             Guid id,
-            Guid dispatchedByEmployeeId,
             CancellationToken cancellationToken = default)
         {
             DispatchCalled = true;
