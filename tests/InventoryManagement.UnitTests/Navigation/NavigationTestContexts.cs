@@ -1,9 +1,20 @@
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Navigation.Infrastructure.Persistence;
 using Organization.Domain.Entities;
 using Organization.Infrastructure.Persistence;
 
 namespace InventoryManagement.UnitTests.Navigation;
+
+internal sealed class TestAccessContextProvider(AccessContext? accessContext)
+    : IAccessContextProvider
+{
+    public Task<AccessContext?> GetAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(accessContext);
+    }
+}
 
 internal static class NavigationTestContexts
 {

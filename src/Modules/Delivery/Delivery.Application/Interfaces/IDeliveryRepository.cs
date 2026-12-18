@@ -29,6 +29,15 @@ public interface IDeliveryRepository
         Guid requisitionId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Lightweight delivery rows without items for dashboard aggregation.
+    /// When <paramref name="requisitionIds"/> is null, returns all deliveries;
+    /// otherwise returns only deliveries for the supplied requisitions.
+    /// </summary>
+    Task<IReadOnlyList<DeliveryEntity>> GetSummariesAsync(
+        IReadOnlyCollection<Guid>? requisitionIds,
+        CancellationToken cancellationToken = default);
+
     Task<bool> DeliveryNumberExistsAsync(
         string deliveryNumber,
         CancellationToken cancellationToken = default);

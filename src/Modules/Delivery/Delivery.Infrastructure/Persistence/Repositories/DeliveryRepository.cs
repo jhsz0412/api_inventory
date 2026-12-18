@@ -91,6 +91,26 @@ public sealed class DeliveryRepository : IDeliveryRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<DeliveryEntity>> GetSummariesAsync(
+        IReadOnlyCollection<Guid>? requisitionIds,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Deliveries.AsNoTracking();
+
+        if (requisitionIds is not null)
+        {
+            if (requisitionIds.Count == 0)
+                return [];
+
+            query = query.Where(
+                delivery => requisitionIds.Contains(delivery.RequisitionId));
+        }
+
+        return await query
+            .OrderByDescending(delivery => delivery.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<bool> DeliveryNumberExistsAsync(
         string deliveryNumber,
         CancellationToken cancellationToken = default)

@@ -7,6 +7,9 @@ public interface IFulfillmentService
     Task<IReadOnlyCollection<FulfillmentQueueItemResponse>> GetQueueAsync(
         CancellationToken cancellationToken = default);
 
+    Task<FulfillmentDashboardResponse> GetDashboardAsync(
+        CancellationToken cancellationToken = default);
+
     Task<FulfillmentDetailsResponse?> GetByIdAsync(
         Guid fulfillmentId,
         CancellationToken cancellationToken = default);

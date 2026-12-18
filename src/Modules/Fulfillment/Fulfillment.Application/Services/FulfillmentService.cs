@@ -25,6 +25,7 @@ public sealed class FulfillmentService : IFulfillmentService
     private readonly IFulfillmentOrganizationDirectory _organizationDirectory;
     private readonly IFulfillmentInventoryService _inventoryService;
     private readonly IFulfillmentIssuanceGateway _issuanceGateway;
+    private readonly IFulfillmentDeliveryLookup _deliveryLookup;
     private readonly IAccessContextProvider _accessContextProvider;
 
     public FulfillmentService(
@@ -35,6 +36,7 @@ public sealed class FulfillmentService : IFulfillmentService
         IFulfillmentOrganizationDirectory organizationDirectory,
         IFulfillmentInventoryService inventoryService,
         IFulfillmentIssuanceGateway issuanceGateway,
+        IFulfillmentDeliveryLookup deliveryLookup,
         IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
@@ -44,6 +46,7 @@ public sealed class FulfillmentService : IFulfillmentService
         _organizationDirectory = organizationDirectory;
         _inventoryService = inventoryService;
         _issuanceGateway = issuanceGateway;
+        _deliveryLookup = deliveryLookup;
         _accessContextProvider = accessContextProvider;
     }
 
@@ -185,6 +188,288 @@ public sealed class FulfillmentService : IFulfillmentService
             .OrderBy(row => row.FinalApprovedAtUtc)
             .ThenBy(row => row.RequisitionId)
             .ToArray();
+    }
+
+    public async Task<FulfillmentDashboardResponse> GetDashboardAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            throw new UnauthorizedAccessException(
+                "You do not have access to the fulfillment dashboard.");
+
+        // Global access receives global operational statistics only.
+        if (access.HasGlobalAccess)
+        {
+            return await BuildOperationsDashboardAsync(
+                "Global",
+                departmentId: null,
+                cancellationToken);
+        }
+
+        if (access.DepartmentId is not Guid departmentId)
+            throw new UnauthorizedAccessException(
+                "You do not have access to the fulfillment dashboard.");
+
+        var processingDepartmentId =
+            await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
+                cancellationToken);
+
+        // The designated processing department receives operational statistics.
+        if (processingDepartmentId.HasValue &&
+            processingDepartmentId.Value == departmentId)
+        {
+            return await BuildOperationsDashboardAsync(
+                "ProcessingDepartment",
+                departmentId,
+                cancellationToken);
+        }
+
+        // Every other department is a requesting department and receives only
+        // its own requisition and delivery progress.
+        return await BuildRequestingDashboardAsync(
+            departmentId,
+            cancellationToken);
+    }
+
+    private async Task<FulfillmentDashboardResponse>
+        BuildOperationsDashboardAsync(
+            string accessScope,
+            Guid? departmentId,
+            CancellationToken cancellationToken)
+    {
+        var requisitions = await _requisitionSource.GetApprovedRequisitionsAsync(
+            cancellationToken);
+        var records = await _repository.GetAllAsync(cancellationToken);
+        var deliveries = await _deliveryLookup.GetAllAsync(cancellationToken);
+
+        var recordsByRequisition = records
+            .GroupBy(record => record.RequisitionId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        var requisitionIds = requisitions
+            .Select(requisition => requisition.RequisitionId)
+            .Distinct()
+            .ToArray();
+
+        IReadOnlyDictionary<Guid, FulfillmentApprovalInfo> approvals =
+            requisitionIds.Length == 0
+                ? new Dictionary<Guid, FulfillmentApprovalInfo>()
+                : await _approvalLookup.GetApprovalsAsync(
+                    requisitionIds,
+                    cancellationToken);
+
+        var pendingAcceptance = 0;
+
+        foreach (var requisition in requisitions)
+        {
+            if (!approvals.TryGetValue(requisition.RequisitionId, out var approval))
+                continue;
+
+            if (!approval.IsCompleted || approval.IsRejected ||
+                !approval.CompletedAtUtc.HasValue)
+            {
+                continue;
+            }
+
+            if (requisition.Items.Count == 0)
+                continue;
+
+            if (recordsByRequisition.ContainsKey(requisition.RequisitionId))
+                continue;
+
+            pendingAcceptance++;
+        }
+
+        var activeRecords = records
+            .Where(record => record.Status is not (
+                FulfillmentStatus.Completed or FulfillmentStatus.Cancelled))
+            .ToArray();
+
+        var inProgress = activeRecords.Length;
+        var onHold = activeRecords.Count(
+            record => record.Status == FulfillmentStatus.OnHold);
+        var completedRequisitions = records.Count(
+            record => record.Status == FulfillmentStatus.Completed);
+
+        var preparingDeliveries = deliveries.Count(
+            delivery => string.Equals(
+                delivery.Status, "Preparing", StringComparison.OrdinalIgnoreCase));
+        var readyDeliveries = deliveries.Count(
+            delivery => string.Equals(
+                delivery.Status,
+                "ReadyForDispatch",
+                StringComparison.OrdinalIgnoreCase));
+        var dispatchedDeliveries = deliveries.Count(
+            delivery => string.Equals(
+                delivery.Status,
+                "Dispatched",
+                StringComparison.OrdinalIgnoreCase));
+
+        return new FulfillmentDashboardResponse(
+            accessScope,
+            departmentId,
+            new FulfillmentDashboardSummaryResponse(
+                OpenRequisitions: pendingAcceptance + inProgress,
+                CompletedRequisitions: completedRequisitions,
+                OpenDeliveries: preparingDeliveries + readyDeliveries,
+                DispatchedDeliveries: dispatchedDeliveries),
+            Requisitions: [],
+            Deliveries: [],
+            Operations: new FulfillmentDashboardOperationsResponse(
+                PendingAcceptance: pendingAcceptance,
+                InProgress: inProgress,
+                OnHold: onHold,
+                PreparingDeliveries: preparingDeliveries,
+                ReadyForDispatchDeliveries: readyDeliveries,
+                DispatchedDeliveries: dispatchedDeliveries));
+    }
+
+    private async Task<FulfillmentDashboardResponse>
+        BuildRequestingDashboardAsync(
+            Guid departmentId,
+            CancellationToken cancellationToken)
+    {
+        var requisitions = (await _requisitionSource.GetApprovedRequisitionsAsync(
+                cancellationToken))
+            .Where(requisition => requisition.DepartmentId == departmentId)
+            .ToArray();
+
+        var records = (await _repository.GetAllAsync(cancellationToken))
+            .Where(record => record.RequestingDepartmentId == departmentId)
+            .ToArray();
+
+        var recordsByRequisition = records
+            .GroupBy(record => record.RequisitionId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        var requisitionIds = requisitions
+            .Select(requisition => requisition.RequisitionId)
+            .Distinct()
+            .ToArray();
+
+        IReadOnlyDictionary<Guid, FulfillmentApprovalInfo> approvals =
+            requisitionIds.Length == 0
+                ? new Dictionary<Guid, FulfillmentApprovalInfo>()
+                : await _approvalLookup.GetApprovalsAsync(
+                    requisitionIds,
+                    cancellationToken);
+
+        var eligibleRequisitions = requisitions
+            .Where(requisition =>
+                approvals.TryGetValue(requisition.RequisitionId, out var approval) &&
+                approval.IsCompleted &&
+                !approval.IsRejected &&
+                approval.CompletedAtUtc.HasValue)
+            .GroupBy(requisition => requisition.RequisitionId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        var scopedRequisitionIds = eligibleRequisitions.Keys
+            .Concat(recordsByRequisition.Keys)
+            .Distinct()
+            .ToArray();
+
+        IReadOnlyCollection<FulfillmentDeliveryProgress> deliveries =
+            scopedRequisitionIds.Length == 0
+                ? []
+                : await _deliveryLookup.GetByRequisitionIdsAsync(
+                    scopedRequisitionIds,
+                    cancellationToken);
+
+        var progress = new List<FulfillmentDashboardRequisitionProgressResponse>();
+
+        foreach (var requisitionId in scopedRequisitionIds)
+        {
+            eligibleRequisitions.TryGetValue(requisitionId, out var requisition);
+            recordsByRequisition.TryGetValue(requisitionId, out var record);
+
+            FulfillmentApprovalInfo? approval = null;
+
+            if (requisition is not null)
+                approvals.TryGetValue(requisitionId, out approval);
+
+            var approvedQuantity = record is not null
+                ? record.Items.Sum(item => item.ApprovedQuantity)
+                : requisition?.Items.Sum(item => item.QuantityRequested) ?? 0m;
+            var issuedQuantity = record is not null
+                ? record.Items.Sum(item => item.IssuedQuantity)
+                : requisition?.Items.Sum(item => item.FulfilledQuantity) ?? 0m;
+            var receivedQuantity = record?.Items.Sum(item => item.ReceivedQuantity) ?? 0m;
+
+            progress.Add(new FulfillmentDashboardRequisitionProgressResponse(
+                requisitionId,
+                record?.RequisitionNumber
+                    ?? requisition?.RequisitionNumber
+                    ?? string.Empty,
+                record?.Status.ToString() ?? "Pending",
+                record?.FinalApprovedAtUtc ?? approval?.CompletedAtUtc,
+                record?.Items.Count ?? requisition?.Items.Count ?? 0,
+                approvedQuantity,
+                issuedQuantity,
+                receivedQuantity));
+        }
+
+        var requisitionProgress = progress
+            .OrderByDescending(row => row.FinalApprovedAtUtc)
+            .ThenBy(row => row.RequisitionNumber, StringComparer.Ordinal)
+            .ToArray();
+
+        var scopedRequisitionIdSet = scopedRequisitionIds.ToHashSet();
+
+        var deliveryProgress = deliveries
+            .Where(delivery => scopedRequisitionIdSet.Contains(delivery.RequisitionId))
+            .OrderByDescending(delivery => delivery.CreatedAtUtc)
+            .ThenBy(delivery => delivery.DeliveryNumber, StringComparer.Ordinal)
+            .Select(delivery => new FulfillmentDashboardDeliveryProgressResponse(
+                delivery.DeliveryId,
+                delivery.RequisitionId,
+                delivery.DeliveryNumber,
+                delivery.Status,
+                delivery.CreatedAtUtc,
+                delivery.ReadyForDispatchAtUtc,
+                delivery.DispatchedAtUtc))
+            .ToArray();
+
+        var openRequisitions = requisitionProgress.Count(row =>
+            !string.Equals(
+                row.FulfillmentStatus,
+                nameof(FulfillmentStatus.Completed),
+                StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(
+                row.FulfillmentStatus,
+                nameof(FulfillmentStatus.Cancelled),
+                StringComparison.OrdinalIgnoreCase));
+
+        var completedRequisitions = requisitionProgress.Count(row =>
+            string.Equals(
+                row.FulfillmentStatus,
+                nameof(FulfillmentStatus.Completed),
+                StringComparison.OrdinalIgnoreCase));
+
+        var preparingDeliveries = deliveryProgress.Count(delivery =>
+            string.Equals(
+                delivery.Status, "Preparing", StringComparison.OrdinalIgnoreCase));
+        var readyDeliveries = deliveryProgress.Count(delivery =>
+            string.Equals(
+                delivery.Status,
+                "ReadyForDispatch",
+                StringComparison.OrdinalIgnoreCase));
+        var dispatchedDeliveries = deliveryProgress.Count(delivery =>
+            string.Equals(
+                delivery.Status, "Dispatched", StringComparison.OrdinalIgnoreCase));
+
+        return new FulfillmentDashboardResponse(
+            "RequestingDepartment",
+            departmentId,
+            new FulfillmentDashboardSummaryResponse(
+                OpenRequisitions: openRequisitions,
+                CompletedRequisitions: completedRequisitions,
+                OpenDeliveries: preparingDeliveries + readyDeliveries,
+                DispatchedDeliveries: dispatchedDeliveries),
+            Requisitions: requisitionProgress,
+            Deliveries: deliveryProgress,
+            Operations: null);
     }
 
     public async Task<FulfillmentDetailsResponse?> GetByIdAsync(

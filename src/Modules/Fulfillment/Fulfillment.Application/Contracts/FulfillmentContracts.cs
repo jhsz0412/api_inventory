@@ -201,3 +201,28 @@ public sealed record FulfillmentIssuanceHistoryItem(
     string? Remarks,
     Guid? IssuedByEmployeeId,
     IReadOnlyCollection<FulfillmentIssuanceResultLine> Lines);
+
+/// <summary>
+/// Trusted, read-only delivery progress needed by the fulfillment dashboard.
+/// Implemented in the API host over Delivery data so Fulfillment never touches
+/// another module's DbContext.
+/// </summary>
+public interface IFulfillmentDeliveryLookup
+{
+    Task<IReadOnlyCollection<FulfillmentDeliveryProgress>> GetAllAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<FulfillmentDeliveryProgress>>
+        GetByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default);
+}
+
+public sealed record FulfillmentDeliveryProgress(
+    Guid DeliveryId,
+    Guid RequisitionId,
+    string DeliveryNumber,
+    string Status,
+    DateTime CreatedAtUtc,
+    DateTime? ReadyForDispatchAtUtc,
+    DateTime? DispatchedAtUtc);

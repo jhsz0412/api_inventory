@@ -13,12 +13,12 @@ internal sealed class FakeDeliveryIssuanceLookup
     }
 }
 
-internal sealed class FakeDeliveryProcessingDepartmentDirectory
+internal sealed class FakeDeliveryProcessingDepartmentDirectory(Guid? departmentId)
     : IProcessingDepartmentDirectory
 {
     public Task<Guid?> GetProcessingDepartmentIdAsync(
         CancellationToken cancellationToken = default)
     {
-        return Task.FromResult<Guid?>(null);
+        return Task.FromResult(departmentId);
     }
 }

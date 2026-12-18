@@ -228,6 +228,18 @@ public static class NavigationSeeder
             "/fulfillment", "list-checks", "Fulfillment", 1);
 
         EnsureMenu(
+            "FulfillmentProcessing", "Fulfillment Processing",
+            "/fulfillment/processing", "package-check", "Fulfillment", 2);
+
+        EnsureMenu(
+            "DeliveryDispatch", "Delivery Dispatch",
+            "/fulfillment/dispatch", "truck", "Fulfillment", 3);
+
+        EnsureMenu(
+            "ReceivingExceptions", "Receiving & Exceptions",
+            "/fulfillment/receiving", "package-open", "Fulfillment", 4);
+
+        EnsureMenu(
             "Approvals", "Approvals",
             null, "lucide-users-round-collaboration", null, 50);
 

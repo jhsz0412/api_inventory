@@ -366,6 +366,9 @@ public class DeliveryDispatchTransactionTests
 
     private sealed class DispatchTestApp : IAsyncDisposable
     {
+        private static readonly Guid ProcessingDepartmentId =
+            Guid.Parse("00000000-0000-0000-0000-0000000000A1");
+
         private readonly string _connectionString;
         private readonly Guid _inventoryItemId;
         private readonly Guid _locationId;
@@ -503,10 +506,11 @@ public class DeliveryDispatchTransactionTests
                 new FakeAccessContextProvider(
                     Guid.NewGuid(),
                     Guid.NewGuid(),
-                    Guid.NewGuid(),
+                    ProcessingDepartmentId,
                     []),
                 new FakeDeliveryIssuanceLookup(),
-                new FakeDeliveryProcessingDepartmentDirectory());
+                new FakeDeliveryProcessingDepartmentDirectory(
+                    ProcessingDepartmentId));
 
             return new DispatchTestApp(
                 connectionString,
@@ -549,10 +553,11 @@ public class DeliveryDispatchTransactionTests
                 new FakeAccessContextProvider(
                     Guid.NewGuid(),
                     Guid.NewGuid(),
-                    null,
+                    ProcessingDepartmentId,
                     []),
                 new FakeDeliveryIssuanceLookup(),
-                new FakeDeliveryProcessingDepartmentDirectory());
+                new FakeDeliveryProcessingDepartmentDirectory(
+                    ProcessingDepartmentId));
 
             return new Dispatcher(service, deliveryDb, inventoryDb);
         }
@@ -746,6 +751,11 @@ public class DeliveryDispatchTransactionTests
             CancellationToken cancellationToken = default) =>
             _inner.GetByRequisitionIdAsync(requisitionId, cancellationToken);
 
+        public Task<IReadOnlyList<DeliveryEntity>> GetSummariesAsync(
+            IReadOnlyCollection<Guid>? requisitionIds,
+            CancellationToken cancellationToken = default) =>
+            _inner.GetSummariesAsync(requisitionIds, cancellationToken);
+
         public Task<bool> DeliveryNumberExistsAsync(
             string deliveryNumber,
             CancellationToken cancellationToken = default) =>
@@ -815,12 +825,12 @@ public class DeliveryDispatchTransactionTests
         public Task<AccessContext?> GetAsync(
             CancellationToken cancellationToken = default)
         {
-            // Use a fixed department ID for test compatibility with the
-            // new department checks.
-            var effectiveDepartmentId = departmentId ?? Guid.Parse(
-                "00000000-0000-0000-0000-000000000001");
-            return Task.FromResult(
-                new AccessContext(userId, employeeId, effectiveDepartmentId, permissions));
+            return Task.FromResult<AccessContext?>(
+                new AccessContext(
+                    userId,
+                    employeeId,
+                    departmentId,
+                    permissions));
         }
     }
 }

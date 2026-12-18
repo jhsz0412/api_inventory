@@ -31,7 +31,7 @@ public class MenuLifecycleTests
         var assignmentService = new GroupMenuAssignmentService(
             organization, navigation);
         var visibilityService = new GroupMenuVisibilityService(
-            organization, navigation);
+            organization, navigation, new TestAccessContextProvider(null));
         var menuService = new MenuItemService(
             new MenuItemRepository(navigation));
 

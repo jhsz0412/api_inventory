@@ -356,6 +356,10 @@ builder.Services.AddScoped<
     FulfillmentIssuanceGateway>();
 
 builder.Services.AddScoped<
+    IFulfillmentDeliveryLookup,
+    FulfillmentDeliveryLookup>();
+
+builder.Services.AddScoped<
     Delivery.Application.Contracts.IDeliveryIssuanceLookup,
     DeliveryIssuanceLookup>();
 

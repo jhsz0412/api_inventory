@@ -462,6 +462,209 @@ public class FulfillmentServiceTests
     }
 
     [Fact]
+    public async Task Queue_GlobalAccess_IsAllowed()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+
+        var service = app.CreateService(app.GlobalAccessContext);
+
+        var queue = await service.GetQueueAsync();
+
+        var row = Assert.Single(queue);
+        Assert.Equal(requisition.RequisitionId, row.RequisitionId);
+    }
+
+    [Fact]
+    public async Task Dashboard_ProcessingDepartment_ReturnsOperationalStatisticsOnly()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var first = app.AddRequisition(
+            "CS-26-12-001",
+            app.RequestingDepartmentId,
+            app.RequesterId,
+            approvedAtUtc: new DateTime(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc));
+        var second = app.AddRequisition(
+            "CS-26-12-002",
+            app.SecondDepartmentId,
+            app.SecondRequesterId,
+            approvedAtUtc: new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc));
+        app.AddRequisition(
+            "CS-26-12-003",
+            app.RequestingDepartmentId,
+            app.RequesterId,
+            approvedAtUtc: null,
+            approvalCompleted: false);
+
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        await processingService.AcceptAsync(
+            first.RequisitionId,
+            app.ProcessingEmployeeId);
+
+        app.AddDelivery(
+            first.RequisitionId,
+            "DEL-001",
+            "Preparing",
+            new DateTime(2026, 12, 11, 8, 0, 0, DateTimeKind.Utc));
+        app.AddDelivery(
+            second.RequisitionId,
+            "DEL-002",
+            "ReadyForDispatch",
+            new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc));
+        app.AddDelivery(
+            second.RequisitionId,
+            "DEL-003",
+            "Dispatched",
+            new DateTime(2026, 12, 11, 10, 0, 0, DateTimeKind.Utc),
+            dispatchedAtUtc: new DateTime(2026, 12, 11, 11, 0, 0, DateTimeKind.Utc));
+
+        var dashboard = await processingService.GetDashboardAsync();
+
+        Assert.Equal("ProcessingDepartment", dashboard.AccessScope);
+        Assert.Equal(app.ProcessingDepartmentId, dashboard.DepartmentId);
+        Assert.Empty(dashboard.Requisitions);
+        Assert.Empty(dashboard.Deliveries);
+
+        var operations = Assert.IsType<FulfillmentDashboardOperationsResponse>(
+            dashboard.Operations);
+        Assert.Equal(1, operations.PendingAcceptance);
+        Assert.Equal(1, operations.InProgress);
+        Assert.Equal(0, operations.OnHold);
+        Assert.Equal(1, operations.PreparingDeliveries);
+        Assert.Equal(1, operations.ReadyForDispatchDeliveries);
+        Assert.Equal(1, operations.DispatchedDeliveries);
+
+        Assert.Equal(2, dashboard.Summary.OpenRequisitions);
+        Assert.Equal(0, dashboard.Summary.CompletedRequisitions);
+        Assert.Equal(2, dashboard.Summary.OpenDeliveries);
+        Assert.Equal(1, dashboard.Summary.DispatchedDeliveries);
+    }
+
+    [Fact]
+    public async Task Dashboard_GlobalAccess_ReturnsGlobalOperationalStatistics()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var first = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        app.AddRequisition(
+            "CS-26-12-002", app.SecondDepartmentId, app.SecondRequesterId);
+
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        await processingService.AcceptAsync(
+            first.RequisitionId,
+            app.ProcessingEmployeeId);
+
+        var globalService = app.CreateService(app.GlobalAccessContext);
+        var dashboard = await globalService.GetDashboardAsync();
+
+        Assert.Equal("Global", dashboard.AccessScope);
+        Assert.Null(dashboard.DepartmentId);
+        Assert.Empty(dashboard.Requisitions);
+        Assert.Empty(dashboard.Deliveries);
+
+        var operations = Assert.IsType<FulfillmentDashboardOperationsResponse>(
+            dashboard.Operations);
+        Assert.Equal(1, operations.PendingAcceptance);
+        Assert.Equal(1, operations.InProgress);
+        Assert.Equal(2, dashboard.Summary.OpenRequisitions);
+    }
+
+    [Fact]
+    public async Task Dashboard_RequestingDepartment_ReturnsOnlyOwnProgressAndHidesOperations()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var ownAccepted = app.AddRequisition(
+            "CS-26-12-001",
+            app.RequestingDepartmentId,
+            app.RequesterId,
+            approvedAtUtc: new DateTime(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc));
+        var ownPending = app.AddRequisition(
+            "CS-26-12-002",
+            app.RequestingDepartmentId,
+            app.RequesterId,
+            approvedAtUtc: new DateTime(2026, 12, 11, 8, 0, 0, DateTimeKind.Utc));
+        var otherDepartment = app.AddRequisition(
+            "CS-26-12-003",
+            app.SecondDepartmentId,
+            app.SecondRequesterId,
+            approvedAtUtc: new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc));
+
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        await processingService.AcceptAsync(
+            ownAccepted.RequisitionId,
+            app.ProcessingEmployeeId);
+        await processingService.AcceptAsync(
+            otherDepartment.RequisitionId,
+            app.ProcessingEmployeeId);
+
+        app.AddDelivery(
+            ownAccepted.RequisitionId,
+            "DEL-OWN-001",
+            "Preparing",
+            new DateTime(2026, 12, 12, 8, 0, 0, DateTimeKind.Utc));
+        app.AddDelivery(
+            ownAccepted.RequisitionId,
+            "DEL-OWN-002",
+            "Dispatched",
+            new DateTime(2026, 12, 12, 9, 0, 0, DateTimeKind.Utc),
+            dispatchedAtUtc: new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc));
+        app.AddDelivery(
+            otherDepartment.RequisitionId,
+            "DEL-OTHER-001",
+            "Preparing",
+            new DateTime(2026, 12, 12, 11, 0, 0, DateTimeKind.Utc));
+
+        var requestingService = app.CreateService(app.RequestingAccessContext);
+        var dashboard = await requestingService.GetDashboardAsync();
+
+        Assert.Equal("RequestingDepartment", dashboard.AccessScope);
+        Assert.Equal(app.RequestingDepartmentId, dashboard.DepartmentId);
+        Assert.Null(dashboard.Operations);
+
+        Assert.Equal(2, dashboard.Requisitions.Count);
+        Assert.DoesNotContain(
+            dashboard.Requisitions,
+            row => row.RequisitionId == otherDepartment.RequisitionId);
+        Assert.Contains(
+            dashboard.Requisitions,
+            row => row.RequisitionId == ownAccepted.RequisitionId &&
+                   row.FulfillmentStatus == "Accepted");
+        Assert.Contains(
+            dashboard.Requisitions,
+            row => row.RequisitionId == ownPending.RequisitionId &&
+                   row.FulfillmentStatus == "Pending");
+
+        Assert.Equal(2, dashboard.Deliveries.Count);
+        Assert.All(
+            dashboard.Deliveries,
+            row => Assert.Equal(ownAccepted.RequisitionId, row.RequisitionId));
+        Assert.DoesNotContain(
+            dashboard.Deliveries,
+            row => row.DeliveryNumber == "DEL-OTHER-001");
+
+        Assert.Equal(2, dashboard.Summary.OpenRequisitions);
+        Assert.Equal(0, dashboard.Summary.CompletedRequisitions);
+        Assert.Equal(1, dashboard.Summary.OpenDeliveries);
+        Assert.Equal(1, dashboard.Summary.DispatchedDeliveries);
+    }
+
+    [Fact]
+    public async Task Dashboard_MissingDepartment_IsDenied()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var service = app.CreateService(
+            new AccessContext(
+                Guid.NewGuid(),
+                app.RequesterId,
+                null,
+                []));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => service.GetDashboardAsync());
+    }
+
+    [Fact]
     public async Task Hold_BlocksPreparation_AndResumeRestoresStatus()
     {
         await using var app = await FulfillmentTestApp.CreateAsync();
@@ -511,6 +714,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         FakeFulfillmentOrganization organization,
         FakeFulfillmentInventory inventory,
         FakeFulfillmentIssuanceGateway gateway,
+        FakeFulfillmentDeliveryLookup deliveryLookup,
         FakeFulfillmentProcessingDepartment processingDepartment,
         Guid requestingDepartmentId,
         Guid secondDepartmentId,
@@ -529,6 +733,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         Organization = organization;
         Inventory = inventory;
         IssuanceGateway = gateway;
+        DeliveryLookup = deliveryLookup;
         ProcessingDepartment = processingDepartment;
         RequestingDepartmentId = requestingDepartmentId;
         SecondDepartmentId = secondDepartmentId;
@@ -546,6 +751,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
     public FakeFulfillmentOrganization Organization { get; }
     public FakeFulfillmentInventory Inventory { get; }
     public FakeFulfillmentIssuanceGateway IssuanceGateway { get; }
+    public FakeFulfillmentDeliveryLookup DeliveryLookup { get; }
     public FakeFulfillmentProcessingDepartment ProcessingDepartment { get; }
 
     public Guid RequestingDepartmentId { get; }
@@ -613,6 +819,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             organization,
             inventory,
             new FakeFulfillmentIssuanceGateway(),
+            new FakeFulfillmentDeliveryLookup(),
             new FakeFulfillmentProcessingDepartment(processingDepartmentId),
             requestingDepartmentId,
             secondDepartmentId,
@@ -677,6 +884,28 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         return requisition;
     }
 
+    public Guid AddDelivery(
+        Guid requisitionId,
+        string deliveryNumber,
+        string status,
+        DateTime createdAtUtc,
+        DateTime? readyForDispatchAtUtc = null,
+        DateTime? dispatchedAtUtc = null)
+    {
+        var deliveryId = Guid.NewGuid();
+
+        DeliveryLookup.Deliveries[deliveryId] = new FulfillmentDeliveryProgress(
+            deliveryId,
+            requisitionId,
+            deliveryNumber,
+            status,
+            createdAtUtc,
+            readyForDispatchAtUtc,
+            dispatchedAtUtc);
+
+        return deliveryId;
+    }
+
     public FulfillmentService CreateService(AccessContext accessContext)
     {
         return new FulfillmentService(
@@ -687,6 +916,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             Organization,
             Inventory,
             IssuanceGateway,
+            DeliveryLookup,
             new SingleAccessContextProvider(accessContext));
     }
 
@@ -959,6 +1189,29 @@ internal sealed class FakeFulfillmentInventory : IFulfillmentInventoryService
             inventoryItemId,
             balances.Sum(balance => balance.QuantityOnHand),
             balances));
+    }
+}
+
+internal sealed class FakeFulfillmentDeliveryLookup : IFulfillmentDeliveryLookup
+{
+    public Dictionary<Guid, FulfillmentDeliveryProgress> Deliveries { get; } = [];
+
+    public Task<IReadOnlyCollection<FulfillmentDeliveryProgress>> GetAllAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyCollection<FulfillmentDeliveryProgress>>(
+            Deliveries.Values.ToArray());
+    }
+
+    public Task<IReadOnlyCollection<FulfillmentDeliveryProgress>>
+        GetByRequisitionIdsAsync(
+            IReadOnlyCollection<Guid> requisitionIds,
+            CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyCollection<FulfillmentDeliveryProgress>>(
+            Deliveries.Values
+                .Where(delivery => requisitionIds.Contains(delivery.RequisitionId))
+                .ToArray());
     }
 }
 

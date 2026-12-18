@@ -204,3 +204,44 @@ public sealed record FulfillmentLocationAvailabilityResponse(
     Guid WarehouseId,
     Guid StorageLocationId,
     decimal QuantityOnHand);
+
+public sealed record FulfillmentDashboardResponse(
+    string AccessScope,
+    Guid? DepartmentId,
+    FulfillmentDashboardSummaryResponse Summary,
+    IReadOnlyCollection<FulfillmentDashboardRequisitionProgressResponse> Requisitions,
+    IReadOnlyCollection<FulfillmentDashboardDeliveryProgressResponse> Deliveries,
+    FulfillmentDashboardOperationsResponse? Operations);
+
+public sealed record FulfillmentDashboardSummaryResponse(
+    int OpenRequisitions,
+    int CompletedRequisitions,
+    int OpenDeliveries,
+    int DispatchedDeliveries);
+
+public sealed record FulfillmentDashboardRequisitionProgressResponse(
+    Guid RequisitionId,
+    string RequisitionNumber,
+    string FulfillmentStatus,
+    DateTime? FinalApprovedAtUtc,
+    int ItemCount,
+    decimal ApprovedQuantity,
+    decimal IssuedQuantity,
+    decimal ReceivedQuantity);
+
+public sealed record FulfillmentDashboardDeliveryProgressResponse(
+    Guid DeliveryId,
+    Guid RequisitionId,
+    string DeliveryNumber,
+    string Status,
+    DateTime CreatedAtUtc,
+    DateTime? ReadyForDispatchAtUtc,
+    DateTime? DispatchedAtUtc);
+
+public sealed record FulfillmentDashboardOperationsResponse(
+    int PendingAcceptance,
+    int InProgress,
+    int OnHold,
+    int PreparingDeliveries,
+    int ReadyForDispatchDeliveries,
+    int DispatchedDeliveries);

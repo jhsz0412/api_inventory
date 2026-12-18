@@ -25,6 +25,9 @@ namespace InventoryManagement.UnitTests.Delivery;
 
 public class DeliveryDispatchTests
 {
+    private static readonly Guid DefaultProcessingDepartmentId =
+        Guid.Parse("00000000-0000-0000-0000-0000000000A1");
+
     [Fact]
     public async Task DispatchAsync_ReadyDeliveryWithStock_DeductsStockAndMarksDispatched()
     {
@@ -250,7 +253,8 @@ public class DeliveryDispatchTests
             bool markReadyForDispatch = true,
             AccessContext? accessContext = null,
             IRequisitionDeliveryLookup? requisitionLookup = null,
-            FakeDeliveryIssuanceLookup? issuanceLookup = null)
+            FakeDeliveryIssuanceLookup? issuanceLookup = null,
+            Guid? processingDepartmentId = null)
         {
             var deliveryOptions =
                 new DbContextOptionsBuilder<DeliveryDbContext>()
@@ -322,6 +326,9 @@ public class DeliveryDispatchTests
             await repository.AddAsync(delivery);
             await repository.SaveChangesAsync();
 
+            var effectiveProcessingDepartmentId =
+                processingDepartmentId ?? DefaultProcessingDepartmentId;
+
             var service = new DeliveryService(
                 repository,
                 inventoryService,
@@ -331,11 +338,12 @@ public class DeliveryDispatchTests
                     ? new FakeAccessContextProvider(
                         Guid.NewGuid(),
                         Guid.NewGuid(),
-                        null,
+                        effectiveProcessingDepartmentId,
                         [])
                     : new FixedAccessContextProvider(accessContext),
                 issuanceLookup ?? new FakeDeliveryIssuanceLookup(),
-                new FakeDeliveryProcessingDepartmentDirectory(null));
+                new FakeDeliveryProcessingDepartmentDirectory(
+                    effectiveProcessingDepartmentId));
 
             return new DeliveryDispatchTestApp(
                 deliveryDb,
@@ -406,7 +414,7 @@ public class DeliveryDispatchTests
         await using var app = await DeliveryDispatchTestApp.CreateAsync(
             quantityPrepared: 2m,
             stockQuantity: 5m,
-            accessContext: CreateAccessContext(departmentId),
+            accessContext: CreateAccessContext(DefaultProcessingDepartmentId),
             requisitionLookup: requisitionLookup,
             issuanceLookup: issuanceLookup);
 
@@ -455,7 +463,7 @@ public class DeliveryDispatchTests
         await using var app = await DeliveryDispatchTestApp.CreateAsync(
             quantityPrepared: 2m,
             stockQuantity: 5m,
-            accessContext: CreateAccessContext(departmentId),
+            accessContext: CreateAccessContext(DefaultProcessingDepartmentId),
             requisitionLookup: requisitionLookup);
 
         requisitionLookup.ItemQuantityRequested = 2m;
@@ -637,6 +645,132 @@ public class DeliveryDispatchTests
         Assert.Equal(StatusCodes.Status403Forbidden, objectResult.StatusCode);
     }
 
+    [Fact]
+    public async Task ProcessingDepartment_CanReadAndCreateDeliveries()
+    {
+        var requisitionId = Guid.NewGuid();
+        var requestingDepartmentId = Guid.NewGuid();
+        var requisitionLookup = new FixedRequisitionLookup(
+            requisitionId,
+            "Approved",
+            requestingDepartmentId);
+
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            requisitionLookup: requisitionLookup);
+
+        requisitionLookup.ItemQuantityRequested = 2m;
+        requisitionLookup.InventoryItemId = app.InventoryItemId;
+
+        var created = await app.Service.CreateAsync(
+            new CreateDeliveryRequest
+            {
+                RequisitionId = requisitionId,
+                PreparedByEmployeeId = Guid.NewGuid(),
+                Items = [
+                    new CreateDeliveryItemRequest
+                    {
+                        InventoryItemId = app.InventoryItemId,
+                        StorageLocationId = app.Location.Id,
+                        QuantityPrepared = 2m
+                    }
+                ]
+            });
+
+        Assert.Equal(requisitionId, created.RequisitionId);
+
+        var byId = await app.Service.GetByIdAsync(app.Delivery.Id);
+        Assert.NotNull(byId);
+        Assert.Equal(app.Delivery.Id, byId.Id);
+
+        var all = await app.Service.GetAllAsync();
+        Assert.Equal(2, all.Count);
+        Assert.Contains(all, delivery => delivery.Id == app.Delivery.Id);
+    }
+
+    [Fact]
+    public async Task RequestingDepartment_CannotReadOrCreateDeliveries()
+    {
+        var requestingDepartmentId = Guid.NewGuid();
+        var requisitionId = Guid.NewGuid();
+        var requisitionLookup = new FixedRequisitionLookup(
+            requisitionId,
+            "Approved",
+            requestingDepartmentId);
+
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            accessContext: CreateAccessContext(requestingDepartmentId),
+            requisitionLookup: requisitionLookup);
+
+        Assert.Null(await app.Service.GetByIdAsync(app.Delivery.Id));
+        Assert.Empty(await app.Service.GetAllAsync());
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.CreateAsync(
+                new CreateDeliveryRequest
+                {
+                    RequisitionId = requisitionId,
+                    PreparedByEmployeeId = Guid.NewGuid(),
+                    Items = [
+                        new CreateDeliveryItemRequest
+                        {
+                            InventoryItemId = app.InventoryItemId,
+                            StorageLocationId = app.Location.Id,
+                            QuantityPrepared = 1m
+                        }
+                    ]
+                }));
+    }
+
+    [Fact]
+    public async Task RequestingDepartment_CannotMarkReadyDispatchOrCancel()
+    {
+        var requestingDepartmentId = Guid.NewGuid();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            accessContext: CreateAccessContext(requestingDepartmentId));
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.MarkReadyForDispatchAsync(app.Delivery.Id));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.DispatchAsync(
+                app.Delivery.Id,
+                app.DispatchedByEmployeeId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => app.Service.CancelAsync(app.Delivery.Id, "test"));
+
+        Assert.Equal(
+            DeliveryStatus.Preparing,
+            await app.GetDeliveryStatusAsync());
+    }
+
+    [Fact]
+    public async Task GlobalAccess_CanReadDeliveries()
+    {
+        var otherDepartmentId = Guid.NewGuid();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 3m,
+            stockQuantity: 5m,
+            accessContext: new AccessContext(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                otherDepartmentId,
+                [AccessPermissions.DataGlobalRead]));
+
+        var byId = await app.Service.GetByIdAsync(app.Delivery.Id);
+        Assert.NotNull(byId);
+        Assert.Equal(app.Delivery.Id, byId.Id);
+
+        var all = await app.Service.GetAllAsync();
+        var delivery = Assert.Single(all);
+        Assert.Equal(app.Delivery.Id, delivery.Id);
+    }
+
     private static AccessContext CreateAccessContext(Guid? departmentId)
     {
         return new AccessContext(
@@ -799,13 +933,12 @@ public class DeliveryDispatchTests
         public Task<AccessContext?> GetAsync(
             CancellationToken cancellationToken = default)
         {
-            // Use a fixed department ID for test compatibility with the
-            // new department checks. The test's ThrowingRequisitionLookup
-            // returns a dummy requisition with this department ID.
-            var effectiveDepartmentId = departmentId ?? Guid.Parse(
-                "00000000-0000-0000-0000-000000000001");
-            return Task.FromResult(
-                new AccessContext(userId, employeeId, effectiveDepartmentId, permissions));
+            return Task.FromResult<AccessContext?>(
+                new AccessContext(
+                    userId,
+                    employeeId,
+                    departmentId,
+                    permissions));
         }
     }
 }

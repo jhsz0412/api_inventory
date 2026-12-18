@@ -12,6 +12,25 @@ namespace Fulfillment.Presentation.Controllers;
 public sealed class FulfillmentController(
     IFulfillmentService fulfillmentService) : ControllerBase
 {
+    [HttpGet("dashboard")]
+    [Authorize(Policy = "permission:fulfillment.read")]
+    [ProducesResponseType(typeof(FulfillmentDashboardResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<FulfillmentDashboardResponse>> GetDashboard(
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await fulfillmentService.GetDashboardAsync(cancellationToken));
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
+
     [HttpGet("queue")]
     [Authorize(Policy = "permission:fulfillment.read")]
     [ProducesResponseType(

@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Navigation.Application.DTOs;
 using Navigation.Application.Interfaces;
@@ -10,9 +11,20 @@ namespace InventoryManagement.Api.Integrations;
 
 public sealed class GroupMenuVisibilityService(
     OrganizationDbContext organizationDbContext,
-    NavigationDbContext navigationDbContext)
+    NavigationDbContext navigationDbContext,
+    IAccessContextProvider accessContextProvider)
     : IGroupMenuVisibilityService
 {
+    private static readonly HashSet<string> OperationalDeliveryMenuNames =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Fulfillment",
+            "FulfillmentQueue",
+            "FulfillmentProcessing",
+            "DeliveryDispatch",
+            "ReceivingExceptions"
+        };
+
     public async Task<IReadOnlyList<MenuItemResponse>> GetVisibleMenuItemsAsync(
         Guid employeeId,
         CancellationToken cancellationToken = default)
@@ -110,8 +122,13 @@ public sealed class GroupMenuVisibilityService(
             }
         }
 
+        var canSeeOperationalDeliveryMenus =
+            await CanSeeOperationalDeliveryMenusAsync(cancellationToken);
+
         return allMenus
             .Where(menu => visibleMenuIds.Contains(menu.Id))
+            .Where(menu => canSeeOperationalDeliveryMenus ||
+                !IsOperationalDeliveryMenu(menu))
             .OrderBy(menu => menu.SortOrder)
             .ThenBy(menu => menu.Name)
             .Select(menu => new MenuItemResponse(
@@ -126,5 +143,49 @@ public sealed class GroupMenuVisibilityService(
                 CreatedAtUtc: menu.CreatedAtUtc,
                 UpdatedAtUtc: menu.UpdatedAtUtc))
             .ToList();
+    }
+
+    private async Task<bool> CanSeeOperationalDeliveryMenusAsync(
+        CancellationToken cancellationToken)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return false;
+
+        // Global access (data.global.read, held by the System Administrator)
+        // sees the complete navigation.
+        if (access.HasGlobalAccess)
+            return true;
+
+        if (access.DepartmentId is not Guid departmentId)
+            return false;
+
+        // Only employees of the designated active processing department see the
+        // operational Delivery menus. Requesting departments never receive them,
+        // even when a group was assigned the menu item.
+        return await organizationDbContext.Departments
+            .AsNoTracking()
+            .AnyAsync(
+                department =>
+                    department.Id == departmentId &&
+                    department.IsActive &&
+                    department.IsProcessingDepartment,
+                cancellationToken);
+    }
+
+    private static bool IsOperationalDeliveryMenu(MenuItem menu)
+    {
+        if (OperationalDeliveryMenuNames.Contains(menu.Name))
+            return true;
+
+        if (string.IsNullOrWhiteSpace(menu.Route))
+            return false;
+
+        var route = menu.Route.Trim();
+
+        return route.StartsWith("/fulfillment", StringComparison.OrdinalIgnoreCase) ||
+               route.Equals("/deliveries", StringComparison.OrdinalIgnoreCase) ||
+               route.StartsWith("/deliveries/", StringComparison.OrdinalIgnoreCase);
     }
 }
