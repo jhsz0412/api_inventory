@@ -163,7 +163,11 @@ public static class NavigationSeeder
             null, "notepad-text-icon", null, 15);
 
         EnsureMenu(
-            "Requisition List", "Requisition List",
+            "RequisitionOverview", "Requisition Overview",
+            "/requisitions/overview", "layout-dashboard", "Requisitions", 0);
+
+        EnsureMenu(
+            "Requisition List", "Department Requisitions",
             "/requisitions", "clipboard-pen-line", "Requisitions", 10);
 
         EnsureMenu(
