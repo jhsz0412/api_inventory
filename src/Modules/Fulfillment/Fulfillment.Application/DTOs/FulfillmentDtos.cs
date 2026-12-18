@@ -50,6 +50,8 @@ public sealed record FulfillmentDetailsResponse(
     string? HoldReason,
     FulfillmentApprovalResponse Approval,
     IReadOnlyCollection<FulfillmentItemResponse> Items,
+    IReadOnlyCollection<FulfillmentPickingRecordResponse> PickingRecords,
+    IReadOnlyCollection<FulfillmentPackageResponse> Packages,
     IReadOnlyCollection<FulfillmentEventResponse> Events,
     IReadOnlyCollection<FulfillmentIssuanceHistoryItemResponse> Issuances);
 
@@ -75,12 +77,17 @@ public sealed record FulfillmentItemResponse(
     string? ItemName,
     string? UnitOfMeasure,
     decimal ApprovedQuantity,
+    decimal AllocatedQuantity,
     decimal PreparedQuantity,
+    decimal PackedQuantity,
     decimal IssuedQuantity,
     decimal ReceivedQuantity,
     decimal OutstandingQuantity,
+    decimal RemainingToAllocateQuantity,
     decimal RemainingToPrepareQuantity,
+    decimal RemainingToPackQuantity,
     decimal PreparedNotIssuedQuantity,
+    decimal PackedNotIssuedQuantity,
     decimal OutstandingToReceiveQuantity,
     decimal AvailableQuantity,
     Guid? WarehouseId,
@@ -89,6 +96,43 @@ public sealed record FulfillmentItemResponse(
     Guid? StorageLocationId,
     string? StorageLocationCode,
     string? StorageLocationName);
+
+public sealed record FulfillmentPickingRecordResponse(
+    Guid PickingRecordId,
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    string? StockNumber,
+    string? ItemName,
+    string? UnitOfMeasure,
+    Guid WarehouseId,
+    string? WarehouseCode,
+    string? WarehouseName,
+    Guid StorageLocationId,
+    string? StorageLocationCode,
+    string? StorageLocationName,
+    decimal QuantityPicked,
+    Guid PickedByEmployeeId,
+    string? PickedByEmployeeName,
+    string? Remarks,
+    DateTime PickedAtUtc);
+
+public sealed record FulfillmentPackageResponse(
+    Guid PackageId,
+    string PackageNumber,
+    Guid PackedByEmployeeId,
+    string? PackedByEmployeeName,
+    string? Remarks,
+    DateTime PackedAtUtc,
+    IReadOnlyCollection<FulfillmentPackageItemResponse> Items);
+
+public sealed record FulfillmentPackageItemResponse(
+    Guid PackageItemId,
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    string? StockNumber,
+    string? ItemName,
+    string? UnitOfMeasure,
+    decimal QuantityPacked);
 
 public sealed record FulfillmentEventResponse(
     Guid Id,
@@ -118,6 +162,13 @@ public sealed record FulfillmentIssuanceHistoryLineResponse(
     Guid StorageLocationId,
     decimal QuantityIssued);
 
+public sealed class AllocateFulfillmentItemRequest
+{
+    public decimal Quantity { get; init; }
+
+    public string? Remarks { get; init; }
+}
+
 public sealed class PrepareFulfillmentItemRequest
 {
     public Guid WarehouseId { get; init; }
@@ -127,6 +178,28 @@ public sealed class PrepareFulfillmentItemRequest
     public decimal Quantity { get; init; }
 
     public string? Remarks { get; init; }
+}
+
+public sealed class CreateFulfillmentPackageRequest
+{
+    /// <summary>
+    /// Client idempotency identifier. Replaying the same package request
+    /// returns the existing package without packing the quantities twice.
+    /// </summary>
+    public Guid RequestId { get; init; }
+
+    public string? PackageNumber { get; init; }
+
+    public string? Remarks { get; init; }
+
+    public List<CreateFulfillmentPackageItemRequest> Items { get; init; } = [];
+}
+
+public sealed class CreateFulfillmentPackageItemRequest
+{
+    public Guid RequisitionItemId { get; init; }
+
+    public decimal QuantityPacked { get; init; }
 }
 
 public sealed class VerifyFulfillmentRequest
@@ -204,6 +277,70 @@ public sealed record FulfillmentLocationAvailabilityResponse(
     Guid WarehouseId,
     Guid StorageLocationId,
     decimal QuantityOnHand);
+
+public sealed record FulfillmentPickingDocumentResponse(
+    Guid FulfillmentId,
+    Guid RequisitionId,
+    string RequisitionNumber,
+    Guid RequestingDepartmentId,
+    string? RequestingDepartmentCode,
+    string? RequestingDepartmentName,
+    Guid ProcessingDepartmentId,
+    string? ProcessingDepartmentCode,
+    string? ProcessingDepartmentName,
+    DateTime GeneratedAtUtc,
+    IReadOnlyCollection<FulfillmentPickingDocumentLineResponse> Lines);
+
+public sealed record FulfillmentPickingDocumentLineResponse(
+    Guid PickingRecordId,
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    string? StockNumber,
+    string? ItemName,
+    string? UnitOfMeasure,
+    Guid WarehouseId,
+    string? WarehouseCode,
+    string? WarehouseName,
+    Guid StorageLocationId,
+    string? StorageLocationCode,
+    string? StorageLocationName,
+    decimal QuantityPicked,
+    Guid PickedByEmployeeId,
+    string? PickedByEmployeeName,
+    string? Remarks,
+    DateTime PickedAtUtc);
+
+public sealed record FulfillmentPackingDocumentResponse(
+    Guid FulfillmentId,
+    Guid RequisitionId,
+    string RequisitionNumber,
+    Guid RequestingDepartmentId,
+    string? RequestingDepartmentCode,
+    string? RequestingDepartmentName,
+    Guid ProcessingDepartmentId,
+    string? ProcessingDepartmentCode,
+    string? ProcessingDepartmentName,
+    DateTime GeneratedAtUtc,
+    int PackageCount,
+    decimal TotalQuantityPacked,
+    IReadOnlyCollection<FulfillmentPackingDocumentPackageResponse> Packages);
+
+public sealed record FulfillmentPackingDocumentPackageResponse(
+    Guid PackageId,
+    string PackageNumber,
+    Guid PackedByEmployeeId,
+    string? PackedByEmployeeName,
+    string? Remarks,
+    DateTime PackedAtUtc,
+    IReadOnlyCollection<FulfillmentPackingDocumentItemResponse> Items);
+
+public sealed record FulfillmentPackingDocumentItemResponse(
+    Guid RequisitionItemId,
+    Guid InventoryItemId,
+    string? StockNumber,
+    string? ItemName,
+    string? UnitOfMeasure,
+    decimal QuantityPacked);
 
 public sealed record FulfillmentDashboardResponse(
     string AccessScope,

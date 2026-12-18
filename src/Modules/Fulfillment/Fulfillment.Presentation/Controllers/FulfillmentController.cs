@@ -1,4 +1,5 @@
 using Fulfillment.Application.DTOs;
+using Fulfillment.Application.Exceptions;
 using Fulfillment.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -227,6 +228,159 @@ public sealed class FulfillmentController(
         }
     }
 
+    [HttpPut("{id:guid}/items/{requisitionItemId:guid}/allocation")]
+    [Authorize(Policy = "permission:fulfillment.prepare")]
+    [ProducesResponseType(typeof(FulfillmentDetailsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FulfillmentDetailsResponse>> Allocate(
+        Guid id,
+        Guid requisitionItemId,
+        [FromBody] AllocateFulfillmentItemRequest request,
+        CancellationToken cancellationToken)
+    {
+        var employeeId = GetEmployeeId();
+
+        if (employeeId is null)
+            return Unauthorized();
+
+        try
+        {
+            var details = await fulfillmentService.AllocateAsync(
+                id,
+                requisitionItemId,
+                request,
+                employeeId.Value,
+                cancellationToken);
+
+            return Ok(details);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpPost("{id:guid}/packages")]
+    [Authorize(Policy = "permission:fulfillment.prepare")]
+    [ProducesResponseType(typeof(FulfillmentDetailsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<FulfillmentDetailsResponse>> CreatePackage(
+        Guid id,
+        [FromBody] CreateFulfillmentPackageRequest request,
+        CancellationToken cancellationToken)
+    {
+        var employeeId = GetEmployeeId();
+
+        if (employeeId is null)
+            return Unauthorized();
+
+        try
+        {
+            var details = await fulfillmentService.CreatePackageAsync(
+                id,
+                request,
+                employeeId.Value,
+                cancellationToken);
+
+            return Ok(details);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (FulfillmentConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("{id:guid}/documents/picking")]
+    [Authorize(Policy = "permission:fulfillment.read")]
+    [ProducesResponseType(typeof(FulfillmentPickingDocumentResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FulfillmentPickingDocumentResponse>> GetPickingDocument(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await fulfillmentService.GetPickingDocumentAsync(
+                id,
+                cancellationToken));
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("{id:guid}/documents/packing")]
+    [Authorize(Policy = "permission:fulfillment.read")]
+    [ProducesResponseType(typeof(FulfillmentPackingDocumentResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FulfillmentPackingDocumentResponse>> GetPackingDocument(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await fulfillmentService.GetPackingDocumentAsync(
+                id,
+                cancellationToken));
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+    }
+
     [HttpPost("{id:guid}/verify")]
     [Authorize(Policy = "permission:fulfillment.verify")]
     [ProducesResponseType(typeof(FulfillmentDetailsResponse), StatusCodes.Status200OK)]
@@ -279,6 +433,7 @@ public sealed class FulfillmentController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<FulfillmentDetailsResponse>> Issue(
         Guid id,
         [FromBody] IssueFulfillmentRequest request,
@@ -308,6 +463,10 @@ public sealed class FulfillmentController(
         catch (KeyNotFoundException exception)
         {
             return NotFound(new { message = exception.Message });
+        }
+        catch (FulfillmentConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
         }
         catch (ArgumentException exception)
         {

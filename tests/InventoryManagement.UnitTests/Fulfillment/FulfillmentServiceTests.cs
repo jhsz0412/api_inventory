@@ -1,6 +1,7 @@
 using BuildingBlocks.Application.Security;
 using Fulfillment.Application.Contracts;
 using Fulfillment.Application.DTOs;
+using Fulfillment.Application.Exceptions;
 using Fulfillment.Application.Services;
 using Fulfillment.Domain.Enums;
 using Fulfillment.Infrastructure.Persistence;
@@ -113,15 +114,35 @@ public class FulfillmentServiceTests
             requisition.RequisitionId, app.ProcessingEmployeeId);
 
         app.Inventory.SetAvailableAt(app.LocationId, 10m);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await processingService.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
 
         await processingService.PrepareAsync(
             accepted.FulfillmentId,
-            requisition.Items.Single().RequisitionItemId,
+            itemId,
             new PrepareFulfillmentItemRequest
             {
                 WarehouseId = app.WarehouseId,
                 StorageLocationId = app.LocationId,
                 Quantity = 10m
+            },
+            app.ProcessingEmployeeId);
+
+        await processingService.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 10m
+                }]
             },
             app.ProcessingEmployeeId);
 
@@ -135,7 +156,7 @@ public class FulfillmentServiceTests
                 RequestId = Guid.NewGuid(),
                 Items = [new IssueFulfillmentItemRequest
                 {
-                    RequisitionItemId = requisition.Items.Single().RequisitionItemId,
+                    RequisitionItemId = itemId,
                     QuantityIssued = 10m
                 }]
             },
@@ -170,10 +191,18 @@ public class FulfillmentServiceTests
         var accepted = await service.AcceptAsync(
             requisition.RequisitionId, app.ProcessingEmployeeId);
 
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
+
         // Approved is 10 PCS, only 6 PCS available at the selected location.
         var prepared = await service.PrepareAsync(
             accepted.FulfillmentId,
-            requisition.Items.Single().RequisitionItemId,
+            itemId,
             new PrepareFulfillmentItemRequest
             {
                 WarehouseId = app.WarehouseId,
@@ -231,6 +260,14 @@ public class FulfillmentServiceTests
         var service = app.CreateService(app.ProcessingAccessContext);
         var accepted = await service.AcceptAsync(
             requisition.RequisitionId, app.ProcessingEmployeeId);
+
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
 
         // Location belongs to another warehouse.
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -297,14 +334,35 @@ public class FulfillmentServiceTests
         var accepted = await service.AcceptAsync(
             requisition.RequisitionId, app.ProcessingEmployeeId);
 
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
+
         await service.PrepareAsync(
             accepted.FulfillmentId,
-            requisition.Items.Single().RequisitionItemId,
+            itemId,
             new PrepareFulfillmentItemRequest
             {
                 WarehouseId = app.WarehouseId,
                 StorageLocationId = app.LocationId,
                 Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
             },
             app.ProcessingEmployeeId);
 
@@ -358,15 +416,35 @@ public class FulfillmentServiceTests
             requisition.RequisitionId, app.ProcessingEmployeeId);
 
         app.Inventory.SetAvailableAt(app.LocationId, 10m);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await processingService.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
 
         await processingService.PrepareAsync(
             accepted.FulfillmentId,
-            requisition.Items.Single().RequisitionItemId,
+            itemId,
             new PrepareFulfillmentItemRequest
             {
                 WarehouseId = app.WarehouseId,
                 StorageLocationId = app.LocationId,
                 Quantity = 10m
+            },
+            app.ProcessingEmployeeId);
+
+        await processingService.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 10m
+                }]
             },
             app.ProcessingEmployeeId);
 
@@ -380,7 +458,7 @@ public class FulfillmentServiceTests
                 RequestId = Guid.NewGuid(),
                 Items = [new IssueFulfillmentItemRequest
                 {
-                    RequisitionItemId = requisition.Items.Single().RequisitionItemId,
+                    RequisitionItemId = itemId,
                     QuantityIssued = 10m
                 }]
             },
@@ -405,9 +483,24 @@ public class FulfillmentServiceTests
 
         var requestingService = app.CreateService(app.RequestingAccessContext);
 
+        // The requesting department cannot submit receiving confirmations.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.ReceiveAsync(
+                accepted.FulfillmentId,
+                new ReceiveFulfillmentRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new ReceiveFulfillmentItemRequest
+                    {
+                        RequisitionItemId = requisition.Items.Single().RequisitionItemId,
+                        QuantityReceived = 4m
+                    }]
+                },
+                app.RequesterId));
+
         // Received quantity cannot exceed the issued quantity.
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => requestingService.ReceiveAsync(
+            () => processingService.ReceiveAsync(
                 accepted.FulfillmentId,
                 new ReceiveFulfillmentRequest
                 {
@@ -418,9 +511,9 @@ public class FulfillmentServiceTests
                         QuantityReceived = 11m
                     }]
                 },
-                app.RequesterId));
+                app.ProcessingEmployeeId));
 
-        var partial = await requestingService.ReceiveAsync(
+        var partial = await processingService.ReceiveAsync(
             accepted.FulfillmentId,
             new ReceiveFulfillmentRequest
             {
@@ -432,7 +525,7 @@ public class FulfillmentServiceTests
                     DiscrepancyNotes = "Two boxes received, remaining pending."
                 }]
             },
-            app.RequesterId);
+            app.ProcessingEmployeeId);
 
         var partialItem = Assert.Single(partial.Items);
         Assert.Equal(4m, partialItem.ReceivedQuantity);
@@ -442,7 +535,7 @@ public class FulfillmentServiceTests
             partial.Events,
             evt => evt.EventType == "ReceivingDiscrepancyReported");
 
-        var complete = await requestingService.ReceiveAsync(
+        var complete = await processingService.ReceiveAsync(
             accepted.FulfillmentId,
             new ReceiveFulfillmentRequest
             {
@@ -453,7 +546,7 @@ public class FulfillmentServiceTests
                     QuantityReceived = 6m
                 }]
             },
-            app.RequesterId);
+            app.ProcessingEmployeeId);
 
         Assert.Equal("Completed", complete.FulfillmentStatus);
         Assert.NotNull(complete.CompletedAtUtc);
@@ -699,6 +792,749 @@ public class FulfillmentServiceTests
         Assert.Equal("Accepted", resumed.FulfillmentStatus);
         Assert.Contains(resumed.Events, evt => evt.EventType == "FulfillmentResumed");
     }
+
+    [Fact]
+    public async Task Allocate_SupportsPartialAllocation_AndPreventsExceedingApproved()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        var partial = await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 4m },
+            app.ProcessingEmployeeId);
+
+        var item = Assert.Single(partial.Items);
+        Assert.Equal(4m, item.AllocatedQuantity);
+        Assert.Equal(6m, item.RemainingToAllocateQuantity);
+        Assert.Equal(0m, item.PreparedQuantity);
+        Assert.Equal(6m, app.Inventory.AvailableAt(app.LocationId));
+        Assert.Equal(0, app.IssuanceGateway.CallCount);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.AllocateAsync(
+                accepted.FulfillmentId,
+                itemId,
+                new AllocateFulfillmentItemRequest { Quantity = 7m },
+                app.ProcessingEmployeeId));
+
+        var complete = await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+
+        Assert.Equal(10m, Assert.Single(complete.Items).AllocatedQuantity);
+        Assert.Contains(complete.Events, evt => evt.EventType == "ItemAllocated");
+    }
+
+    [Fact]
+    public async Task Package_SupportsMultiplePackages_IsIdempotent_AndPreventsExceedingPrepared()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
+
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+
+        // Cannot pack more than the prepared quantity.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CreatePackageAsync(
+                accepted.FulfillmentId,
+                new CreateFulfillmentPackageRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new CreateFulfillmentPackageItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityPacked = 7m
+                    }]
+                },
+                app.ProcessingEmployeeId));
+
+        var firstRequestId = Guid.NewGuid();
+        var firstRequest = new CreateFulfillmentPackageRequest
+        {
+            RequestId = firstRequestId,
+            PackageNumber = "PKG-A",
+            Items = [new CreateFulfillmentPackageItemRequest
+            {
+                RequisitionItemId = itemId,
+                QuantityPacked = 4m
+            }]
+        };
+
+        var first = await service.CreatePackageAsync(
+            accepted.FulfillmentId, firstRequest, app.ProcessingEmployeeId);
+
+        Assert.Equal(4m, Assert.Single(first.Items).PackedQuantity);
+        Assert.Single(first.Packages);
+        Assert.Equal(6m, app.Inventory.AvailableAt(app.LocationId));
+        Assert.Equal(0, app.IssuanceGateway.CallCount);
+
+        // Replaying the same package request does not pack twice.
+        var replay = await service.CreatePackageAsync(
+            accepted.FulfillmentId, firstRequest, app.ProcessingEmployeeId);
+
+        Assert.Equal(4m, Assert.Single(replay.Items).PackedQuantity);
+        Assert.Single(replay.Packages);
+
+        var second = await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                PackageNumber = "PKG-B",
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 2m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        var item = Assert.Single(second.Items);
+        Assert.Equal(6m, item.PackedQuantity);
+        Assert.Equal(0m, item.RemainingToPackQuantity);
+        Assert.Equal(2, second.Packages.Count);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.CreatePackageAsync(
+                accepted.FulfillmentId,
+                new CreateFulfillmentPackageRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new CreateFulfillmentPackageItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityPacked = 1m
+                    }]
+                },
+                app.ProcessingEmployeeId));
+    }
+
+    [Fact]
+    public async Task PartialFlow_RequiresPackingAndVerification_ThenReleasesWithoutCompleting()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await processingService.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        app.Inventory.SetAvailableAt(app.LocationId, 10m);
+
+        await processingService.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+
+        await processingService.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+
+        // Verification requires prepared quantities to be packed first.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => processingService.VerifyAsync(
+                accepted.FulfillmentId,
+                new VerifyFulfillmentRequest(),
+                app.ProcessingEmployeeId));
+
+        await processingService.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        var verified = await processingService.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+        Assert.True(verified.IsVerified);
+
+        var firstIssue = await processingService.IssueAsync(
+            accepted.FulfillmentId,
+            new IssueFulfillmentRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new IssueFulfillmentItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityIssued = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        Assert.Equal("PartiallyReleased", firstIssue.FulfillmentStatus);
+        Assert.Equal(6m, Assert.Single(firstIssue.Items).IssuedQuantity);
+        Assert.Equal(1, app.IssuanceGateway.CallCount);
+
+        // Cannot issue more than the verified packed quantity.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => processingService.IssueAsync(
+                accepted.FulfillmentId,
+                new IssueFulfillmentRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new IssueFulfillmentItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityIssued = 1m
+                    }]
+                },
+                app.ProcessingEmployeeId));
+        Assert.Equal(1, app.IssuanceGateway.CallCount);
+
+        await processingService.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 4m },
+            app.ProcessingEmployeeId);
+
+        var afterReallocation = await processingService.GetByIdAsync(
+            accepted.FulfillmentId);
+        Assert.False(afterReallocation!.IsVerified);
+
+        await processingService.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 4m
+            },
+            app.ProcessingEmployeeId);
+
+        await processingService.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 4m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        await processingService.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var secondIssue = await processingService.IssueAsync(
+            accepted.FulfillmentId,
+            new IssueFulfillmentRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new IssueFulfillmentItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityIssued = 4m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        Assert.Equal("Released", secondIssue.FulfillmentStatus);
+        Assert.Null(secondIssue.CompletedAtUtc);
+        Assert.Equal(10m, Assert.Single(secondIssue.Items).IssuedQuantity);
+        Assert.Equal(2, secondIssue.Issuances.Count);
+        Assert.Equal(2, app.IssuanceGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task Documents_UseSavedRecords_AndAreDeniedToRequestingDepartment()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        var requestingService = app.CreateService(app.RequestingAccessContext);
+        var accepted = await processingService.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await processingService.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+
+        await processingService.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m,
+                Remarks = "Pick from aisle 1"
+            },
+            app.ProcessingEmployeeId);
+
+        await processingService.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                PackageNumber = "PKG-001",
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 4m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        var picking = await processingService.GetPickingDocumentAsync(
+            accepted.FulfillmentId);
+
+        var pickingLine = Assert.Single(picking.Lines);
+        Assert.Equal("Ballpen", pickingLine.ItemName);
+        Assert.Equal("WH-001", pickingLine.WarehouseCode);
+        Assert.Equal("A-01", pickingLine.StorageLocationCode);
+        Assert.Equal(6m, pickingLine.QuantityPicked);
+        Assert.Equal("Pick from aisle 1", pickingLine.Remarks);
+
+        var packing = await processingService.GetPackingDocumentAsync(
+            accepted.FulfillmentId);
+
+        Assert.Equal(1, packing.PackageCount);
+        Assert.Equal(4m, packing.TotalQuantityPacked);
+        var package = Assert.Single(packing.Packages);
+        Assert.Equal("PKG-001", package.PackageNumber);
+        Assert.Equal(4m, Assert.Single(package.Items).QuantityPacked);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.GetPickingDocumentAsync(accepted.FulfillmentId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.GetPackingDocumentAsync(accepted.FulfillmentId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.AllocateAsync(
+                accepted.FulfillmentId,
+                itemId,
+                new AllocateFulfillmentItemRequest { Quantity = 1m },
+                app.RequesterId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.CreatePackageAsync(
+                accepted.FulfillmentId,
+                new CreateFulfillmentPackageRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new CreateFulfillmentPackageItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityPacked = 1m
+                    }]
+                },
+                app.RequesterId));
+    }
+
+    [Fact]
+    public async Task DetailAndHistory_RequestingDepartment_AreDenied_AndProcessingAndGlobalAreAllowed()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var processingService = app.CreateService(app.ProcessingAccessContext);
+        var requestingService = app.CreateService(app.RequestingAccessContext);
+        var globalService = app.CreateService(app.GlobalAccessContext);
+        var accepted = await processingService.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.GetByIdAsync(accepted.FulfillmentId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.GetByRequisitionIdAsync(requisition.RequisitionId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => requestingService.GetHistoryAsync(accepted.FulfillmentId));
+
+        Assert.NotNull(await processingService.GetByIdAsync(accepted.FulfillmentId));
+        Assert.NotNull(await globalService.GetByIdAsync(accepted.FulfillmentId));
+    }
+
+    [Fact]
+    public async Task GlobalReadAccess_WithoutOperationalPermission_CannotWrite()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var globalReadOnly = app.CreateService(app.GlobalReadOnlyAccessContext);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => globalReadOnly.AcceptAsync(
+                requisition.RequisitionId,
+                app.RequesterId));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => globalReadOnly.GetQueueAsync());
+    }
+
+    [Fact]
+    public async Task Prepare_PartialAllocation_DoesNotRecordStockShortage()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 4m },
+            app.ProcessingEmployeeId);
+
+        var prepared = await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 4m
+            },
+            app.ProcessingEmployeeId);
+
+        Assert.DoesNotContain(
+            prepared.Events,
+            evt => evt.EventType == "StockShortageIdentified");
+    }
+
+    [Fact]
+    public async Task VerificationInvalidation_RecordsAuditEvents_ForAllocationAndPreparation()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        app.Inventory.SetAvailableAt(app.LocationId, 20m);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+        await service.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var afterAllocation = await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 4m },
+            app.ProcessingEmployeeId);
+
+        Assert.False(afterAllocation.IsVerified);
+        var allocationEvent = Assert.Single(
+            afterAllocation.Events,
+            evt => evt.EventType == "VerificationInvalidated");
+        Assert.Equal(app.ProcessingEmployeeId, allocationEvent.EmployeeId);
+        Assert.Contains("allocation", allocationEvent.Remarks);
+
+        await service.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var afterPreparation = await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 4m
+            },
+            app.ProcessingEmployeeId);
+
+        Assert.False(afterPreparation.IsVerified);
+        var preparationEvent = afterPreparation.Events.Last(
+            evt => evt.EventType == "VerificationInvalidated");
+        Assert.Equal(app.ProcessingEmployeeId, preparationEvent.EmployeeId);
+        Assert.Contains("preparation", preparationEvent.Remarks);
+    }
+
+    [Fact]
+    public async Task Issue_DifferentRequestId_CannotExceedPackedQuantity()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        app.Inventory.SetAvailableAt(app.LocationId, 20m);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+        await service.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        await service.IssueAsync(
+            accepted.FulfillmentId,
+            new IssueFulfillmentRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new IssueFulfillmentItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityIssued = 4m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.IssueAsync(
+                accepted.FulfillmentId,
+                new IssueFulfillmentRequest
+                {
+                    RequestId = Guid.NewGuid(),
+                    Items = [new IssueFulfillmentItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityIssued = 4m
+                    }]
+                },
+                app.ProcessingEmployeeId));
+
+        var current = await service.GetByIdAsync(accepted.FulfillmentId);
+        Assert.Equal(4m, Assert.Single(current!.Items).IssuedQuantity);
+        Assert.Equal(1, app.IssuanceGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task Issue_GatewayFailure_DoesNotChangeFulfillment_AndRetrySucceeds()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+        await service.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var requestId = Guid.NewGuid();
+        var request = new IssueFulfillmentRequest
+        {
+            RequestId = requestId,
+            Items = [new IssueFulfillmentItemRequest
+            {
+                RequisitionItemId = itemId,
+                QuantityIssued = 6m
+            }]
+        };
+
+        app.IssuanceGateway.Failure =
+            new InvalidOperationException("Simulated issuance failure.");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.IssueAsync(
+                accepted.FulfillmentId,
+                request,
+                app.ProcessingEmployeeId));
+
+        var unchanged = await service.GetByIdAsync(accepted.FulfillmentId);
+        Assert.Equal(0m, Assert.Single(unchanged!.Items).IssuedQuantity);
+        Assert.DoesNotContain(
+            unchanged.Events,
+            evt => evt.EventType == "InventoryIssued");
+
+        app.IssuanceGateway.Failure = null;
+        var issued = await service.IssueAsync(
+            accepted.FulfillmentId,
+            request,
+            app.ProcessingEmployeeId);
+        Assert.Equal(6m, Assert.Single(issued.Items).IssuedQuantity);
+        Assert.Equal(1, app.IssuanceGateway.CallCount);
+    }
+
+    [Fact]
+    public async Task Package_ConflictingRequestId_ReturnsConflict()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+
+        var requestId = Guid.NewGuid();
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = requestId,
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 4m
+                }]
+            },
+            app.ProcessingEmployeeId);
+
+        await Assert.ThrowsAsync<FulfillmentConflictException>(
+            () => service.CreatePackageAsync(
+                accepted.FulfillmentId,
+                new CreateFulfillmentPackageRequest
+                {
+                    RequestId = requestId,
+                    Items = [new CreateFulfillmentPackageItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityPacked = 2m
+                    }]
+                },
+                app.ProcessingEmployeeId));
+    }
 }
 
 internal sealed class FulfillmentTestApp : IAsyncDisposable
@@ -764,16 +1600,41 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
     public Guid LocationId { get; }
     public Guid OtherLocationId { get; }
 
+    private static readonly string[] FulfillmentPermissions =
+    [
+        "fulfillment.read",
+        "fulfillment.accept",
+        "fulfillment.prepare",
+        "fulfillment.verify",
+        "fulfillment.issue",
+        "fulfillment.receive"
+    ];
+
     public AccessContext ProcessingAccessContext =>
-        new(Guid.NewGuid(), ProcessingEmployeeId, ProcessingDepartmentId, []);
+        new(
+            Guid.NewGuid(),
+            ProcessingEmployeeId,
+            ProcessingDepartmentId,
+            FulfillmentPermissions);
 
     public AccessContext RequestingAccessContext =>
-        new(Guid.NewGuid(), RequesterId, RequestingDepartmentId, []);
+        new(Guid.NewGuid(), RequesterId, RequestingDepartmentId, FulfillmentPermissions);
 
     public AccessContext SecondDepartmentAccessContext =>
-        new(Guid.NewGuid(), SecondRequesterId, SecondDepartmentId, []);
+        new(
+            Guid.NewGuid(),
+            SecondRequesterId,
+            SecondDepartmentId,
+            FulfillmentPermissions);
 
     public AccessContext GlobalAccessContext =>
+        new(
+            Guid.NewGuid(),
+            RequesterId,
+            RequestingDepartmentId,
+            [AccessPermissions.DataGlobalRead, .. FulfillmentPermissions]);
+
+    public AccessContext GlobalReadOnlyAccessContext =>
         new(
             Guid.NewGuid(),
             RequesterId,
@@ -916,6 +1777,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             Organization,
             Inventory,
             IssuanceGateway,
+            new FakeFulfillmentIssuanceUnitOfWork(),
             DeliveryLookup,
             new SingleAccessContextProvider(accessContext));
     }
@@ -953,7 +1815,29 @@ internal sealed class FakeFulfillmentRepository : Fulfillment.Application.Interf
         return _db.FulfillmentRecords
             .Include(record => record.Items)
             .Include(record => record.Events)
+            .Include(record => record.PickingRecords)
+            .Include(record => record.Packages)
+                .ThenInclude(package => package.Items)
             .FirstOrDefaultAsync(record => record.Id == id, cancellationToken);
+    }
+
+    public Task<Guid?> GetRequisitionIdByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        return _db.FulfillmentRecords
+            .AsNoTracking()
+            .Where(record => record.Id == id)
+            .Select(record => (Guid?)record.RequisitionId)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<Fulfillment.Domain.Entities.FulfillmentRecord?> ReloadByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        _db.ChangeTracker.Clear();
+        return await GetByIdAsync(id, cancellationToken);
     }
 
     public Task<Fulfillment.Domain.Entities.FulfillmentRecord?> GetByRequisitionIdAsync(
@@ -963,6 +1847,9 @@ internal sealed class FakeFulfillmentRepository : Fulfillment.Application.Interf
         return _db.FulfillmentRecords
             .Include(record => record.Items)
             .Include(record => record.Events)
+            .Include(record => record.PickingRecords)
+            .Include(record => record.Packages)
+                .ThenInclude(package => package.Items)
             .FirstOrDefaultAsync(
                 record => record.RequisitionId == requisitionId,
                 cancellationToken);
@@ -974,6 +1861,9 @@ internal sealed class FakeFulfillmentRepository : Fulfillment.Application.Interf
         return await _db.FulfillmentRecords
             .Include(record => record.Items)
             .Include(record => record.Events)
+            .Include(record => record.PickingRecords)
+            .Include(record => record.Packages)
+                .ThenInclude(package => package.Items)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
     }
@@ -986,6 +1876,9 @@ internal sealed class FakeFulfillmentRepository : Fulfillment.Application.Interf
         return await _db.FulfillmentRecords
             .Include(record => record.Items)
             .Include(record => record.Events)
+            .Include(record => record.PickingRecords)
+            .Include(record => record.Packages)
+                .ThenInclude(package => package.Items)
             .AsNoTracking()
             .Where(record => requisitionIds.Contains(record.RequisitionId))
             .ToListAsync(cancellationToken);
@@ -1215,11 +2108,24 @@ internal sealed class FakeFulfillmentDeliveryLookup : IFulfillmentDeliveryLookup
     }
 }
 
+internal sealed class FakeFulfillmentIssuanceUnitOfWork
+    : IFulfillmentIssuanceUnitOfWork
+{
+    public Task<T> ExecuteAsync<T>(
+        Guid requisitionId,
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default)
+    {
+        return operation(cancellationToken);
+    }
+}
+
 internal sealed class FakeFulfillmentIssuanceGateway : IFulfillmentIssuanceGateway
 {
     public int CallCount { get; private set; }
     public List<Guid> RequestIds { get; } = [];
     public Dictionary<Guid, FulfillmentIssuanceResult> Results { get; } = [];
+    public Exception? Failure { get; set; }
 
     public Task<FulfillmentIssuanceResult> IssueAsync(
         Guid requisitionId,
@@ -1229,6 +2135,9 @@ internal sealed class FakeFulfillmentIssuanceGateway : IFulfillmentIssuanceGatew
         string? remarks,
         CancellationToken cancellationToken = default)
     {
+        if (Failure is not null)
+            throw Failure;
+
         if (Results.TryGetValue(requestId, out var existing))
             return Task.FromResult(existing);
 

@@ -17,5 +17,10 @@ public enum FulfillmentEventType
     ItemsReceived = 13,
     ReceivingDiscrepancyReported = 14,
     FulfillmentCompleted = 15,
-    FulfillmentCancelled = 16
+    FulfillmentCancelled = 16,
+    ItemAllocated = 17,
+    ItemPicked = 18,
+    PackageCreated = 19,
+    ItemPacked = 20,
+    VerificationInvalidated = 21
 }

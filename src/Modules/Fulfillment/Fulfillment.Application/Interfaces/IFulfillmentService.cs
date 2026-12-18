@@ -30,6 +30,19 @@ public interface IFulfillmentService
         Guid employeeId,
         CancellationToken cancellationToken = default);
 
+    Task<FulfillmentDetailsResponse> AllocateAsync(
+        Guid fulfillmentId,
+        Guid requisitionItemId,
+        AllocateFulfillmentItemRequest request,
+        Guid employeeId,
+        CancellationToken cancellationToken = default);
+
+    Task<FulfillmentDetailsResponse> CreatePackageAsync(
+        Guid fulfillmentId,
+        CreateFulfillmentPackageRequest request,
+        Guid employeeId,
+        CancellationToken cancellationToken = default);
+
     Task<FulfillmentDetailsResponse> VerifyAsync(
         Guid fulfillmentId,
         VerifyFulfillmentRequest request,
@@ -79,5 +92,13 @@ public interface IFulfillmentService
 
     Task<FulfillmentAvailabilityResponse> GetAvailabilityAsync(
         Guid inventoryItemId,
+        CancellationToken cancellationToken = default);
+
+    Task<FulfillmentPickingDocumentResponse> GetPickingDocumentAsync(
+        Guid fulfillmentId,
+        CancellationToken cancellationToken = default);
+
+    Task<FulfillmentPackingDocumentResponse> GetPackingDocumentAsync(
+        Guid fulfillmentId,
         CancellationToken cancellationToken = default);
 }

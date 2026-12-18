@@ -1,6 +1,7 @@
 using BuildingBlocks.Application.Security;
 using Fulfillment.Application.Contracts;
 using Fulfillment.Application.DTOs;
+using Fulfillment.Application.Exceptions;
 using Fulfillment.Application.Interfaces;
 using Fulfillment.Domain.Entities;
 using Fulfillment.Domain.Enums;
@@ -25,6 +26,7 @@ public sealed class FulfillmentService : IFulfillmentService
     private readonly IFulfillmentOrganizationDirectory _organizationDirectory;
     private readonly IFulfillmentInventoryService _inventoryService;
     private readonly IFulfillmentIssuanceGateway _issuanceGateway;
+    private readonly IFulfillmentIssuanceUnitOfWork _issuanceUnitOfWork;
     private readonly IFulfillmentDeliveryLookup _deliveryLookup;
     private readonly IAccessContextProvider _accessContextProvider;
 
@@ -36,6 +38,7 @@ public sealed class FulfillmentService : IFulfillmentService
         IFulfillmentOrganizationDirectory organizationDirectory,
         IFulfillmentInventoryService inventoryService,
         IFulfillmentIssuanceGateway issuanceGateway,
+        IFulfillmentIssuanceUnitOfWork issuanceUnitOfWork,
         IFulfillmentDeliveryLookup deliveryLookup,
         IAccessContextProvider accessContextProvider)
     {
@@ -46,6 +49,7 @@ public sealed class FulfillmentService : IFulfillmentService
         _organizationDirectory = organizationDirectory;
         _inventoryService = inventoryService;
         _issuanceGateway = issuanceGateway;
+        _issuanceUnitOfWork = issuanceUnitOfWork;
         _deliveryLookup = deliveryLookup;
         _accessContextProvider = accessContextProvider;
     }
@@ -53,7 +57,7 @@ public sealed class FulfillmentService : IFulfillmentService
     public async Task<IReadOnlyCollection<FulfillmentQueueItemResponse>>
         GetQueueAsync(CancellationToken cancellationToken = default)
     {
-        await RequireProcessingEmployeeAsync(cancellationToken);
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
 
         var requisitions = await _requisitionSource.GetApprovedRequisitionsAsync(
             cancellationToken);
@@ -479,14 +483,14 @@ public sealed class FulfillmentService : IFulfillmentService
         if (fulfillmentId == Guid.Empty)
             throw new ArgumentException("Fulfillment ID is required.", nameof(fulfillmentId));
 
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
+
         var record = await _repository.GetByIdAsync(
             fulfillmentId,
             cancellationToken);
 
         if (record is null)
             return null;
-
-        await RequireReadAccessAsync(record, cancellationToken);
 
         return await BuildDetailsAsync(record, cancellationToken);
     }
@@ -495,10 +499,10 @@ public sealed class FulfillmentService : IFulfillmentService
         Guid requisitionId,
         CancellationToken cancellationToken = default)
     {
-        if (requisitionId == Guid.Empty)
-            throw new ArgumentException(
-                "Requisition ID is required.",
-                nameof(requisitionId));
+                if (requisitionId == Guid.Empty)
+            throw new ArgumentException("Requisition ID is required.", nameof(requisitionId));
+
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
 
         var record = await _repository.GetByRequisitionIdAsync(
             requisitionId,
@@ -506,8 +510,6 @@ public sealed class FulfillmentService : IFulfillmentService
 
         if (record is null)
             return null;
-
-        await RequireReadAccessAsync(record, cancellationToken);
 
         return await BuildDetailsAsync(record, cancellationToken);
     }
@@ -518,7 +520,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.accept", cancellationToken);
 
         if (requisitionId == Guid.Empty)
             throw new ArgumentException(
@@ -625,6 +627,74 @@ public sealed class FulfillmentService : IFulfillmentService
         return await BuildDetailsAsync(record, cancellationToken);
     }
 
+    public async Task<FulfillmentDetailsResponse> AllocateAsync(
+        Guid fulfillmentId,
+        Guid requisitionItemId,
+        AllocateFulfillmentItemRequest request,
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        var processingDepartmentId =
+            await RequireProcessingEmployeeAsync("fulfillment.prepare", cancellationToken);
+
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.Quantity <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(request.Quantity),
+                "Allocated quantity must be greater than zero.");
+
+        var record = await GetRecordForUpdateAsync(
+            fulfillmentId,
+            cancellationToken);
+
+        var item = record.GetItem(requisitionItemId);
+
+        if (request.Quantity > item.RemainingToAllocateQuantity)
+        {
+            throw new InvalidOperationException(
+                $"Allocated quantity {request.Quantity} cannot exceed the " +
+                $"remaining approved quantity " +
+                $"{item.RemainingToAllocateQuantity}.");
+        }
+
+        var previousAllocated = item.AllocatedQuantity;
+        var wasVerified = record.VerifiedAtUtc.HasValue;
+
+        item = record.AllocateItem(requisitionItemId, request.Quantity);
+
+        record.AddEvent(new FulfillmentEvent(
+            record.Id,
+            record.RequisitionId,
+            FulfillmentEventType.ItemAllocated,
+            employeeId,
+            processingDepartmentId,
+            item.RequisitionItemId,
+            item.InventoryItemId,
+            previousAllocated,
+            item.AllocatedQuantity,
+            remarks: request.Remarks ??
+                "Allocated quantity recorded. Inventory stock is not deducted."));
+
+        if (wasVerified)
+        {
+            record.AddEvent(new FulfillmentEvent(
+                record.Id,
+                record.RequisitionId,
+                FulfillmentEventType.VerificationInvalidated,
+                employeeId,
+                processingDepartmentId,
+                item.RequisitionItemId,
+                item.InventoryItemId,
+                remarks: "Verification invalidated because allocation changed. " +
+                    "Re-verification is required before issuance."));
+        }
+
+        await _repository.SaveChangesAsync(cancellationToken);
+
+        return await BuildDetailsAsync(record, cancellationToken);
+    }
+
     public async Task<FulfillmentDetailsResponse> PrepareAsync(
         Guid fulfillmentId,
         Guid requisitionItemId,
@@ -633,7 +703,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.prepare", cancellationToken);
 
         ArgumentNullException.ThrowIfNull(request);
 
@@ -657,7 +727,7 @@ public sealed class FulfillmentService : IFulfillmentService
         if (request.Quantity > item.RemainingToPrepareQuantity)
             throw new InvalidOperationException(
                 $"Prepared quantity {request.Quantity} exceeds the remaining " +
-                $"approved quantity {item.RemainingToPrepareQuantity}.");
+                $"allocated quantity {item.RemainingToPrepareQuantity}.");
 
         var warehouse = await _inventoryService.GetWarehouseAsync(
             request.WarehouseId,
@@ -691,16 +761,28 @@ public sealed class FulfillmentService : IFulfillmentService
             .Where(balance => balance.StorageLocationId == request.StorageLocationId)
             .Sum(balance => balance.QuantityOnHand);
 
-        if (request.Quantity > locationAvailable)
+        // Stock is not deducted during preparation, so previously picked
+        // quantities that are not yet issued still reserve stock at the
+        // selected location.
+        var pendingAtLocation = item.StorageLocationId == request.StorageLocationId
+            ? item.PreparedNotIssuedQuantity
+            : 0m;
+
+        if (pendingAtLocation + request.Quantity > locationAvailable)
+        {
             throw new InvalidOperationException(
                 $"Insufficient available stock at storage location " +
                 $"'{location.Code}'. Requested: {request.Quantity}, " +
+                $"Pending: {pendingAtLocation}, " +
                 $"Available: {locationAvailable}.");
+        }
 
         var previousPrepared = item.PreparedQuantity;
+        var wasVerified = record.VerifiedAtUtc.HasValue;
 
         if (!record.Events.Any(evt =>
                 evt.EventType is FulfillmentEventType.PreparationStarted
+                    or FulfillmentEventType.ItemPicked
                     or FulfillmentEventType.ItemPrepared
                     or FulfillmentEventType.PreparationQuantityUpdated))
         {
@@ -713,28 +795,39 @@ public sealed class FulfillmentService : IFulfillmentService
                 remarks: "Preparation started."));
         }
 
-        item = record.PrepareItem(
+        var pickingRecord = record.PrepareItem(
             requisitionItemId,
             request.Quantity,
             request.WarehouseId,
-            request.StorageLocationId);
+            request.StorageLocationId,
+            employeeId,
+            request.Remarks);
+
+        item = record.GetItem(requisitionItemId);
 
         record.AddEvent(new FulfillmentEvent(
             record.Id,
             record.RequisitionId,
-            previousPrepared > 0
-                ? FulfillmentEventType.PreparationQuantityUpdated
-                : FulfillmentEventType.ItemPrepared,
+            FulfillmentEventType.ItemPicked,
             employeeId,
             processingDepartmentId,
             item.RequisitionItemId,
             item.InventoryItemId,
             previousPrepared,
             item.PreparedQuantity,
-            remarks: request.Remarks ??
-                "Preparation recorded. Inventory stock is not deducted."));
+            remarks: pickingRecord.Remarks ??
+                "Item picked and preparation recorded. Inventory stock is not deducted."));
 
-        if (item.PreparedQuantity < item.ApprovedQuantity)
+        // A shortage exists only when allocated quantity still waits to be
+        // prepared and the selected location cannot cover it. Preparing only
+        // part of the approved quantity is not a shortage by itself.
+        var remainingAllocated = item.RemainingToPrepareQuantity;
+        var remainingAvailableAtLocation = Math.Max(
+            0m,
+            locationAvailable - item.PreparedNotIssuedQuantity);
+
+        if (remainingAllocated > 0 &&
+            remainingAvailableAtLocation < remainingAllocated)
         {
             record.AddEvent(new FulfillmentEvent(
                 record.Id,
@@ -744,14 +837,188 @@ public sealed class FulfillmentService : IFulfillmentService
                 processingDepartmentId,
                 item.RequisitionItemId,
                 item.InventoryItemId,
-                item.ApprovedQuantity - item.PreparedQuantity,
-                item.PreparedQuantity,
-                remarks: $"Outstanding quantity " +
-                    $"{item.ApprovedQuantity - item.PreparedQuantity} remains " +
-                    "to be prepared."));
+                remainingAllocated,
+                remainingAvailableAtLocation,
+                remarks: $"Allocated quantity {remainingAllocated} remains " +
+                    $"unprepared, but only {remainingAvailableAtLocation} is " +
+                    $"available at storage location '{location.Code}'."));
+        }
+
+        if (wasVerified)
+        {
+            record.AddEvent(new FulfillmentEvent(
+                record.Id,
+                record.RequisitionId,
+                FulfillmentEventType.VerificationInvalidated,
+                employeeId,
+                processingDepartmentId,
+                item.RequisitionItemId,
+                item.InventoryItemId,
+                remarks: "Verification invalidated because preparation changed. " +
+                    "Re-verification is required before issuance."));
         }
 
         await _repository.SaveChangesAsync(cancellationToken);
+
+        return await BuildDetailsAsync(record, cancellationToken);
+    }
+
+    public async Task<FulfillmentDetailsResponse> CreatePackageAsync(
+        Guid fulfillmentId,
+        CreateFulfillmentPackageRequest request,
+        Guid employeeId,
+        CancellationToken cancellationToken = default)
+    {
+        var processingDepartmentId =
+            await RequireProcessingEmployeeAsync("fulfillment.prepare", cancellationToken);
+
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RequestId == Guid.Empty)
+            throw new ArgumentException(
+                "A request idempotency identifier is required.",
+                nameof(request));
+
+        if (request.Items is null || request.Items.Count == 0)
+            throw new ArgumentException(
+                "A package must contain at least one item quantity.",
+                nameof(request));
+
+        if (request.Items.Any(item =>
+                item.RequisitionItemId == Guid.Empty))
+        {
+            throw new ArgumentException(
+                "Every package item must reference a requisition item.",
+                nameof(request));
+        }
+
+        if (request.Items.Any(item => item.QuantityPacked <= 0))
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                "Every packed quantity must be greater than zero.");
+
+        if (request.Items
+                .Select(item => item.RequisitionItemId)
+                .Distinct()
+                .Count() != request.Items.Count)
+        {
+            throw new InvalidOperationException(
+                "A requisition item cannot appear more than once in a package.");
+        }
+
+        var record = await GetRecordForUpdateAsync(
+            fulfillmentId,
+            cancellationToken);
+
+        var existing = record.Packages.FirstOrDefault(package =>
+            package.RequestId == request.RequestId);
+
+        if (existing is not null)
+        {
+            EnsurePackageReplayMatches(existing, request);
+            return await BuildDetailsAsync(record, cancellationToken);
+        }
+
+        foreach (var requested in request.Items)
+        {
+            var item = record.GetItem(requested.RequisitionItemId);
+
+            if (requested.QuantityPacked > item.RemainingToPackQuantity)
+            {
+                throw new InvalidOperationException(
+                    $"Packed quantity {requested.QuantityPacked} cannot exceed " +
+                    $"the prepared quantity waiting to be packed " +
+                    $"{item.RemainingToPackQuantity}.");
+            }
+        }
+
+        var packageNumber = string.IsNullOrWhiteSpace(request.PackageNumber)
+            ? $"PKG-{record.Packages.Count + 1:000}"
+            : request.PackageNumber.Trim();
+
+        if (packageNumber.Length > 40)
+            throw new ArgumentException(
+                "Package number cannot exceed 40 characters.",
+                nameof(request));
+
+        var previousPacked = request.Items.ToDictionary(
+            item => item.RequisitionItemId,
+            item => record.GetItem(item.RequisitionItemId).PackedQuantity);
+        var wasVerified = record.VerifiedAtUtc.HasValue;
+
+        var quantities = request.Items.ToDictionary(
+            item => item.RequisitionItemId,
+            item => item.QuantityPacked);
+
+        var package = record.CreatePackage(
+            request.RequestId,
+            packageNumber,
+            employeeId,
+            quantities,
+            request.Remarks);
+
+        record.AddEvent(new FulfillmentEvent(
+            record.Id,
+            record.RequisitionId,
+            FulfillmentEventType.PackageCreated,
+            employeeId,
+            processingDepartmentId,
+            referenceNumber: package.PackageNumber,
+            remarks: $"Package {package.PackageNumber} created with " +
+                $"{package.Items.Count} item(s). Inventory stock is not deducted."));
+
+        foreach (var packageItem in package.Items)
+        {
+            var item = record.GetItem(packageItem.RequisitionItemId);
+
+            record.AddEvent(new FulfillmentEvent(
+                record.Id,
+                record.RequisitionId,
+                FulfillmentEventType.ItemPacked,
+                employeeId,
+                processingDepartmentId,
+                item.RequisitionItemId,
+                item.InventoryItemId,
+                previousPacked[item.RequisitionItemId],
+                item.PackedQuantity,
+                package.PackageNumber,
+                request.Remarks ??
+                    "Packed quantity recorded. Inventory stock is not deducted."));
+        }
+
+        if (wasVerified)
+        {
+            record.AddEvent(new FulfillmentEvent(
+                record.Id,
+                record.RequisitionId,
+                FulfillmentEventType.VerificationInvalidated,
+                employeeId,
+                processingDepartmentId,
+                referenceNumber: package.PackageNumber,
+                remarks: "Verification invalidated because package content " +
+                    "changed. Re-verification is required before issuance."));
+        }
+
+        try
+        {
+            await _repository.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception exception) when (IsDuplicateKeyException(exception))
+        {
+            // Another request may have committed the same package request
+            // first. Reload the committed state and replay or report conflict.
+            var reloaded = await _repository.ReloadByIdAsync(
+                fulfillmentId,
+                cancellationToken);
+            var committed = reloaded?.Packages.FirstOrDefault(package =>
+                package.RequestId == request.RequestId);
+
+            if (reloaded is null || committed is null)
+                throw;
+
+            EnsurePackageReplayMatches(committed, request);
+            return await BuildDetailsAsync(reloaded, cancellationToken);
+        }
 
         return await BuildDetailsAsync(record, cancellationToken);
     }
@@ -763,7 +1030,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.verify", cancellationToken);
 
         var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
 
@@ -775,7 +1042,7 @@ public sealed class FulfillmentService : IFulfillmentService
             FulfillmentEventType.ItemsVerified,
             employeeId,
             processingDepartmentId,
-            remarks: request?.Remarks ?? "Prepared items verified."));
+            remarks: request?.Remarks ?? "Packed items verified."));
 
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -789,7 +1056,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.issue", cancellationToken);
 
         ArgumentNullException.ThrowIfNull(request);
 
@@ -820,6 +1087,35 @@ public sealed class FulfillmentService : IFulfillmentService
                 "A requisition item cannot appear more than once in an issuance.");
         }
 
+        // Only the requisition identifier is read before the lock. All
+        // fulfillment quantities and status checks are repeated after the
+        // lock is held inside the shared transaction.
+        var requisitionId = await _repository.GetRequisitionIdByIdAsync(
+            fulfillmentId,
+            cancellationToken)
+            ?? throw new KeyNotFoundException(
+                $"Fulfillment '{fulfillmentId}' was not found.");
+
+        var record = await _issuanceUnitOfWork.ExecuteAsync(
+            requisitionId,
+            token => IssueWithinTransactionAsync(
+                fulfillmentId,
+                request,
+                employeeId,
+                processingDepartmentId,
+                token),
+            cancellationToken);
+
+        return await BuildDetailsAsync(record, cancellationToken);
+    }
+
+    private async Task<FulfillmentRecord> IssueWithinTransactionAsync(
+        Guid fulfillmentId,
+        IssueFulfillmentRequest request,
+        Guid employeeId,
+        Guid processingDepartmentId,
+        CancellationToken cancellationToken)
+    {
         var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
 
         var requestReference = request.RequestId.ToString("D");
@@ -832,7 +1128,7 @@ public sealed class FulfillmentService : IFulfillmentService
                     requestReference,
                     StringComparison.OrdinalIgnoreCase)))
         {
-            return await BuildDetailsAsync(record, cancellationToken);
+            return record;
         }
 
         record.EnsureCanIssue();
@@ -847,11 +1143,11 @@ public sealed class FulfillmentService : IFulfillmentService
                 throw new InvalidOperationException(
                     "The item has no prepared storage location.");
 
-            if (requested.QuantityIssued > item.PreparedNotIssuedQuantity)
+            if (requested.QuantityIssued > item.PackedNotIssuedQuantity)
                 throw new InvalidOperationException(
                     $"Issued quantity {requested.QuantityIssued} cannot exceed " +
-                    $"the verified quantity waiting for release " +
-                    $"{item.PreparedNotIssuedQuantity}.");
+                    $"the verified packed quantity waiting for release " +
+                    $"{item.PackedNotIssuedQuantity}.");
 
             lines.Add(new FulfillmentIssuanceLineRequest(
                 item.RequisitionItemId,
@@ -860,8 +1156,8 @@ public sealed class FulfillmentService : IFulfillmentService
         }
 
         // The existing Requisitions issuance service performs validation,
-        // idempotency, concurrency locking, and the single stock deduction in
-        // one transaction with Inventory.
+        // idempotency, and the single stock deduction. Its unit of work joins
+        // this transaction instead of committing separately.
         var issuance = await _issuanceGateway.IssueAsync(
             record.RequisitionId,
             employeeId,
@@ -898,7 +1194,7 @@ public sealed class FulfillmentService : IFulfillmentService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return await BuildDetailsAsync(record, cancellationToken);
+        return record;
     }
 
     public async Task<FulfillmentDetailsResponse> ReceiveAsync(
@@ -909,22 +1205,10 @@ public sealed class FulfillmentService : IFulfillmentService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var access = await _accessContextProvider.GetAsync(cancellationToken);
-
-        if (access is null)
-            throw new UnauthorizedAccessException(
-                "Only an employee of the requesting department can confirm receipt.");
+        var processingDepartmentId =
+            await RequireProcessingEmployeeAsync("fulfillment.receive", cancellationToken);
 
         var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
-
-        // Global access (data.global.read, held by the System Administrator)
-        // may confirm receipt regardless of department membership.
-        if (!access.HasGlobalAccess &&
-            access.DepartmentId != record.RequestingDepartmentId)
-        {
-            throw new UnauthorizedAccessException(
-                "Only an employee of the requesting department can confirm receipt.");
-        }
 
         if (request.RequestId == Guid.Empty)
             throw new ArgumentException(
@@ -1004,7 +1288,7 @@ public sealed class FulfillmentService : IFulfillmentService
                 record.RequisitionId,
                 FulfillmentEventType.ItemsReceived,
                 employeeId,
-                record.RequestingDepartmentId,
+                processingDepartmentId,
                 item.RequisitionItemId,
                 item.InventoryItemId,
                 previousReceived[item.RequisitionItemId],
@@ -1040,7 +1324,7 @@ public sealed class FulfillmentService : IFulfillmentService
                 record.RequisitionId,
                 FulfillmentEventType.ReceivingDiscrepancyReported,
                 employeeId,
-                record.RequestingDepartmentId,
+                processingDepartmentId,
                 remarks: string.Join("; ", discrepancies)));
         }
 
@@ -1051,7 +1335,7 @@ public sealed class FulfillmentService : IFulfillmentService
                 record.RequisitionId,
                 FulfillmentEventType.FulfillmentCompleted,
                 employeeId,
-                record.RequestingDepartmentId,
+                processingDepartmentId,
                 remarks: "All approved quantities were received."));
         }
 
@@ -1067,7 +1351,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.prepare", cancellationToken);
 
         ArgumentNullException.ThrowIfNull(request);
 
@@ -1094,7 +1378,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.prepare", cancellationToken);
 
         var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
 
@@ -1120,7 +1404,7 @@ public sealed class FulfillmentService : IFulfillmentService
         CancellationToken cancellationToken = default)
     {
         var processingDepartmentId =
-            await RequireProcessingEmployeeAsync(cancellationToken);
+            await RequireProcessingEmployeeAsync("fulfillment.accept", cancellationToken);
 
         var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
 
@@ -1149,13 +1433,13 @@ public sealed class FulfillmentService : IFulfillmentService
         if (fulfillmentId == Guid.Empty)
             throw new ArgumentException("Fulfillment ID is required.", nameof(fulfillmentId));
 
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
+
         var record = await _repository.GetByIdAsync(
             fulfillmentId,
             cancellationToken)
             ?? throw new KeyNotFoundException(
                 $"Fulfillment '{fulfillmentId}' was not found.");
-
-        await RequireReadAccessAsync(record, cancellationToken);
 
         var employeeIds = record.Events
             .Select(evt => evt.EmployeeId)
@@ -1187,7 +1471,7 @@ public sealed class FulfillmentService : IFulfillmentService
     public async Task<IReadOnlyCollection<FulfillmentWarehouseResponse>>
         GetWarehousesAsync(CancellationToken cancellationToken = default)
     {
-        await RequireProcessingEmployeeAsync(cancellationToken);
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
 
         var warehouses = await _inventoryService.GetWarehousesAsync(
             cancellationToken);
@@ -1206,7 +1490,7 @@ public sealed class FulfillmentService : IFulfillmentService
             Guid warehouseId,
             CancellationToken cancellationToken = default)
     {
-        await RequireProcessingEmployeeAsync(cancellationToken);
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
 
         if (warehouseId == Guid.Empty)
             throw new ArgumentException("Warehouse is required.", nameof(warehouseId));
@@ -1231,7 +1515,7 @@ public sealed class FulfillmentService : IFulfillmentService
         Guid inventoryItemId,
         CancellationToken cancellationToken = default)
     {
-        await RequireProcessingEmployeeAsync(cancellationToken);
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
 
         if (inventoryItemId == Guid.Empty)
             throw new ArgumentException(
@@ -1254,6 +1538,7 @@ public sealed class FulfillmentService : IFulfillmentService
     }
 
     private async Task<Guid> RequireProcessingEmployeeAsync(
+        string requiredPermission,
         CancellationToken cancellationToken)
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
@@ -1262,12 +1547,18 @@ public sealed class FulfillmentService : IFulfillmentService
             throw new UnauthorizedAccessException(
                 "You do not have processing department access.");
 
+        // Global visibility is not operational authority by itself. The
+        // caller must also hold the functional permission for the action.
+        if (!access.HasPermission(requiredPermission))
+            throw new UnauthorizedAccessException(
+                "You do not have permission to perform this fulfillment action.");
+
         var processingDepartmentId =
             await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
                 cancellationToken);
 
         // Global access (data.global.read, held by the System Administrator)
-        // may process requisitions regardless of department membership.
+        // widens operational scope after the functional permission is checked.
         if (access.HasGlobalAccess)
         {
             var scopeDepartmentId =
@@ -1294,34 +1585,6 @@ public sealed class FulfillmentService : IFulfillmentService
         }
 
         return processingDepartmentId.Value;
-    }
-
-    private async Task<AccessContext> RequireReadAccessAsync(
-        FulfillmentRecord record,
-        CancellationToken cancellationToken)
-    {
-        var access = await _accessContextProvider.GetAsync(cancellationToken)
-            ?? throw new UnauthorizedAccessException();
-
-        if (access.HasGlobalAccess)
-            return access;
-
-        if (access.DepartmentId == record.RequestingDepartmentId)
-            return access;
-
-        var processingDepartmentId =
-            await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
-                cancellationToken);
-
-        if (access.DepartmentId.HasValue &&
-            processingDepartmentId.HasValue &&
-            access.DepartmentId.Value == processingDepartmentId.Value)
-        {
-            return access;
-        }
-
-        throw new UnauthorizedAccessException(
-            "You do not have access to this fulfillment record.");
     }
 
     private async Task<FulfillmentRecord> GetRecordForUpdateAsync(
@@ -1374,6 +1637,7 @@ public sealed class FulfillmentService : IFulfillmentService
         var warehouseIds = record.Items
             .Where(item => item.WarehouseId.HasValue)
             .Select(item => item.WarehouseId!.Value)
+            .Concat(record.PickingRecords.Select(picking => picking.WarehouseId))
             .Distinct()
             .ToArray();
 
@@ -1392,6 +1656,7 @@ public sealed class FulfillmentService : IFulfillmentService
         var locationIds = record.Items
             .Where(item => item.StorageLocationId.HasValue)
             .Select(item => item.StorageLocationId!.Value)
+            .Concat(record.PickingRecords.Select(picking => picking.StorageLocationId))
             .Distinct()
             .ToArray();
 
@@ -1426,6 +1691,8 @@ public sealed class FulfillmentService : IFulfillmentService
             employeeIds.Add(receivedBy);
 
         employeeIds.AddRange(record.Events.Select(evt => evt.EmployeeId));
+        employeeIds.AddRange(record.PickingRecords.Select(picking => picking.PickedByEmployeeId));
+        employeeIds.AddRange(record.Packages.Select(package => package.PackedByEmployeeId));
 
         if (approval is not null)
             employeeIds.AddRange(approval.Steps.Select(step => step.ApproverEmployeeId));
@@ -1483,12 +1750,17 @@ public sealed class FulfillmentService : IFulfillmentService
                     inventoryItem?.Name,
                     inventoryItem?.UnitOfMeasure,
                     item.ApprovedQuantity,
+                    item.AllocatedQuantity,
                     item.PreparedQuantity,
+                    item.PackedQuantity,
                     item.IssuedQuantity,
                     item.ReceivedQuantity,
                     item.OutstandingQuantity,
+                    item.RemainingToAllocateQuantity,
                     item.RemainingToPrepareQuantity,
+                    item.RemainingToPackQuantity,
                     item.PreparedNotIssuedQuantity,
+                    item.PackedNotIssuedQuantity,
                     item.OutstandingToReceiveQuantity,
                     availability?.TotalAvailable ?? 0m,
                     item.WarehouseId,
@@ -1498,6 +1770,63 @@ public sealed class FulfillmentService : IFulfillmentService
                     location?.Code,
                     location?.Name);
             })
+            .ToArray();
+
+        var pickingRecordResponses = record.PickingRecords
+            .OrderBy(picking => picking.PickedAtUtc)
+            .Select(picking =>
+            {
+                var inventoryItem = inventoryItems.GetValueOrDefault(picking.InventoryItemId);
+                var warehouse = warehouses.GetValueOrDefault(picking.WarehouseId);
+                var location = locations.GetValueOrDefault(picking.StorageLocationId);
+
+                return new FulfillmentPickingRecordResponse(
+                    picking.Id,
+                    picking.RequisitionItemId,
+                    picking.InventoryItemId,
+                    inventoryItem?.StockNumber,
+                    inventoryItem?.Name,
+                    inventoryItem?.UnitOfMeasure,
+                    picking.WarehouseId,
+                    warehouse?.Code,
+                    warehouse?.Name,
+                    picking.StorageLocationId,
+                    location?.Code,
+                    location?.Name,
+                    picking.QuantityPicked,
+                    picking.PickedByEmployeeId,
+                    employees.GetValueOrDefault(picking.PickedByEmployeeId)?.FullName,
+                    picking.Remarks,
+                    picking.PickedAtUtc);
+            })
+            .ToArray();
+
+        var packageResponses = record.Packages
+            .OrderBy(package => package.PackedAtUtc)
+            .Select(package => new FulfillmentPackageResponse(
+                package.Id,
+                package.PackageNumber,
+                package.PackedByEmployeeId,
+                employees.GetValueOrDefault(package.PackedByEmployeeId)?.FullName,
+                package.Remarks,
+                package.PackedAtUtc,
+                package.Items
+                    .OrderBy(packageItem => packageItem.RequisitionItemId)
+                    .Select(packageItem =>
+                    {
+                        var inventoryItem = inventoryItems.GetValueOrDefault(
+                            packageItem.InventoryItemId);
+
+                        return new FulfillmentPackageItemResponse(
+                            packageItem.Id,
+                            packageItem.RequisitionItemId,
+                            packageItem.InventoryItemId,
+                            inventoryItem?.StockNumber,
+                            inventoryItem?.Name,
+                            inventoryItem?.UnitOfMeasure,
+                            packageItem.QuantityPacked);
+                    })
+                    .ToArray()))
             .ToArray();
 
         var eventResponses = record.Events
@@ -1544,6 +1873,8 @@ public sealed class FulfillmentService : IFulfillmentService
             record.HoldReason,
             approvalResponse,
             itemResponses,
+            pickingRecordResponses,
+            packageResponses,
             eventResponses,
             issuances
                 .Select(issuance => new FulfillmentIssuanceHistoryItemResponse(
@@ -1560,6 +1891,206 @@ public sealed class FulfillmentService : IFulfillmentService
                             line.QuantityIssued))
                         .ToArray()))
                 .ToArray());
+    }
+
+    public async Task<FulfillmentPickingDocumentResponse> GetPickingDocumentAsync(
+        Guid fulfillmentId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
+
+        var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
+
+        var departments = await _organizationDirectory.GetDepartmentsAsync(
+            [record.RequestingDepartmentId, record.ProcessingDepartmentId],
+            cancellationToken);
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            record.PickingRecords
+                .Select(picking => picking.PickedByEmployeeId)
+                .Distinct()
+                .ToArray(),
+            cancellationToken);
+
+        var inventoryItems = await _inventoryService.GetItemsAsync(
+            record.PickingRecords
+                .Select(picking => picking.InventoryItemId)
+                .Distinct()
+                .ToArray(),
+            cancellationToken);
+
+        var warehouses = new Dictionary<Guid, FulfillmentWarehouseInfo>();
+
+        foreach (var warehouseId in record.PickingRecords
+            .Select(picking => picking.WarehouseId)
+            .Distinct())
+        {
+            var warehouse = await _inventoryService.GetWarehouseAsync(
+                warehouseId,
+                cancellationToken);
+
+            if (warehouse is not null)
+                warehouses[warehouseId] = warehouse;
+        }
+
+        var locations = new Dictionary<Guid, FulfillmentStorageLocationInfo>();
+
+        foreach (var locationId in record.PickingRecords
+            .Select(picking => picking.StorageLocationId)
+            .Distinct())
+        {
+            var location = await _inventoryService.GetStorageLocationAsync(
+                locationId,
+                cancellationToken);
+
+            if (location is not null)
+                locations[locationId] = location;
+        }
+
+        var requestingDepartment = departments.GetValueOrDefault(
+            record.RequestingDepartmentId);
+        var processingDepartment = departments.GetValueOrDefault(
+            record.ProcessingDepartmentId);
+
+        var lines = record.PickingRecords
+            .OrderBy(picking => picking.PickedAtUtc)
+            .Select(picking =>
+            {
+                var inventoryItem = inventoryItems.GetValueOrDefault(picking.InventoryItemId);
+                var warehouse = warehouses.GetValueOrDefault(picking.WarehouseId);
+                var location = locations.GetValueOrDefault(picking.StorageLocationId);
+
+                return new FulfillmentPickingDocumentLineResponse(
+                    picking.Id,
+                    picking.RequisitionItemId,
+                    picking.InventoryItemId,
+                    inventoryItem?.StockNumber,
+                    inventoryItem?.Name,
+                    inventoryItem?.UnitOfMeasure,
+                    picking.WarehouseId,
+                    warehouse?.Code,
+                    warehouse?.Name,
+                    picking.StorageLocationId,
+                    location?.Code,
+                    location?.Name,
+                    picking.QuantityPicked,
+                    picking.PickedByEmployeeId,
+                    employees.GetValueOrDefault(picking.PickedByEmployeeId)?.FullName,
+                    picking.Remarks,
+                    picking.PickedAtUtc);
+            })
+            .ToArray();
+
+        return new FulfillmentPickingDocumentResponse(
+            record.Id,
+            record.RequisitionId,
+            record.RequisitionNumber,
+            record.RequestingDepartmentId,
+            requestingDepartment?.Code,
+            requestingDepartment?.Name,
+            record.ProcessingDepartmentId,
+            processingDepartment?.Code,
+            processingDepartment?.Name,
+            DateTime.UtcNow,
+            lines);
+    }
+
+    public async Task<FulfillmentPackingDocumentResponse> GetPackingDocumentAsync(
+        Guid fulfillmentId,
+        CancellationToken cancellationToken = default)
+    {
+        await RequireProcessingEmployeeAsync("fulfillment.read", cancellationToken);
+
+        var record = await GetRecordForUpdateAsync(fulfillmentId, cancellationToken);
+
+        var departments = await _organizationDirectory.GetDepartmentsAsync(
+            [record.RequestingDepartmentId, record.ProcessingDepartmentId],
+            cancellationToken);
+
+        var employees = await _organizationDirectory.GetEmployeesAsync(
+            record.Packages
+                .Select(package => package.PackedByEmployeeId)
+                .Distinct()
+                .ToArray(),
+            cancellationToken);
+
+        var inventoryItemIds = record.Packages
+            .SelectMany(package => package.Items)
+            .Select(packageItem => packageItem.InventoryItemId)
+            .Distinct()
+            .ToArray();
+
+        var inventoryItems = await _inventoryService.GetItemsAsync(
+            inventoryItemIds,
+            cancellationToken);
+
+        var packages = record.Packages
+            .OrderBy(package => package.PackedAtUtc)
+            .Select(package => new FulfillmentPackingDocumentPackageResponse(
+                package.Id,
+                package.PackageNumber,
+                package.PackedByEmployeeId,
+                employees.GetValueOrDefault(package.PackedByEmployeeId)?.FullName,
+                package.Remarks,
+                package.PackedAtUtc,
+                package.Items
+                    .OrderBy(packageItem => packageItem.RequisitionItemId)
+                    .Select(packageItem =>
+                    {
+                        var inventoryItem = inventoryItems.GetValueOrDefault(
+                            packageItem.InventoryItemId);
+
+                        return new FulfillmentPackingDocumentItemResponse(
+                            packageItem.RequisitionItemId,
+                            packageItem.InventoryItemId,
+                            inventoryItem?.StockNumber,
+                            inventoryItem?.Name,
+                            inventoryItem?.UnitOfMeasure,
+                            packageItem.QuantityPacked);
+                    })
+                    .ToArray()))
+            .ToArray();
+
+        var requestingDepartment = departments.GetValueOrDefault(
+            record.RequestingDepartmentId);
+        var processingDepartment = departments.GetValueOrDefault(
+            record.ProcessingDepartmentId);
+
+        return new FulfillmentPackingDocumentResponse(
+            record.Id,
+            record.RequisitionId,
+            record.RequisitionNumber,
+            record.RequestingDepartmentId,
+            requestingDepartment?.Code,
+            requestingDepartment?.Name,
+            record.ProcessingDepartmentId,
+            processingDepartment?.Code,
+            processingDepartment?.Name,
+            DateTime.UtcNow,
+            packages.Length,
+            packages.Sum(package => package.Items.Sum(item => item.QuantityPacked)),
+            packages);
+    }
+
+    private static void EnsurePackageReplayMatches(
+        FulfillmentPackage existing,
+        CreateFulfillmentPackageRequest request)
+    {
+        var existingQuantities = existing.Items.ToDictionary(
+            item => item.RequisitionItemId,
+            item => item.QuantityPacked);
+
+        if (existingQuantities.Count != request.Items.Count ||
+            request.Items.Any(item =>
+                !existingQuantities.TryGetValue(
+                    item.RequisitionItemId,
+                    out var quantity) ||
+                quantity != item.QuantityPacked))
+        {
+            throw new FulfillmentConflictException(
+                "The request idempotency identifier was already used for " +
+                "a different package payload.");
+        }
     }
 
     private static bool IsDuplicateKeyException(Exception exception)

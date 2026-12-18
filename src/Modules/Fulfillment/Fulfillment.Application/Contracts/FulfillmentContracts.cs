@@ -156,6 +156,20 @@ public sealed record FulfillmentLocationBalanceInfo(
     decimal QuantityOnHand);
 
 /// <summary>
+/// Runs the fulfillment update together with the requisition issuance and
+/// inventory deduction inside one shared SQL Server transaction, under a
+/// per-requisition application lock. Implemented in the API host because it
+/// coordinates three module DbContexts.
+/// </summary>
+public interface IFulfillmentIssuanceUnitOfWork
+{
+    Task<T> ExecuteAsync<T>(
+        Guid requisitionId,
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// Bridges fulfillment issuance to the existing Requisitions issuance
 /// service, which remains the single stock deduction mechanism.
 /// </summary>

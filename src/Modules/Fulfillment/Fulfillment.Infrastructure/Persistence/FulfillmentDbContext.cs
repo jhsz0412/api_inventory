@@ -16,6 +16,15 @@ public sealed class FulfillmentDbContext(
     public DbSet<FulfillmentEvent> FulfillmentEvents =>
         Set<FulfillmentEvent>();
 
+    public DbSet<FulfillmentPickingRecord> FulfillmentPickingRecords =>
+        Set<FulfillmentPickingRecord>();
+
+    public DbSet<FulfillmentPackage> FulfillmentPackages =>
+        Set<FulfillmentPackage>();
+
+    public DbSet<FulfillmentPackageItem> FulfillmentPackageItems =>
+        Set<FulfillmentPackageItem>();
+
     public override Task<int> SaveChangesAsync(
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
@@ -25,6 +34,26 @@ public sealed class FulfillmentDbContext(
         // appended event as Modified. Treat every modified event as new so it
         // is inserted instead of updated.
         foreach (var entry in ChangeTracker.Entries<FulfillmentEvent>())
+        {
+            if (entry.State == EntityState.Modified)
+                entry.State = EntityState.Added;
+        }
+
+        // Picking records and packages are also append-only and assigned a
+        // domain key, so treat modified rows as new inserts.
+        foreach (var entry in ChangeTracker.Entries<FulfillmentPickingRecord>())
+        {
+            if (entry.State == EntityState.Modified)
+                entry.State = EntityState.Added;
+        }
+
+        foreach (var entry in ChangeTracker.Entries<FulfillmentPackage>())
+        {
+            if (entry.State == EntityState.Modified)
+                entry.State = EntityState.Added;
+        }
+
+        foreach (var entry in ChangeTracker.Entries<FulfillmentPackageItem>())
         {
             if (entry.State == EntityState.Modified)
                 entry.State = EntityState.Added;

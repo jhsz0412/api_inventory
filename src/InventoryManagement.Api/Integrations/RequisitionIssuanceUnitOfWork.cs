@@ -39,6 +39,21 @@ public sealed class RequisitionIssuanceUnitOfWork
         if (!_requisitionsDb.Database.IsRelational())
             return await operation(cancellationToken);
 
+        // A larger unit of work (fulfillment issuance) can already own one
+        // shared transaction for Requisitions, Inventory, and Fulfillment.
+        // In that case run inside it and let the owner commit or roll back.
+        if (_requisitionsDb.Database.CurrentTransaction is not null)
+        {
+            if (_inventoryDb.Database.CurrentTransaction is null)
+            {
+                throw new InvalidOperationException(
+                    "Requisitions already has a transaction, but Inventory does " +
+                    "not share it.");
+            }
+
+            return await operation(cancellationToken);
+        }
+
         await _requisitionsDb.Database.CloseConnectionAsync();
         await _inventoryDb.Database.CloseConnectionAsync();
 

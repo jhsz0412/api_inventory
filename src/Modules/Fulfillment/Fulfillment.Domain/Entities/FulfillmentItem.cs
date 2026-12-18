@@ -1,9 +1,9 @@
 namespace Fulfillment.Domain.Entities;
 
 /// <summary>
-/// Tracks one requisition item through preparation, issuance, and receiving.
-/// The approved quantity is an immutable snapshot; the other quantities only
-/// accumulate and never overwrite it.
+/// Tracks one requisition item through allocation, preparation, packing,
+/// issuance, and receiving. Approved quantity is an immutable snapshot; the
+/// operational quantities only accumulate and never overwrite it.
 /// </summary>
 public sealed class FulfillmentItem
 {
@@ -17,7 +17,11 @@ public sealed class FulfillmentItem
 
     public decimal ApprovedQuantity { get; private set; }
 
+    public decimal AllocatedQuantity { get; private set; }
+
     public decimal PreparedQuantity { get; private set; }
+
+    public decimal PackedQuantity { get; private set; }
 
     public decimal IssuedQuantity { get; private set; }
 
@@ -29,9 +33,15 @@ public sealed class FulfillmentItem
 
     public decimal OutstandingQuantity => ApprovedQuantity - IssuedQuantity;
 
-    public decimal RemainingToPrepareQuantity => ApprovedQuantity - PreparedQuantity;
+    public decimal RemainingToAllocateQuantity => ApprovedQuantity - AllocatedQuantity;
+
+    public decimal RemainingToPrepareQuantity => AllocatedQuantity - PreparedQuantity;
+
+    public decimal RemainingToPackQuantity => PreparedQuantity - PackedQuantity;
 
     public decimal PreparedNotIssuedQuantity => PreparedQuantity - IssuedQuantity;
+
+    public decimal PackedNotIssuedQuantity => PackedQuantity - IssuedQuantity;
 
     public decimal OutstandingToReceiveQuantity => IssuedQuantity - ReceivedQuantity;
 
@@ -73,8 +83,28 @@ public sealed class FulfillmentItem
     }
 
     /// <summary>
+    /// Accumulates an allocation that can later be prepared. Allocation never
+    /// deducts inventory stock and cannot exceed the approved quantity.
+    /// </summary>
+    public void AllocateQuantity(decimal quantity)
+    {
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(quantity),
+                "Allocated quantity must be greater than zero.");
+
+        if (AllocatedQuantity + quantity > ApprovedQuantity)
+            throw new InvalidOperationException(
+                $"Allocated quantity {AllocatedQuantity + quantity} cannot " +
+                $"exceed the approved quantity {ApprovedQuantity}.");
+
+        AllocatedQuantity += quantity;
+    }
+
+    /// <summary>
     /// Adds prepared quantity for the selected warehouse and storage location.
-    /// Preparation never deducts inventory stock.
+    /// Preparation never deducts inventory stock and cannot exceed the
+    /// allocated quantity.
     /// </summary>
     public void PrepareQuantity(
         decimal quantity,
@@ -96,6 +126,11 @@ public sealed class FulfillmentItem
                 "Storage location is required.",
                 nameof(storageLocationId));
 
+        if (PreparedQuantity + quantity > AllocatedQuantity)
+            throw new InvalidOperationException(
+                $"Prepared quantity {PreparedQuantity + quantity} cannot " +
+                $"exceed the allocated quantity {AllocatedQuantity}.");
+
         if (PreparedQuantity + quantity > ApprovedQuantity)
             throw new InvalidOperationException(
                 $"Prepared quantity {PreparedQuantity + quantity} cannot exceed " +
@@ -115,12 +150,35 @@ public sealed class FulfillmentItem
         StorageLocationId = storageLocationId;
     }
 
+    /// <summary>
+    /// Adds packed quantity. Packing never exceeds the prepared quantity.
+    /// </summary>
+    public void PackQuantity(decimal quantity)
+    {
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(quantity),
+                "Packed quantity must be greater than zero.");
+
+        if (PackedQuantity + quantity > PreparedQuantity)
+            throw new InvalidOperationException(
+                $"Packed quantity {PackedQuantity + quantity} cannot exceed " +
+                $"the prepared quantity {PreparedQuantity}.");
+
+        PackedQuantity += quantity;
+    }
+
     public void RecordIssuedQuantity(decimal quantity)
     {
         if (quantity <= 0)
             throw new ArgumentOutOfRangeException(
                 nameof(quantity),
                 "Issued quantity must be greater than zero.");
+
+        if (IssuedQuantity + quantity > PackedQuantity)
+            throw new InvalidOperationException(
+                $"Issued quantity {IssuedQuantity + quantity} cannot exceed " +
+                $"the packed quantity {PackedQuantity}.");
 
         if (IssuedQuantity + quantity > PreparedQuantity)
             throw new InvalidOperationException(

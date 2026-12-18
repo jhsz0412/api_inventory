@@ -122,47 +122,62 @@ public sealed class RequisitionIssuanceRepository
                 cancellationToken);
         }
 
-        await using var transaction =
-            await _context.Database.BeginTransactionAsync(
+        // An outer fulfillment issuance transaction may already be active on
+        // this connection. Reserve the number inside that transaction instead
+        // of opening a nested transaction that EF Core cannot support.
+        var ownsTransaction =
+            _context.Database.CurrentTransaction is null;
+
+        IDbContextTransaction? transaction = ownsTransaction
+            ? await _context.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable,
+                cancellationToken)
+            : null;
+
+        try
+        {
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                MERGE INTO dbo.RequisitionIssuanceNumberSequences WITH (HOLDLOCK) AS target
+                USING (VALUES ({year}, {month})) AS source ([Year], [Month])
+                ON target.[Year] = source.[Year]
+                   AND target.[Month] = source.[Month]
+                WHEN MATCHED THEN
+                    UPDATE SET [LastNumber] = target.[LastNumber] + 1
+                WHEN NOT MATCHED THEN
+                    INSERT ([Year], [Month], [LastNumber])
+                    VALUES (source.[Year], source.[Month], 1);
+                """,
                 cancellationToken);
 
-        await _context.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            MERGE INTO dbo.RequisitionIssuanceNumberSequences WITH (HOLDLOCK) AS target
-            USING (VALUES ({year}, {month})) AS source ([Year], [Month])
-            ON target.[Year] = source.[Year]
-               AND target.[Month] = source.[Month]
-            WHEN MATCHED THEN
-                UPDATE SET [LastNumber] = target.[LastNumber] + 1
-            WHEN NOT MATCHED THEN
-                INSERT ([Year], [Month], [LastNumber])
-                VALUES (source.[Year], source.[Month], 1);
-            """,
-            cancellationToken);
+            var nextNumber = await _context.RequisitionIssuanceNumberSequences
+                .AsNoTracking()
+                .Where(x => x.Year == year && x.Month == month)
+                .Select(x => x.LastNumber)
+                .SingleAsync(cancellationToken);
 
-        var nextNumber = await _context.RequisitionIssuanceNumberSequences
-            .AsNoTracking()
-            .Where(x => x.Year == year && x.Month == month)
-            .Select(x => x.LastNumber)
-            .SingleAsync(cancellationToken);
+            if (nextNumber > RequisitionIssuanceNumberSequence.MaximumMonthlyNumber)
+            {
+                if (transaction is not null)
+                    await transaction.RollbackAsync(cancellationToken);
 
-        if (nextNumber > RequisitionIssuanceNumberSequence.MaximumMonthlyNumber)
-        {
-            // Roll back so the sequence is not advanced further. Every retry
-            // will stop here until the month is handled explicitly.
-            await transaction.RollbackAsync(cancellationToken);
+                throw new InvalidOperationException(
+                    $"The monthly issuance sequence for {year:D4}-{month:D2} " +
+                    $"has reached its maximum of " +
+                    $"{RequisitionIssuanceNumberSequence.MaximumMonthlyNumber}. " +
+                    "No further issuance numbers can be generated for this month.");
+            }
 
-            throw new InvalidOperationException(
-                $"The monthly issuance sequence for {year:D4}-{month:D2} " +
-                $"has reached its maximum of " +
-                $"{RequisitionIssuanceNumberSequence.MaximumMonthlyNumber}. " +
-                "No further issuance numbers can be generated for this month.");
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+
+            return nextNumber;
         }
-
-        await transaction.CommitAsync(cancellationToken);
-
-        return nextNumber;
+        finally
+        {
+            if (transaction is not null)
+                await transaction.DisposeAsync();
+        }
     }
 
     private async Task<int> GetNextMonthlySequenceInMemoryAsync(

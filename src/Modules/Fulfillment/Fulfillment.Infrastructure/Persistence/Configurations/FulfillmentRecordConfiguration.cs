@@ -55,5 +55,21 @@ public sealed class FulfillmentRecordConfiguration
 
         entity.Navigation(x => x.Events)
             .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        entity.HasMany(x => x.PickingRecords)
+            .WithOne()
+            .HasForeignKey(x => x.FulfillmentRecordId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        entity.HasMany(x => x.Packages)
+            .WithOne()
+            .HasForeignKey(x => x.FulfillmentRecordId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        entity.Navigation(x => x.PickingRecords)
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        entity.Navigation(x => x.Packages)
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
     }
 }

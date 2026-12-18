@@ -53,9 +53,18 @@ public sealed class FulfillmentRecord
 
     public IReadOnlyCollection<FulfillmentEvent> Events => _events.AsReadOnly();
 
+    public IReadOnlyCollection<FulfillmentPickingRecord> PickingRecords =>
+        _pickingRecords.AsReadOnly();
+
+    public IReadOnlyCollection<FulfillmentPackage> Packages => _packages.AsReadOnly();
+
     private readonly List<FulfillmentItem> _items = [];
 
     private readonly List<FulfillmentEvent> _events = [];
+
+    private readonly List<FulfillmentPickingRecord> _pickingRecords = [];
+
+    private readonly List<FulfillmentPackage> _packages = [];
 
     private FulfillmentRecord()
     {
@@ -159,14 +168,43 @@ public sealed class FulfillmentRecord
     }
 
     /// <summary>
-    /// Records prepared quantity for one item. Preparation never deducts
-    /// inventory stock and never changes the approved quantity.
+    /// Allocates an additional quantity for one item. Allocation never deducts
+    /// inventory stock and never exceeds the approved quantity.
     /// </summary>
-    public FulfillmentItem PrepareItem(
+    public FulfillmentItem AllocateItem(
+        Guid requisitionItemId,
+        decimal quantity)
+    {
+        EnsureNotClosed();
+
+        if (Status == FulfillmentStatus.OnHold)
+            throw new InvalidOperationException(
+                "Allocation is not allowed while the fulfillment is on hold.");
+
+        var item = GetItem(requisitionItemId);
+
+        item.AllocateQuantity(quantity);
+
+        // An allocation change invalidates the previous verification.
+        VerifiedAtUtc = null;
+        VerifiedByEmployeeId = null;
+
+        Touch();
+        return item;
+    }
+
+    /// <summary>
+    /// Records prepared quantity for one item and persists a picking record.
+    /// Preparation never deducts inventory stock and never changes the
+    /// approved quantity.
+    /// </summary>
+    public FulfillmentPickingRecord PrepareItem(
         Guid requisitionItemId,
         decimal quantity,
         Guid warehouseId,
-        Guid storageLocationId)
+        Guid storageLocationId,
+        Guid pickedByEmployeeId,
+        string? remarks = null)
     {
         EnsureNotClosed();
 
@@ -177,6 +215,18 @@ public sealed class FulfillmentRecord
         var item = GetItem(requisitionItemId);
 
         item.PrepareQuantity(quantity, warehouseId, storageLocationId);
+
+        var pickingRecord = new FulfillmentPickingRecord(
+            Id,
+            item.RequisitionItemId,
+            item.InventoryItemId,
+            warehouseId,
+            storageLocationId,
+            quantity,
+            pickedByEmployeeId,
+            remarks);
+
+        _pickingRecords.Add(pickingRecord);
 
         // A new preparation invalidates the previous verification.
         VerifiedAtUtc = null;
@@ -194,7 +244,87 @@ public sealed class FulfillmentRecord
         }
 
         Touch();
-        return item;
+        return pickingRecord;
+    }
+
+    /// <summary>
+    /// Creates one package and accumulates packed quantities. Every line is
+    /// validated before any item or package is mutated, so an excessive or
+    /// duplicate line cannot partially pack a fulfillment.
+    /// </summary>
+    public FulfillmentPackage CreatePackage(
+        Guid requestId,
+        string packageNumber,
+        Guid packedByEmployeeId,
+        IReadOnlyDictionary<Guid, decimal> quantities,
+        string? remarks = null)
+    {
+        EnsureNotClosed();
+
+        if (Status == FulfillmentStatus.OnHold)
+            throw new InvalidOperationException(
+                "Packing is not allowed while the fulfillment is on hold.");
+
+        ArgumentNullException.ThrowIfNull(quantities);
+
+        if (requestId == Guid.Empty)
+            throw new ArgumentException(
+                "Request idempotency identifier is required.",
+                nameof(requestId));
+
+        if (quantities.Count == 0)
+            throw new InvalidOperationException(
+                "A package must contain at least one item quantity.");
+
+        if (_packages.Any(package => package.RequestId == requestId))
+            throw new InvalidOperationException(
+                "A package already exists for this request identifier.");
+
+        var lines = new List<(FulfillmentItem Item, decimal Quantity)>();
+
+        foreach (var (requisitionItemId, quantity) in quantities)
+        {
+            if (quantity <= 0)
+                throw new ArgumentOutOfRangeException(
+                    nameof(quantities),
+                    "Packed quantity must be greater than zero.");
+
+            if (quantity > GetItem(requisitionItemId).RemainingToPackQuantity)
+            {
+                var item = GetItem(requisitionItemId);
+                throw new InvalidOperationException(
+                    $"Packed quantity {quantity} cannot exceed the " +
+                    $"prepared quantity waiting to be packed " +
+                    $"{item.RemainingToPackQuantity}.");
+            }
+
+            lines.Add((GetItem(requisitionItemId), quantity));
+        }
+
+        var package = new FulfillmentPackage(
+            Id,
+            requestId,
+            packageNumber,
+            packedByEmployeeId,
+            remarks);
+
+        foreach (var (item, quantity) in lines)
+        {
+            package.AddItem(
+                item.RequisitionItemId,
+                item.InventoryItemId,
+                quantity);
+            item.PackQuantity(quantity);
+        }
+
+        _packages.Add(package);
+
+        // A new package invalidates the previous verification.
+        VerifiedAtUtc = null;
+        VerifiedByEmployeeId = null;
+
+        Touch();
+        return package;
     }
 
     public void MarkVerified(Guid employeeId)
@@ -208,9 +338,24 @@ public sealed class FulfillmentRecord
         if (employeeId == Guid.Empty)
             throw new ArgumentException("Verifying employee is required.", nameof(employeeId));
 
-        if (!_items.Any(x => x.PreparedNotIssuedQuantity > 0))
+        var preparedItems = _items
+            .Where(item => item.PreparedQuantity > 0)
+            .ToArray();
+
+        if (preparedItems.Length == 0)
             throw new InvalidOperationException(
-                "There is no prepared quantity waiting for verification.");
+                "Prepare and pack at least one item quantity before verification.");
+
+        if (preparedItems.Any(item =>
+                item.PackedQuantity < item.PreparedQuantity))
+        {
+            throw new InvalidOperationException(
+                "All prepared quantities must be packed before verification.");
+        }
+
+        if (!preparedItems.Any(item => item.PackedNotIssuedQuantity > 0))
+            throw new InvalidOperationException(
+                "There is no packed quantity waiting for verification.");
 
         VerifiedByEmployeeId = employeeId;
         VerifiedAtUtc = DateTime.UtcNow;
@@ -227,11 +372,11 @@ public sealed class FulfillmentRecord
 
         if (!VerifiedAtUtc.HasValue)
             throw new InvalidOperationException(
-                "The prepared items must be verified before inventory is issued.");
+                "The packed items must be verified before inventory is issued.");
 
-        if (!_items.Any(x => x.PreparedNotIssuedQuantity > 0))
+        if (!_items.Any(x => x.PackedNotIssuedQuantity > 0))
             throw new InvalidOperationException(
-                "There is no verified quantity waiting to be issued.");
+                "There is no verified packed quantity waiting to be issued.");
     }
 
     public void RecordIssued(
@@ -242,8 +387,6 @@ public sealed class FulfillmentRecord
         if (issuedQuantities.Count == 0)
             throw new InvalidOperationException(
                 "An issuance must contain at least one quantity.");
-
-        var previousStatus = Status;
 
         foreach (var (requisitionItemId, quantity) in issuedQuantities)
             GetItem(requisitionItemId).RecordIssuedQuantity(quantity);
@@ -257,17 +400,10 @@ public sealed class FulfillmentRecord
             Status = FulfillmentStatus.PartiallyReleased;
         }
 
-        // Any new prepared quantity needs a new verification.
-        if (issuedQuantities.Count > 0)
-        {
-            VerifiedAtUtc = null;
-            VerifiedByEmployeeId = null;
-        }
-
-        if (previousStatus != Status)
-            Touch();
-        else
-            Touch();
+        // Remaining packed quantities were already covered by the existing
+        // verification. New allocation, preparation, or packing invalidates
+        // verification in those methods.
+        Touch();
     }
 
     public void RecordReceived(

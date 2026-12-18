@@ -16,6 +16,18 @@ public interface IFulfillmentRepository
         Guid id,
         CancellationToken cancellationToken = default);
 
+    Task<Guid?> GetRequisitionIdByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Clears tracked changes and loads the record again from the database.
+    /// Used after a concurrency conflict to read the committed state.
+    /// </summary>
+    Task<FulfillmentRecord?> ReloadByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
     Task<FulfillmentRecord?> GetByRequisitionIdAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default);
