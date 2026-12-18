@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Requisitions.Application.DTOs;
+using Requisitions.Application.Contracts;
 using Requisitions.Application.Interfaces;
 
 namespace Requisitions.Presentation.Controllers;
@@ -69,13 +70,24 @@ public sealed class RequisitionsController : ControllerBase
 
     [HttpGet]
     [Authorize(Policy = "permission:requisitions.read")]
-    [ProducesResponseType(typeof(IReadOnlyCollection<RequisitionResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyCollection<RequisitionResponse>>> GetAll(
+    // No query retains the legacy array. paged=true enables the list envelope.
+    [ProducesResponseType(typeof(RequisitionListResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<object>> GetAll(
+        [FromQuery] RequisitionListRequest request,
+        [FromServices] IRequisitionListQuery listQuery,
         CancellationToken cancellationToken)
     {
-        var requisitions = await _service.GetAllAsync(cancellationToken);
-
-        return Ok(requisitions);
+        if (Request.Query.Count == 0)
+            return Ok(await _service.GetAllAsync(cancellationToken));
+        try
+        {
+            return Ok(await listQuery.GetAsync(request, cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
     }
 
     [HttpGet("{id:guid}")]
