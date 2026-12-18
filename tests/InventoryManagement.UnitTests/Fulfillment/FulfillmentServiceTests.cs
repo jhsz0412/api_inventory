@@ -736,6 +736,395 @@ public class FulfillmentServiceTests
     }
 
     [Fact]
+    public async Task Dashboard_ProcessingDepartment_ReportsPreparationIssuanceReceivingAndActivity()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        app.Inventory.SetAvailableAt(app.LocationId, 10m);
+        var processing = app.CreateService(app.ProcessingAccessContext);
+
+        var acceptedOnly = app.AddRequisition(
+            "CS-26-12-101", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        await processing.AcceptAsync(
+            acceptedOnly.RequisitionId, app.ProcessingEmployeeId);
+
+        var awaitingVerification = app.AddRequisition(
+            "CS-26-12-102", app.SecondDepartmentId, app.SecondRequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var awaitingVerificationAccepted = await processing.AcceptAsync(
+            awaitingVerification.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, awaitingVerification,
+            awaitingVerificationAccepted.FulfillmentId, 10m);
+
+        var readyForIssuance = app.AddRequisition(
+            "CS-26-12-103", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var readyForIssuanceAccepted = await processing.AcceptAsync(
+            readyForIssuance.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, readyForIssuance,
+            readyForIssuanceAccepted.FulfillmentId, 10m);
+        await processing.VerifyAsync(
+            readyForIssuanceAccepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var beingPrepared = app.AddRequisition(
+            "CS-26-12-104", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var beingPreparedAccepted = await processing.AcceptAsync(
+            beingPrepared.RequisitionId, app.ProcessingEmployeeId);
+        var beingPreparedItemId = beingPrepared.Items.Single().RequisitionItemId;
+        await processing.AllocateAsync(
+            beingPreparedAccepted.FulfillmentId,
+            beingPreparedItemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
+        await processing.PrepareAsync(
+            beingPreparedAccepted.FulfillmentId,
+            beingPreparedItemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 4m
+            },
+            app.ProcessingEmployeeId);
+
+        var partiallyReceived = app.AddRequisition(
+            "CS-26-12-105", app.SecondDepartmentId, app.SecondRequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var partiallyReceivedAccepted = await processing.AcceptAsync(
+            partiallyReceived.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, partiallyReceived,
+            partiallyReceivedAccepted.FulfillmentId, 10m);
+        await VerifyAndIssueAsync(
+            processing, app, partiallyReceived,
+            partiallyReceivedAccepted.FulfillmentId, 10m);
+        var partialSource = app.CreateReceivingSource(
+            partiallyReceived, partiallyReceivedAccepted.FulfillmentId,
+            "DEL-PARTIAL");
+        app.RegisterDispatchedDeliveryForDashboard(partiallyReceived, partialSource);
+        var partialReceiving = app.CreateReceivingService(
+            app.ProcessingAccessContext, partialSource);
+        var partialDeliveryId = partialSource.Delivery.Id;
+        var partialDeliveryItemId = partialSource.Delivery.Items[0].Id;
+        await partialReceiving.ReceiveAsync(
+            partialDeliveryId,
+            new ReceiveDeliveryRequest(
+                Guid.NewGuid(),
+                app.RequesterId,
+                [new(partialDeliveryItemId, 4m)],
+                "First batch"),
+            CancellationToken.None);
+        var firstExceptionDetails = await partialReceiving.RecordExceptionAsync(
+            partialDeliveryId,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), partialDeliveryItemId, "MissingQuantity", 2m,
+                "Shortage one"),
+            CancellationToken.None);
+        var openException = Assert.Single(firstExceptionDetails.Exceptions);
+        var secondExceptionDetails = await partialReceiving.RecordExceptionAsync(
+            partialDeliveryId,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), partialDeliveryItemId, "IncorrectQuantity", 1m,
+                "Shortage two"),
+            CancellationToken.None);
+        var underReviewException = secondExceptionDetails.Exceptions
+            .Single(exception => exception.Id != openException.Id);
+        await partialReceiving.ReviewExceptionAsync(
+            partialDeliveryId,
+            underReviewException.Id,
+            new ReviewReceivingExceptionRequest(Guid.NewGuid()),
+            CancellationToken.None);
+
+        var completedRequisition = app.AddRequisition(
+            "CS-26-12-106", app.SecondDepartmentId, app.SecondRequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var completedAccepted = await processing.AcceptAsync(
+            completedRequisition.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, completedRequisition,
+            completedAccepted.FulfillmentId, 10m);
+        await VerifyAndIssueAsync(
+            processing, app, completedRequisition,
+            completedAccepted.FulfillmentId, 10m);
+        var completedSource = app.CreateReceivingSource(
+            completedRequisition, completedAccepted.FulfillmentId,
+            "DEL-COMPLETE");
+        app.RegisterDispatchedDeliveryForDashboard(
+            completedRequisition, completedSource);
+        var completedReceiving = app.CreateReceivingService(
+            app.ProcessingAccessContext, completedSource);
+        await completedReceiving.ReceiveAsync(
+            completedSource.Delivery.Id,
+            new ReceiveDeliveryRequest(
+                Guid.NewGuid(),
+                app.SecondRequesterId,
+                [new(completedSource.Delivery.Items[0].Id, 10m)],
+                null),
+            CancellationToken.None);
+        var completedDetails = await processing.GetByIdAsync(
+            completedAccepted.FulfillmentId);
+        Assert.Equal("Completed", completedDetails!.FulfillmentStatus);
+
+        var dashboard = await processing.GetDashboardAsync();
+
+        Assert.Equal("ProcessingDepartment", dashboard.AccessScope);
+        Assert.Equal(app.ProcessingDepartmentId, dashboard.DepartmentId);
+        Assert.Null(dashboard.Requesting);
+
+        var operations = Assert.IsType<FulfillmentDashboardOperationsResponse>(
+            dashboard.Operations);
+        Assert.Equal(0, operations.PendingAcceptance);
+        Assert.Equal(5, operations.InProgress);
+        Assert.Equal(0, operations.OnHold);
+        Assert.Equal(0, operations.PreparingDeliveries);
+        Assert.Equal(0, operations.ReadyForDispatchDeliveries);
+        Assert.Equal(2, operations.DispatchedDeliveries);
+        Assert.Equal(6, operations.AcceptedFulfillmentRecords);
+        Assert.Equal(2, operations.IssuedFulfillmentRecords);
+        Assert.Equal(1, operations.ItemsBeingPrepared);
+        Assert.Equal(1, operations.ItemsAwaitingVerification);
+        Assert.Equal(1, operations.ItemsReadyForIssuance);
+        Assert.Equal(1, operations.DispatchedAwaitingReceivingDeliveries);
+        Assert.Equal(1, operations.PartiallyReceivedDeliveries);
+        Assert.Equal(1, operations.OpenDiscrepancies);
+        Assert.Equal(1, operations.UnderReviewDiscrepancies);
+        Assert.Equal(0, operations.ResolvedDiscrepancies);
+        Assert.Equal(1, operations.CompletedFulfillments);
+
+        Assert.Equal(6, operations.Timings.ApprovalToAcceptance.SampleCount);
+        Assert.NotNull(operations.Timings.ApprovalToAcceptance.AverageHours);
+        Assert.Equal(3, operations.Timings.AcceptanceToVerification.SampleCount);
+        Assert.Equal(2, operations.Timings.IssuanceToDispatch.SampleCount);
+        Assert.Equal(2, operations.Timings.DispatchToFirstReceiving.SampleCount);
+
+        Assert.Equal(10, operations.RecentActivity.Count);
+        Assert.Equal(
+            operations.RecentActivity.Count,
+            operations.RecentActivity.Select(activity => activity.Id).Distinct().Count());
+        Assert.Contains(operations.RecentActivity, activity =>
+            activity.ActivityType == "Completed");
+        Assert.Contains(operations.RecentActivity, activity =>
+            activity.ActivityType == "DiscrepancyUnderReview");
+        Assert.True(operations.RecentActivity
+            .Zip(operations.RecentActivity.Skip(1),
+                (left, right) => left.OccurredAtUtc >= right.OccurredAtUtc)
+            .All(ordered => ordered));
+    }
+
+    [Fact]
+    public async Task Dashboard_RequestingDepartment_ReportsScopedTotalsAndDiscrepanciesWithoutOperations()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        app.Inventory.SetAvailableAt(app.LocationId, 10m);
+        var processing = app.CreateService(app.ProcessingAccessContext);
+
+        app.AddRequisition(
+            "CS-26-12-201", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-4));
+
+        var partiallyReceived = app.AddRequisition(
+            "CS-26-12-202", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-3));
+        var partiallyReceivedAccepted = await processing.AcceptAsync(
+            partiallyReceived.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, partiallyReceived,
+            partiallyReceivedAccepted.FulfillmentId, 10m);
+        await VerifyAndIssueAsync(
+            processing, app, partiallyReceived,
+            partiallyReceivedAccepted.FulfillmentId, 10m);
+        var partialSource = app.CreateReceivingSource(
+            partiallyReceived, partiallyReceivedAccepted.FulfillmentId,
+            "DEL-OWN-PARTIAL");
+        app.RegisterDispatchedDeliveryForDashboard(partiallyReceived, partialSource);
+        var partialReceiving = app.CreateReceivingService(
+            app.ProcessingAccessContext, partialSource);
+        var partialDeliveryId = partialSource.Delivery.Id;
+        var partialDeliveryItemId = partialSource.Delivery.Items[0].Id;
+        await partialReceiving.ReceiveAsync(
+            partialDeliveryId,
+            new ReceiveDeliveryRequest(
+                Guid.NewGuid(),
+                app.RequesterId,
+                [new(partialDeliveryItemId, 4m)],
+                "Partial delivery"),
+            CancellationToken.None);
+        var reportedOpen = await partialReceiving.RecordExceptionAsync(
+            partialDeliveryId,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), partialDeliveryItemId, "MissingQuantity", 2m,
+                "Open shortage"),
+            CancellationToken.None);
+        var openException = Assert.Single(reportedOpen.Exceptions);
+        var reportedReview = await partialReceiving.RecordExceptionAsync(
+            partialDeliveryId,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), partialDeliveryItemId, "DamagedItem", 1m,
+                "Damaged item under review"),
+            CancellationToken.None);
+        var underReviewException = reportedReview.Exceptions
+            .Single(exception => exception.Id != openException.Id);
+        await partialReceiving.ReviewExceptionAsync(
+            partialDeliveryId,
+            underReviewException.Id,
+            new ReviewReceivingExceptionRequest(Guid.NewGuid()),
+            CancellationToken.None);
+        var reportedResolvable = await partialReceiving.RecordExceptionAsync(
+            partialDeliveryId,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), partialDeliveryItemId, "IncorrectQuantity", 1m,
+                "Resolvable quantity issue"),
+            CancellationToken.None);
+        var resolvableException = reportedResolvable.Exceptions
+            .Single(exception => exception.Status == "Open" &&
+                                 exception.Id != openException.Id);
+        await partialReceiving.ReviewExceptionAsync(
+            partialDeliveryId,
+            resolvableException.Id,
+            new ReviewReceivingExceptionRequest(Guid.NewGuid()),
+            CancellationToken.None);
+        await partialReceiving.ResolveExceptionAsync(
+            partialDeliveryId,
+            resolvableException.Id,
+            new ResolveReceivingExceptionRequest(
+                Guid.NewGuid(),
+                "Verified delivery documents",
+                "No stock adjustment required",
+                null),
+            CancellationToken.None);
+
+        var completedRequisition = app.AddRequisition(
+            "CS-26-12-203", app.RequestingDepartmentId, app.RequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-2));
+        var completedAccepted = await processing.AcceptAsync(
+            completedRequisition.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, completedRequisition,
+            completedAccepted.FulfillmentId, 10m);
+        await VerifyAndIssueAsync(
+            processing, app, completedRequisition,
+            completedAccepted.FulfillmentId, 10m);
+        var completedSource = app.CreateReceivingSource(
+            completedRequisition, completedAccepted.FulfillmentId,
+            "DEL-OWN-COMPLETE");
+        app.RegisterDispatchedDeliveryForDashboard(
+            completedRequisition, completedSource);
+        var completedReceiving = app.CreateReceivingService(
+            app.ProcessingAccessContext, completedSource);
+        await completedReceiving.ReceiveAsync(
+            completedSource.Delivery.Id,
+            new ReceiveDeliveryRequest(
+                Guid.NewGuid(),
+                app.RequesterId,
+                [new(completedSource.Delivery.Items[0].Id, 10m)],
+                null),
+            CancellationToken.None);
+        var completedDetails = await processing.GetByIdAsync(
+            completedAccepted.FulfillmentId);
+        Assert.Equal("Completed", completedDetails!.FulfillmentStatus);
+
+        var otherDepartment = app.AddRequisition(
+            "CS-26-12-204", app.SecondDepartmentId, app.SecondRequesterId,
+            approvedAtUtc: DateTime.UtcNow.AddHours(-1));
+        var otherAccepted = await processing.AcceptAsync(
+            otherDepartment.RequisitionId, app.ProcessingEmployeeId);
+        await PrepareAndPackAsync(
+            processing, app, otherDepartment, otherAccepted.FulfillmentId, 10m);
+        await VerifyAndIssueAsync(
+            processing, app, otherDepartment, otherAccepted.FulfillmentId, 10m);
+        var otherSource = app.CreateReceivingSource(
+            otherDepartment, otherAccepted.FulfillmentId, "DEL-OTHER-001");
+        app.RegisterDispatchedDeliveryForDashboard(otherDepartment, otherSource);
+        var otherReceiving = app.CreateReceivingService(
+            app.ProcessingAccessContext, otherSource);
+        await otherReceiving.ReceiveAsync(
+            otherSource.Delivery.Id,
+            new ReceiveDeliveryRequest(
+                Guid.NewGuid(),
+                app.SecondRequesterId,
+                [new(otherSource.Delivery.Items[0].Id, 3m)],
+                "Other department partial"),
+            CancellationToken.None);
+        await otherReceiving.RecordExceptionAsync(
+            otherSource.Delivery.Id,
+            new RecordReceivingExceptionRequest(
+                Guid.NewGuid(), otherSource.Delivery.Items[0].Id,
+                "MissingQuantity", 2m, "Other department issue"),
+            CancellationToken.None);
+
+        var requestingService = app.CreateService(app.RequestingAccessContext);
+        var dashboard = await requestingService.GetDashboardAsync();
+
+        Assert.Equal("RequestingDepartment", dashboard.AccessScope);
+        Assert.Equal(app.RequestingDepartmentId, dashboard.DepartmentId);
+        Assert.Null(dashboard.Operations);
+
+        Assert.Equal(3, dashboard.Requisitions.Count);
+        Assert.DoesNotContain(dashboard.Requisitions, row =>
+            row.RequisitionId == otherDepartment.RequisitionId);
+        Assert.Equal(2, dashboard.Deliveries.Count);
+        Assert.All(dashboard.Deliveries, row =>
+            Assert.Equal(app.RequestingDepartmentId,
+                app.Requisitions.Requisitions[row.RequisitionId].DepartmentId));
+        Assert.DoesNotContain(dashboard.Deliveries, row =>
+            row.DeliveryNumber == "DEL-OTHER-001");
+        Assert.Equal("PartiallyReceived", dashboard.Deliveries
+            .Single(row => row.DeliveryNumber == "DEL-OWN-PARTIAL").ReceivingStatus);
+        Assert.Equal("Received", dashboard.Deliveries
+            .Single(row => row.DeliveryNumber == "DEL-OWN-COMPLETE").ReceivingStatus);
+
+        var requesting = Assert.IsType<FulfillmentDashboardRequestingResponse>(
+            dashboard.Requesting);
+        var statusCounts = requesting.RequisitionStatuses
+            .ToDictionary(row => row.Status, row => row.Count);
+        Assert.Equal(3, statusCounts.Values.Sum());
+        Assert.Equal(1, statusCounts["Pending"]);
+        Assert.Equal(1, statusCounts["PartiallyReceived"]);
+        Assert.Equal(1, statusCounts["Completed"]);
+
+        Assert.Equal(3, requesting.ItemCount);
+        Assert.Equal(2, requesting.ItemsFullyIssued);
+        Assert.Equal(0, requesting.ItemsPartiallyIssued);
+        Assert.Equal(1, requesting.ItemsNotIssued);
+        Assert.Equal(30m, requesting.ApprovedQuantity);
+        Assert.Equal(20m, requesting.IssuedQuantity);
+        Assert.Equal(14m, requesting.ReceivedQuantity);
+        Assert.Equal(10m, requesting.OutstandingIssueQuantity);
+        Assert.Equal(6m, requesting.OutstandingReceiptQuantity);
+        Assert.Equal(2, requesting.DispatchedDeliveries);
+        Assert.Equal(1, requesting.ReceivedDeliveries);
+        Assert.Equal(1, requesting.PartiallyReceivedDeliveries);
+        Assert.Equal(1, requesting.OutstandingDeliveries);
+        Assert.Equal(1, requesting.OpenDiscrepancies);
+        Assert.Equal(1, requesting.UnderReviewDiscrepancies);
+        Assert.Equal(1, requesting.ResolvedDiscrepancies);
+
+        Assert.Equal(3, requesting.Discrepancies.Count);
+        Assert.All(requesting.Discrepancies, row =>
+        {
+            Assert.Equal("CS-26-12-202", row.RequisitionNumber);
+            Assert.Equal("DEL-OWN-PARTIAL", row.DeliveryNumber);
+            Assert.DoesNotContain("Other department", row.Description);
+        });
+        Assert.Equal(
+            ["DamagedItem", "IncorrectQuantity", "MissingQuantity"],
+            requesting.Discrepancies.Select(row => row.Type).OrderBy(type => type));
+        Assert.Equal(
+            ["Open", "Resolved", "UnderReview"],
+            requesting.Discrepancies.Select(row => row.Status).OrderBy(status => status));
+
+        Assert.Equal(2, dashboard.Summary.OpenRequisitions);
+        Assert.Equal(1, dashboard.Summary.CompletedRequisitions);
+        Assert.Equal(0, dashboard.Summary.OpenDeliveries);
+        Assert.Equal(2, dashboard.Summary.DispatchedDeliveries);
+    }
+
+    [Fact]
     public async Task Hold_BlocksPreparation_AndResumeRestoresStatus()
     {
         await using var app = await FulfillmentTestApp.CreateAsync();
@@ -1513,6 +1902,77 @@ public class FulfillmentServiceTests
                 },
                 app.ProcessingEmployeeId));
     }
+
+    private static async Task PrepareAndPackAsync(
+        FulfillmentService service,
+        FulfillmentTestApp app,
+        FulfillmentRequisitionSource requisition,
+        Guid fulfillmentId,
+        decimal quantity)
+    {
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            fulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = quantity },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            fulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = quantity
+            },
+            app.ProcessingEmployeeId);
+        await service.CreatePackageAsync(
+            fulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items =
+                [
+                    new CreateFulfillmentPackageItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityPacked = quantity
+                    }
+                ]
+            },
+            app.ProcessingEmployeeId);
+    }
+
+    private static async Task<FulfillmentDetailsResponse> VerifyAndIssueAsync(
+        FulfillmentService service,
+        FulfillmentTestApp app,
+        FulfillmentRequisitionSource requisition,
+        Guid fulfillmentId,
+        decimal quantity)
+    {
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.VerifyAsync(
+            fulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+        return await service.IssueAsync(
+            fulfillmentId,
+            new IssueFulfillmentRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items =
+                [
+                    new IssueFulfillmentItemRequest
+                    {
+                        RequisitionItemId = itemId,
+                        QuantityIssued = quantity
+                    }
+                ]
+            },
+            app.ProcessingEmployeeId);
+    }
 }
 
 internal sealed class FakeReceivingSource(ReceivingDelivery delivery, ReceivingIssuance issuance)
@@ -1591,6 +2051,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
     public FakeFulfillmentIssuanceGateway IssuanceGateway { get; }
     public FakeFulfillmentDeliveryLookup DeliveryLookup { get; }
     public FakeFulfillmentProcessingDepartment ProcessingDepartment { get; }
+    public FakeReceivingDeliverySource ReceivingDeliverySource { get; } = new();
 
     public Guid RequestingDepartmentId { get; }
     public Guid SecondDepartmentId { get; }
@@ -1770,11 +2231,14 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         return deliveryId;
     }
 
-    public FakeReceivingSource CreateReceivingSource(FulfillmentRequisitionSource requisition, Guid fulfillmentId)
+    public FakeReceivingSource CreateReceivingSource(
+        FulfillmentRequisitionSource requisition,
+        Guid fulfillmentId,
+        string deliveryNumber = "DEL-01")
     {
         var item = requisition.Items.Single();
         var issuanceId = Guid.NewGuid();
-        return new FakeReceivingSource(new ReceivingDelivery(Guid.NewGuid(), "DEL-01", requisition.RequisitionId,
+        return new FakeReceivingSource(new ReceivingDelivery(Guid.NewGuid(), deliveryNumber, requisition.RequisitionId,
             requisition.RequisitionNumber, "Accounting", fulfillmentId, issuanceId, DateTime.UtcNow, true,
             [new ReceivingDeliveryLine(Guid.NewGuid(), item.InventoryItemId, LocationId, item.QuantityRequested)]),
             new ReceivingIssuance(issuanceId, requisition.RequisitionId, "ISS-01", "Issued",
@@ -1785,6 +2249,23 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
     public FulfillmentReceivingService CreateReceivingService(AccessContext accessContext, FakeReceivingSource source) =>
         new(new ReceivingRepository(_db), _repository, source, new FakeFulfillmentIssuanceUnitOfWork(),
             ProcessingDepartment, new SingleAccessContextProvider(accessContext), Organization, Inventory, source);
+
+    public void RegisterDispatchedDeliveryForDashboard(
+        FulfillmentRequisitionSource requisition,
+        FakeReceivingSource source)
+    {
+        ReceivingDeliverySource.Dispatched.Add(source.Delivery);
+        var dispatchedAtUtc = source.Delivery.DispatchedAtUtc ??
+            throw new InvalidOperationException("The receiving source must be dispatched.");
+        DeliveryLookup.Deliveries[source.Delivery.Id] = new FulfillmentDeliveryProgress(
+            source.Delivery.Id,
+            requisition.RequisitionId,
+            source.Delivery.Number,
+            "Dispatched",
+            dispatchedAtUtc.AddHours(-1),
+            dispatchedAtUtc.AddMinutes(-30),
+            dispatchedAtUtc);
+    }
 
     public FulfillmentService CreateService(AccessContext accessContext)
     {
@@ -1798,6 +2279,8 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             IssuanceGateway,
             new FakeFulfillmentIssuanceUnitOfWork(),
             DeliveryLookup,
+            new ReceivingRepository(_db),
+            ReceivingDeliverySource,
             new SingleAccessContextProvider(accessContext));
     }
 
@@ -2102,6 +2585,30 @@ internal sealed class FakeFulfillmentInventory : IFulfillmentInventoryService
             balances.Sum(balance => balance.QuantityOnHand),
             balances));
     }
+}
+
+internal sealed class FakeReceivingDeliverySource : IReceivingDeliverySource
+{
+    public List<ReceivingDelivery> Dispatched { get; } = [];
+
+    public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
+        CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(Dispatched.ToArray());
+
+    public Task<ReceivingDelivery?> GetByIdAsync(
+        Guid id,
+        CancellationToken token) =>
+        Task.FromResult<ReceivingDelivery?>(
+            Dispatched.FirstOrDefault(delivery => delivery.Id == id));
+
+    public Task<ReceivingIssuance?> GetIssuanceAsync(
+        Guid id,
+        CancellationToken token) =>
+        Task.FromResult<ReceivingIssuance?>(null);
+
+    public Task<IReadOnlyList<ReceivingEmployee>> GetActiveReceiversAsync(
+        CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ReceivingEmployee>>([]);
 }
 
 internal sealed class FakeFulfillmentDeliveryLookup : IFulfillmentDeliveryLookup

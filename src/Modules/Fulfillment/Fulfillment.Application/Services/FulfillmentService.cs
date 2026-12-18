@@ -28,6 +28,8 @@ public sealed class FulfillmentService : IFulfillmentService
     private readonly IFulfillmentIssuanceGateway _issuanceGateway;
     private readonly IFulfillmentIssuanceUnitOfWork _issuanceUnitOfWork;
     private readonly IFulfillmentDeliveryLookup _deliveryLookup;
+    private readonly IReceivingRepository _receivingRepository;
+    private readonly IReceivingDeliverySource _receivingDeliverySource;
     private readonly IAccessContextProvider _accessContextProvider;
 
     public FulfillmentService(
@@ -40,6 +42,8 @@ public sealed class FulfillmentService : IFulfillmentService
         IFulfillmentIssuanceGateway issuanceGateway,
         IFulfillmentIssuanceUnitOfWork issuanceUnitOfWork,
         IFulfillmentDeliveryLookup deliveryLookup,
+        IReceivingRepository receivingRepository,
+        IReceivingDeliverySource receivingDeliverySource,
         IAccessContextProvider accessContextProvider)
     {
         _repository = repository;
@@ -51,6 +55,8 @@ public sealed class FulfillmentService : IFulfillmentService
         _issuanceGateway = issuanceGateway;
         _issuanceUnitOfWork = issuanceUnitOfWork;
         _deliveryLookup = deliveryLookup;
+        _receivingRepository = receivingRepository;
+        _receivingDeliverySource = receivingDeliverySource;
         _accessContextProvider = accessContextProvider;
     }
 
@@ -247,6 +253,8 @@ public sealed class FulfillmentService : IFulfillmentService
             cancellationToken);
         var records = await _repository.GetAllAsync(cancellationToken);
         var deliveries = await _deliveryLookup.GetAllAsync(cancellationToken);
+        var dispatchedReceivingDeliveries =
+            await _receivingDeliverySource.GetDispatchedAsync(cancellationToken);
 
         var recordsByRequisition = records
             .GroupBy(record => record.RequisitionId)
@@ -296,6 +304,37 @@ public sealed class FulfillmentService : IFulfillmentService
             record => record.Status == FulfillmentStatus.OnHold);
         var completedRequisitions = records.Count(
             record => record.Status == FulfillmentStatus.Completed);
+        var acceptedFulfillmentRecords = records.Count(
+            record => record.Status != FulfillmentStatus.Cancelled);
+        var issuedFulfillmentRecords = records.Count(
+            record => record.Items.Any(item => item.IssuedQuantity > 0));
+
+        var itemsBeingPrepared = 0;
+        var itemsAwaitingVerification = 0;
+        var itemsReadyForIssuance = 0;
+
+        foreach (var record in activeRecords)
+        {
+            var isVerified = record.VerifiedAtUtc.HasValue;
+
+            foreach (var item in record.Items)
+            {
+                if (item.PackedNotIssuedQuantity > 0)
+                {
+                    if (isVerified)
+                        itemsReadyForIssuance++;
+                    else
+                        itemsAwaitingVerification++;
+                }
+                else if (item.AllocatedQuantity > 0 &&
+                         (item.RemainingToAllocateQuantity > 0 ||
+                          item.RemainingToPrepareQuantity > 0 ||
+                          item.RemainingToPackQuantity > 0))
+                {
+                    itemsBeingPrepared++;
+                }
+            }
+        }
 
         var preparingDeliveries = deliveries.Count(
             delivery => string.Equals(
@@ -310,6 +349,56 @@ public sealed class FulfillmentService : IFulfillmentService
                 delivery.Status,
                 "Dispatched",
                 StringComparison.OrdinalIgnoreCase));
+
+        var scopeRequisitionIds = records
+            .Select(record => record.RequisitionId)
+            .Concat(requisitions.Select(requisition => requisition.RequisitionId))
+            .Concat(deliveries.Select(delivery => delivery.RequisitionId))
+            .Concat(dispatchedReceivingDeliveries.Select(delivery => delivery.RequisitionId))
+            .Distinct()
+            .ToArray();
+        var ledger = await GetReceivingLedgerAsync(
+            scopeRequisitionIds,
+            cancellationToken);
+
+        var receivedByDelivery = ledger.Receipts
+            .GroupBy(receipt => receipt.DeliveryId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Sum(receipt =>
+                    receipt.Lines.Sum(line => line.QuantityReceived)));
+
+        var dispatchedAwaitingReceiving = 0;
+        var partiallyReceivedDeliveries = 0;
+
+        foreach (var delivery in dispatchedReceivingDeliveries)
+        {
+            var expectedQuantity = delivery.Items.Sum(
+                item => item.QuantityDispatched);
+            var receivedQuantity = receivedByDelivery.GetValueOrDefault(
+                delivery.Id);
+
+            if (expectedQuantity > 0 && receivedQuantity >= expectedQuantity)
+                continue;
+
+            dispatchedAwaitingReceiving++;
+
+            if (expectedQuantity > 0 && receivedQuantity > 0)
+                partiallyReceivedDeliveries++;
+        }
+
+        var openDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.Open);
+        var underReviewDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.UnderReview);
+        var resolvedDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.Resolved);
+
+        var timings = BuildTimings(records, deliveries);
+        var recentActivity = BuildRecentActivity(
+            records,
+            requisitions,
+            deliveries);
 
         return new FulfillmentDashboardResponse(
             accessScope,
@@ -327,7 +416,239 @@ public sealed class FulfillmentService : IFulfillmentService
                 OnHold: onHold,
                 PreparingDeliveries: preparingDeliveries,
                 ReadyForDispatchDeliveries: readyDeliveries,
-                DispatchedDeliveries: dispatchedDeliveries));
+                DispatchedDeliveries: dispatchedDeliveries,
+                AcceptedFulfillmentRecords: acceptedFulfillmentRecords,
+                IssuedFulfillmentRecords: issuedFulfillmentRecords,
+                ItemsBeingPrepared: itemsBeingPrepared,
+                ItemsAwaitingVerification: itemsAwaitingVerification,
+                ItemsReadyForIssuance: itemsReadyForIssuance,
+                DispatchedAwaitingReceivingDeliveries: dispatchedAwaitingReceiving,
+                PartiallyReceivedDeliveries: partiallyReceivedDeliveries,
+                OpenDiscrepancies: openDiscrepancies,
+                UnderReviewDiscrepancies: underReviewDiscrepancies,
+                ResolvedDiscrepancies: resolvedDiscrepancies,
+                CompletedFulfillments: completedRequisitions,
+                Timings: timings,
+                RecentActivity: recentActivity),
+            Requesting: null);
+    }
+
+    private async Task<ReceivingLedger> GetReceivingLedgerAsync(
+        IReadOnlyCollection<Guid> requisitionIds,
+        CancellationToken cancellationToken)
+    {
+        return requisitionIds.Count == 0
+            ? new ReceivingLedger([], [], [])
+            : await _receivingRepository.GetAsync(
+                requisitionIds,
+                cancellationToken);
+    }
+
+    private static FulfillmentDashboardTimingsResponse BuildTimings(
+        IReadOnlyCollection<FulfillmentRecord> records,
+        IReadOnlyCollection<FulfillmentDeliveryProgress> deliveries)
+    {
+        var approvalToAcceptance = new List<double>();
+        var acceptanceToVerification = new List<double>();
+        var issuanceToDispatch = new List<double>();
+        var dispatchToFirstReceiving = new List<double>();
+
+        var dispatchTimesByRequisition = deliveries
+            .Where(delivery => delivery.DispatchedAtUtc.HasValue)
+            .GroupBy(delivery => delivery.RequisitionId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .Select(delivery => delivery.DispatchedAtUtc!.Value)
+                    .ToArray());
+
+        foreach (var record in records)
+        {
+            if (record.AcceptedAtUtc >= record.FinalApprovedAtUtc)
+            {
+                approvalToAcceptance.Add(
+                    (record.AcceptedAtUtc - record.FinalApprovedAtUtc).TotalHours);
+            }
+
+            if (record.VerifiedAtUtc is DateTime verifiedAt &&
+                verifiedAt >= record.AcceptedAtUtc)
+            {
+                acceptanceToVerification.Add(
+                    (verifiedAt - record.AcceptedAtUtc).TotalHours);
+            }
+
+            var dispatchTimes = dispatchTimesByRequisition.GetValueOrDefault(
+                record.RequisitionId);
+
+            if (dispatchTimes is not { Length: > 0 })
+                continue;
+
+            var latestIssuedAt = record.Events
+                .Where(evt => evt.EventType == FulfillmentEventType.InventoryIssued)
+                .Select(evt => evt.OccurredAtUtc)
+                .DefaultIfEmpty()
+                .Max();
+
+            if (latestIssuedAt != default)
+            {
+                var nextDispatch = dispatchTimes
+                    .Where(dispatchedAt => dispatchedAt >= latestIssuedAt)
+                    .DefaultIfEmpty()
+                    .Min();
+
+                if (nextDispatch != default)
+                {
+                    issuanceToDispatch.Add(
+                        (nextDispatch - latestIssuedAt).TotalHours);
+                }
+            }
+
+            var firstReceivedAt = record.Events
+                .Where(evt => evt.EventType == FulfillmentEventType.ItemsReceived)
+                .Select(evt => evt.OccurredAtUtc)
+                .DefaultIfEmpty()
+                .Min();
+
+            if (firstReceivedAt != default)
+            {
+                var firstDispatch = dispatchTimes.Min();
+
+                if (firstReceivedAt >= firstDispatch)
+                {
+                    dispatchToFirstReceiving.Add(
+                        (firstReceivedAt - firstDispatch).TotalHours);
+                }
+            }
+        }
+
+        return new FulfillmentDashboardTimingsResponse(
+            SummarizeDuration(approvalToAcceptance),
+            SummarizeDuration(acceptanceToVerification),
+            SummarizeDuration(issuanceToDispatch),
+            SummarizeDuration(dispatchToFirstReceiving));
+    }
+
+    private static FulfillmentDashboardDurationResponse SummarizeDuration(
+        IReadOnlyCollection<double> hours)
+    {
+        if (hours.Count == 0)
+            return new FulfillmentDashboardDurationResponse(null, 0);
+
+        return new FulfillmentDashboardDurationResponse(
+            Math.Round(hours.Average(), 2, MidpointRounding.AwayFromZero),
+            hours.Count);
+    }
+
+    private static string? MapActivityType(FulfillmentEventType eventType)
+    {
+        return eventType switch
+        {
+            FulfillmentEventType.FulfillmentAccepted => "Accepted",
+            FulfillmentEventType.ItemsVerified => "PreparationVerified",
+            FulfillmentEventType.InventoryIssued => "IssuanceRecorded",
+            FulfillmentEventType.ItemsReceived => "Received",
+            FulfillmentEventType.ReceivingDiscrepancyReported => "DiscrepancyReported",
+            FulfillmentEventType.ReceivingDiscrepancyUnderReview => "DiscrepancyUnderReview",
+            FulfillmentEventType.ReceivingDiscrepancyResolved => "DiscrepancyResolved",
+            FulfillmentEventType.FulfillmentCompleted => "Completed",
+            _ => null
+        };
+    }
+
+    private static IReadOnlyCollection<FulfillmentDashboardActivityResponse>
+        BuildRecentActivity(
+            IReadOnlyCollection<FulfillmentRecord> records,
+            IReadOnlyCollection<FulfillmentRequisitionSource> requisitions,
+            IReadOnlyCollection<FulfillmentDeliveryProgress> deliveries)
+    {
+        const int recentActivityLimit = 10;
+
+        var requisitionNumbers = new Dictionary<Guid, string>();
+
+        foreach (var record in records)
+            requisitionNumbers.TryAdd(record.RequisitionId, record.RequisitionNumber);
+
+        foreach (var requisition in requisitions)
+            requisitionNumbers.TryAdd(requisition.RequisitionId, requisition.RequisitionNumber);
+
+        var activities = new List<FulfillmentDashboardActivityResponse>();
+
+        foreach (var record in records)
+        {
+            var logicalEvents = record.Events
+                .Select(evt => new
+                {
+                    Event = evt,
+                    ActivityType = MapActivityType(evt.EventType)
+                })
+                .Where(entry => entry.ActivityType is not null)
+                .GroupBy(entry =>
+                    $"{entry.ActivityType}|{entry.Event.ReferenceNumber ?? entry.Event.Id.ToString("D")}");
+
+            foreach (var group in logicalEvents)
+            {
+                var first = group
+                    .OrderBy(entry => entry.Event.OccurredAtUtc)
+                    .ThenBy(entry => entry.Event.Id)
+                    .First();
+
+                activities.Add(new FulfillmentDashboardActivityResponse(
+                    Id: $"event:{group.Key}",
+                    ActivityType: first.ActivityType!,
+                    RequisitionId: first.Event.RequisitionId,
+                    RequisitionNumber: requisitionNumbers.GetValueOrDefault(
+                        first.Event.RequisitionId),
+                    ReferenceNumber: null,
+                    OccurredAtUtc: first.Event.OccurredAtUtc));
+            }
+        }
+
+        foreach (var delivery in deliveries)
+        {
+            if (delivery.DispatchedAtUtc is not DateTime dispatchedAtUtc)
+                continue;
+
+            activities.Add(new FulfillmentDashboardActivityResponse(
+                Id: $"delivery:{delivery.DeliveryId:D}:dispatched",
+                ActivityType: "Dispatched",
+                RequisitionId: delivery.RequisitionId,
+                RequisitionNumber: requisitionNumbers.GetValueOrDefault(
+                    delivery.RequisitionId),
+                ReferenceNumber: delivery.DeliveryNumber,
+                OccurredAtUtc: dispatchedAtUtc));
+        }
+
+        return activities
+            .OrderByDescending(activity => activity.OccurredAtUtc)
+            .ThenBy(activity => activity.Id, StringComparer.Ordinal)
+            .Take(recentActivityLimit)
+            .ToArray();
+    }
+
+    private static string GetReceivingProgress(decimal expected, decimal received) =>
+        received == 0
+            ? "PendingReceiving"
+            : received < expected
+                ? "PartiallyReceived"
+                : "Received";
+
+    private static int RequisitionStatusOrder(string status)
+    {
+        return status switch
+        {
+            "Pending" => 0,
+            "Accepted" => 1,
+            "Preparing" => 2,
+            "PartiallyPrepared" => 3,
+            "ReadyForRelease" => 4,
+            "PartiallyReleased" => 5,
+            "Released" => 6,
+            "PartiallyReceived" => 7,
+            "OnHold" => 8,
+            "Completed" => 9,
+            "Cancelled" => 10,
+            _ => 11
+        };
     }
 
     private async Task<FulfillmentDashboardResponse>
@@ -373,6 +694,7 @@ public sealed class FulfillmentService : IFulfillmentService
             .Concat(recordsByRequisition.Keys)
             .Distinct()
             .ToArray();
+        var scopedRequisitionIdSet = scopedRequisitionIds.ToHashSet();
 
         IReadOnlyCollection<FulfillmentDeliveryProgress> deliveries =
             scopedRequisitionIds.Length == 0
@@ -380,6 +702,38 @@ public sealed class FulfillmentService : IFulfillmentService
                 : await _deliveryLookup.GetByRequisitionIdsAsync(
                     scopedRequisitionIds,
                     cancellationToken);
+        var scopedDeliveries = deliveries
+            .Where(delivery => scopedRequisitionIdSet.Contains(delivery.RequisitionId))
+            .ToArray();
+
+        var dispatchedReceivingDeliveries = (await _receivingDeliverySource
+                .GetDispatchedAsync(cancellationToken))
+            .Where(delivery => scopedRequisitionIdSet.Contains(delivery.RequisitionId))
+            .ToArray();
+        var ledger = await GetReceivingLedgerAsync(
+            scopedRequisitionIds,
+            cancellationToken);
+
+        var receivedByDelivery = ledger.Receipts
+            .GroupBy(receipt => receipt.DeliveryId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Sum(receipt =>
+                    receipt.Lines.Sum(line => line.QuantityReceived)));
+
+        var receivingStatusByDelivery =
+            new Dictionary<Guid, (string Status, decimal Expected, decimal Received)>();
+
+        foreach (var delivery in dispatchedReceivingDeliveries)
+        {
+            var expected = delivery.Items.Sum(item => item.QuantityDispatched);
+            var received = receivedByDelivery.GetValueOrDefault(delivery.Id);
+
+            receivingStatusByDelivery[delivery.Id] = (
+                GetReceivingProgress(expected, received),
+                expected,
+                received);
+        }
 
         var progress = new List<FulfillmentDashboardRequisitionProgressResponse>();
 
@@ -419,10 +773,7 @@ public sealed class FulfillmentService : IFulfillmentService
             .ThenBy(row => row.RequisitionNumber, StringComparer.Ordinal)
             .ToArray();
 
-        var scopedRequisitionIdSet = scopedRequisitionIds.ToHashSet();
-
-        var deliveryProgress = deliveries
-            .Where(delivery => scopedRequisitionIdSet.Contains(delivery.RequisitionId))
+        var deliveryProgress = scopedDeliveries
             .OrderByDescending(delivery => delivery.CreatedAtUtc)
             .ThenBy(delivery => delivery.DeliveryNumber, StringComparer.Ordinal)
             .Select(delivery => new FulfillmentDashboardDeliveryProgressResponse(
@@ -432,7 +783,12 @@ public sealed class FulfillmentService : IFulfillmentService
                 delivery.Status,
                 delivery.CreatedAtUtc,
                 delivery.ReadyForDispatchAtUtc,
-                delivery.DispatchedAtUtc))
+                delivery.DispatchedAtUtc,
+                receivingStatusByDelivery.TryGetValue(
+                    delivery.DeliveryId,
+                    out var receiving)
+                    ? receiving.Status
+                    : null))
             .ToArray();
 
         var openRequisitions = requisitionProgress.Count(row =>
@@ -463,6 +819,154 @@ public sealed class FulfillmentService : IFulfillmentService
             string.Equals(
                 delivery.Status, "Dispatched", StringComparison.OrdinalIgnoreCase));
 
+        var statusCounts = requisitionProgress
+            .GroupBy(
+                row => row.FulfillmentStatus,
+                StringComparer.OrdinalIgnoreCase)
+            .Select(group => new FulfillmentDashboardStatusCountResponse(
+                group.Key,
+                group.Count()))
+            .OrderBy(row => RequisitionStatusOrder(row.Status))
+            .ThenBy(row => row.Status, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var itemCount = 0;
+        var fullyIssuedItems = 0;
+        var partiallyIssuedItems = 0;
+        var notIssuedItems = 0;
+        var approvedTotal = 0m;
+        var issuedTotal = 0m;
+        var receivedTotal = 0m;
+
+        foreach (var requisitionId in scopedRequisitionIds)
+        {
+            eligibleRequisitions.TryGetValue(requisitionId, out var requisition);
+            recordsByRequisition.TryGetValue(requisitionId, out var record);
+
+            if (record is not null)
+            {
+                if (record.Status == FulfillmentStatus.Cancelled)
+                    continue;
+
+                foreach (var item in record.Items)
+                {
+                    itemCount++;
+                    approvedTotal += item.ApprovedQuantity;
+                    issuedTotal += item.IssuedQuantity;
+                    receivedTotal += item.ReceivedQuantity;
+
+                    if (item.IssuedQuantity >= item.ApprovedQuantity)
+                        fullyIssuedItems++;
+                    else if (item.IssuedQuantity > 0)
+                        partiallyIssuedItems++;
+                    else
+                        notIssuedItems++;
+                }
+            }
+            else if (requisition is not null)
+            {
+                foreach (var item in requisition.Items)
+                {
+                    itemCount++;
+                    approvedTotal += item.QuantityRequested;
+                    issuedTotal += item.FulfilledQuantity;
+
+                    if (item.QuantityRequested > 0 &&
+                        item.FulfilledQuantity >= item.QuantityRequested)
+                    {
+                        fullyIssuedItems++;
+                    }
+                    else if (item.FulfilledQuantity > 0)
+                    {
+                        partiallyIssuedItems++;
+                    }
+                    else
+                    {
+                        notIssuedItems++;
+                    }
+                }
+            }
+        }
+
+        var receivedDeliveries = 0;
+        var partiallyReceivedDeliveries = 0;
+        var outstandingDeliveries = 0;
+
+        foreach (var receiving in receivingStatusByDelivery.Values)
+        {
+            var fullyReceived = receiving.Expected > 0 &&
+                receiving.Received >= receiving.Expected;
+
+            if (fullyReceived)
+            {
+                receivedDeliveries++;
+                continue;
+            }
+
+            outstandingDeliveries++;
+
+            if (receiving.Expected > 0 && receiving.Received > 0)
+                partiallyReceivedDeliveries++;
+        }
+
+        var openDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.Open);
+        var underReviewDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.UnderReview);
+        var resolvedDiscrepancies = ledger.Exceptions.Count(
+            exception => exception.Status == ReceivingExceptionStatus.Resolved);
+
+        var requisitionNumbers = new Dictionary<Guid, string>();
+
+        foreach (var requisition in requisitions)
+            requisitionNumbers.TryAdd(requisition.RequisitionId, requisition.RequisitionNumber);
+
+        foreach (var row in requisitionProgress)
+        {
+            if (!string.IsNullOrWhiteSpace(row.RequisitionNumber))
+                requisitionNumbers[row.RequisitionId] = row.RequisitionNumber;
+        }
+
+        var deliveryNumbers = scopedDeliveries
+            .GroupBy(delivery => delivery.DeliveryId)
+            .ToDictionary(group => group.Key, group => group.First().DeliveryNumber);
+
+        var discrepancies = ledger.Exceptions
+            .OrderByDescending(exception => exception.RecordedAtUtc)
+            .ThenBy(exception => exception.Id)
+            .Select(exception => new FulfillmentDashboardDiscrepancyResponse(
+                exception.Id,
+                exception.DeliveryId,
+                deliveryNumbers.GetValueOrDefault(exception.DeliveryId),
+                requisitionNumbers.GetValueOrDefault(exception.RequisitionId),
+                exception.Type.ToString(),
+                exception.Status.ToString(),
+                exception.DiscrepancyQuantity,
+                exception.Description,
+                exception.RecordedAtUtc,
+                exception.ResolvedAtUtc))
+            .ToArray();
+
+        var requesting = new FulfillmentDashboardRequestingResponse(
+            RequisitionStatuses: statusCounts,
+            ItemCount: itemCount,
+            ItemsFullyIssued: fullyIssuedItems,
+            ItemsPartiallyIssued: partiallyIssuedItems,
+            ItemsNotIssued: notIssuedItems,
+            ApprovedQuantity: approvedTotal,
+            IssuedQuantity: issuedTotal,
+            ReceivedQuantity: receivedTotal,
+            OutstandingIssueQuantity: Math.Max(0m, approvedTotal - issuedTotal),
+            OutstandingReceiptQuantity: Math.Max(0m, issuedTotal - receivedTotal),
+            DispatchedDeliveries: dispatchedDeliveries,
+            ReceivedDeliveries: receivedDeliveries,
+            PartiallyReceivedDeliveries: partiallyReceivedDeliveries,
+            OutstandingDeliveries: outstandingDeliveries,
+            OpenDiscrepancies: openDiscrepancies,
+            UnderReviewDiscrepancies: underReviewDiscrepancies,
+            ResolvedDiscrepancies: resolvedDiscrepancies,
+            Discrepancies: discrepancies);
+
         return new FulfillmentDashboardResponse(
             "RequestingDepartment",
             departmentId,
@@ -473,7 +977,8 @@ public sealed class FulfillmentService : IFulfillmentService
                 DispatchedDeliveries: dispatchedDeliveries),
             Requisitions: requisitionProgress,
             Deliveries: deliveryProgress,
-            Operations: null);
+            Operations: null,
+            Requesting: requesting);
     }
 
     public async Task<FulfillmentDetailsResponse?> GetByIdAsync(

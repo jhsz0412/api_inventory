@@ -327,7 +327,8 @@ public sealed record FulfillmentDashboardResponse(
     FulfillmentDashboardSummaryResponse Summary,
     IReadOnlyCollection<FulfillmentDashboardRequisitionProgressResponse> Requisitions,
     IReadOnlyCollection<FulfillmentDashboardDeliveryProgressResponse> Deliveries,
-    FulfillmentDashboardOperationsResponse? Operations);
+    FulfillmentDashboardOperationsResponse? Operations,
+    FulfillmentDashboardRequestingResponse? Requesting);
 
 public sealed record FulfillmentDashboardSummaryResponse(
     int OpenRequisitions,
@@ -352,7 +353,8 @@ public sealed record FulfillmentDashboardDeliveryProgressResponse(
     string Status,
     DateTime CreatedAtUtc,
     DateTime? ReadyForDispatchAtUtc,
-    DateTime? DispatchedAtUtc);
+    DateTime? DispatchedAtUtc,
+    string? ReceivingStatus);
 
 public sealed record FulfillmentDashboardOperationsResponse(
     int PendingAcceptance,
@@ -360,4 +362,71 @@ public sealed record FulfillmentDashboardOperationsResponse(
     int OnHold,
     int PreparingDeliveries,
     int ReadyForDispatchDeliveries,
-    int DispatchedDeliveries);
+    int DispatchedDeliveries,
+    int AcceptedFulfillmentRecords,
+    int IssuedFulfillmentRecords,
+    int ItemsBeingPrepared,
+    int ItemsAwaitingVerification,
+    int ItemsReadyForIssuance,
+    int DispatchedAwaitingReceivingDeliveries,
+    int PartiallyReceivedDeliveries,
+    int OpenDiscrepancies,
+    int UnderReviewDiscrepancies,
+    int ResolvedDiscrepancies,
+    int CompletedFulfillments,
+    FulfillmentDashboardTimingsResponse Timings,
+    IReadOnlyCollection<FulfillmentDashboardActivityResponse> RecentActivity);
+
+public sealed record FulfillmentDashboardTimingsResponse(
+    FulfillmentDashboardDurationResponse ApprovalToAcceptance,
+    FulfillmentDashboardDurationResponse AcceptanceToVerification,
+    FulfillmentDashboardDurationResponse IssuanceToDispatch,
+    FulfillmentDashboardDurationResponse DispatchToFirstReceiving);
+
+public sealed record FulfillmentDashboardDurationResponse(
+    double? AverageHours,
+    int SampleCount);
+
+public sealed record FulfillmentDashboardActivityResponse(
+    string Id,
+    string ActivityType,
+    Guid RequisitionId,
+    string? RequisitionNumber,
+    string? ReferenceNumber,
+    DateTime OccurredAtUtc);
+
+public sealed record FulfillmentDashboardRequestingResponse(
+    IReadOnlyCollection<FulfillmentDashboardStatusCountResponse> RequisitionStatuses,
+    int ItemCount,
+    int ItemsFullyIssued,
+    int ItemsPartiallyIssued,
+    int ItemsNotIssued,
+    decimal ApprovedQuantity,
+    decimal IssuedQuantity,
+    decimal ReceivedQuantity,
+    decimal OutstandingIssueQuantity,
+    decimal OutstandingReceiptQuantity,
+    int DispatchedDeliveries,
+    int ReceivedDeliveries,
+    int PartiallyReceivedDeliveries,
+    int OutstandingDeliveries,
+    int OpenDiscrepancies,
+    int UnderReviewDiscrepancies,
+    int ResolvedDiscrepancies,
+    IReadOnlyCollection<FulfillmentDashboardDiscrepancyResponse> Discrepancies);
+
+public sealed record FulfillmentDashboardStatusCountResponse(
+    string Status,
+    int Count);
+
+public sealed record FulfillmentDashboardDiscrepancyResponse(
+    Guid DiscrepancyId,
+    Guid DeliveryId,
+    string? DeliveryNumber,
+    string? RequisitionNumber,
+    string Type,
+    string Status,
+    decimal DiscrepancyQuantity,
+    string Description,
+    DateTime RecordedAtUtc,
+    DateTime? ResolvedAtUtc);

@@ -694,6 +694,9 @@ public class FulfillmentIssuanceTransactionTests
                     requisitionsDb,
                     inventoryDb),
                 new SealedFulfillmentDeliveryLookup(),
+                new ReceivingRepository(fulfillmentDb),
+                (IReceivingDeliverySource?)receivingSource ??
+                    new EmptyReceivingDeliverySource(),
                 accessProvider);
 
             FulfillmentReceivingService? receiving = null;
@@ -1160,6 +1163,27 @@ public class FulfillmentIssuanceTransactionTests
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<FulfillmentDeliveryProgress>>(
                 Array.Empty<FulfillmentDeliveryProgress>());
+    }
+
+    private sealed class EmptyReceivingDeliverySource : IReceivingDeliverySource
+    {
+        public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
+            CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<ReceivingDelivery>>([]);
+
+        public Task<ReceivingDelivery?> GetByIdAsync(
+            Guid id,
+            CancellationToken token) =>
+            Task.FromResult<ReceivingDelivery?>(null);
+
+        public Task<ReceivingIssuance?> GetIssuanceAsync(
+            Guid id,
+            CancellationToken token) =>
+            Task.FromResult<ReceivingIssuance?>(null);
+
+        public Task<IReadOnlyList<ReceivingEmployee>> GetActiveReceiversAsync(
+            CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<ReceivingEmployee>>([]);
     }
 
     private sealed class SealedItemUsageLookup : IInventoryItemUsageLookup
