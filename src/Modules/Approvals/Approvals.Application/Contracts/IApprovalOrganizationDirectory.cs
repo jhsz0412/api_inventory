@@ -18,6 +18,13 @@ public interface IApprovalOrganizationDirectory
     Task<ApprovalDepartmentInfo?> GetDepartmentAsync(
         Guid departmentId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ApprovalDepartmentInfo>> GetDepartmentsAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ApprovalEmployeeInfo>> GetActiveApproversAsync(
+        Guid? departmentId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -42,4 +49,6 @@ public sealed record ApprovalEmployeeInfo(
 public sealed record ApprovalDepartmentInfo(
     Guid DepartmentId,
     string Name,
-    bool IsActive);
+    bool IsActive,
+    bool IsProcessingDepartment = false,
+    string? Code = null);

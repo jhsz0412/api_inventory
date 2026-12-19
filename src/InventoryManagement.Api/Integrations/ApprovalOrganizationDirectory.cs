@@ -1,4 +1,5 @@
 using Approvals.Application.Contracts;
+using Organization.Application.DTOs.Departments;
 using Organization.Application.DTOs.Employees;
 using Organization.Application.Services.Departments;
 using Organization.Application.Services.Employees;
@@ -52,13 +53,23 @@ public sealed class ApprovalOrganizationDirectory(
         var department = await departmentService.GetByIdAsync(
             departmentId, cancellationToken);
 
-        return department is null
-            ? null
-            : new ApprovalDepartmentInfo(
-                department.Id,
-                department.Name,
-                department.IsActive);
+        return department is null ? null : Map(department);
     }
+
+    public async Task<IReadOnlyList<ApprovalDepartmentInfo>> GetDepartmentsAsync(
+        CancellationToken cancellationToken = default) =>
+        (await departmentService.GetAllAsync(cancellationToken)).Select(Map).ToArray();
+
+    public async Task<IReadOnlyList<ApprovalEmployeeInfo>> GetActiveApproversAsync(
+        Guid? departmentId,
+        CancellationToken cancellationToken = default) =>
+        (await employeeService.GetAllAsync(cancellationToken))
+            .Where(employee => employee.IsActive &&
+                (departmentId is null || employee.DepartmentId == departmentId))
+            .Select(Map).ToArray();
+
+    private static ApprovalDepartmentInfo Map(DepartmentResponse department) =>
+        new(department.Id, department.Name, department.IsActive, department.IsProcessingDepartment, department.Code);
 
     private static ApprovalEmployeeInfo Map(EmployeeResponse employee)
     {

@@ -55,9 +55,10 @@ internal sealed class FakeOrganizationDirectory : IApprovalOrganizationDirectory
     public FakeOrganizationDirectory AddDepartment(
         Guid id,
         string name = "Administration",
-        bool isActive = true)
+        bool isActive = true,
+        bool isProcessingDepartment = false)
     {
-        Departments[id] = new ApprovalDepartmentInfo(id, name, isActive);
+        Departments[id] = new ApprovalDepartmentInfo(id, name, isActive, isProcessingDepartment);
         return this;
     }
 
@@ -112,6 +113,13 @@ internal sealed class FakeOrganizationDirectory : IApprovalOrganizationDirectory
                 ? department
                 : null);
     }
+
+    public Task<IReadOnlyList<ApprovalDepartmentInfo>> GetDepartmentsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ApprovalDepartmentInfo>>(Departments.Values.ToArray());
+
+    public Task<IReadOnlyList<ApprovalEmployeeInfo>> GetActiveApproversAsync(
+        Guid? departmentId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ApprovalEmployeeInfo>>(Employees.Values.Where(employee => employee.IsActive).ToArray());
 }
 
 /// <summary>

@@ -5,6 +5,12 @@ namespace Approvals.Application.Interfaces;
 
 public interface IApprovalWorkflowService
 {
+    Task<IReadOnlyList<ApprovalWorkflowDepartmentOption>> GetDepartmentOptionsAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ApprovalWorkflowApproverOption>> GetApproverOptionsAsync(
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Creates a workflow and activates it immediately. Activating the new
     /// workflow deactivates the previous active workflow of the same

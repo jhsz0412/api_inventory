@@ -1,3 +1,4 @@
+using Approvals.Application.Contracts;
 using Approvals.Domain.Entities;
 using BuildingBlocks.Application.Security;
 
@@ -9,8 +10,8 @@ namespace Approvals.Application.Security;
 /// <remarks>
 /// A missing <see cref="AccessContext"/> always denies access. A missing
 /// <see cref="AccessContext.DepartmentId"/> only denies department-scoped
-/// access; it never widens it. Cross-department reads need
-/// <see cref="AccessContext.HasGlobalAccess"/>.
+/// access; it never widens it. Workflow configuration also recognizes the
+/// designated Processing Department and the System Administrator role.
 /// <para>
 /// An employee assigned to any step of a specific approval may read that
 /// approval, so a legitimate cross-department approval task stays visible.
@@ -93,6 +94,22 @@ internal static class ApprovalVisibility
             ownDepartmentId == departmentId;
     }
 
+    public static async Task<bool> CanReadWorkflowDepartmentAsync(
+        AccessContext? access, Guid departmentId, IApprovalOrganizationDirectory organization, CancellationToken token) =>
+        CanReadDepartment(access, departmentId) ||
+        await HasOrganizationWorkflowScopeAsync(access, organization, token);
+
+    public static async Task<bool> HasOrganizationWorkflowScopeAsync(
+        AccessContext? access, IApprovalOrganizationDirectory organization, CancellationToken token)
+    {
+        if (access?.IsSystemAdministrator == true)
+            return true;
+
+        return access?.DepartmentId is Guid departmentId &&
+            await organization.GetDepartmentAsync(departmentId, token) is
+                { IsActive: true, IsProcessingDepartment: true };
+    }
+
     /// <summary>
     /// True when the caller may change department-owned configuration, such as
     /// an approval workflow.
@@ -101,9 +118,8 @@ internal static class ApprovalVisibility
     /// Write authorization is deliberately narrower than read visibility.
     /// <see cref="AccessContext.HasGlobalAccess"/> is not consulted here,
     /// because cross-department read visibility is not a management scope and
-    /// must never authorize a write. A caller may manage only the department
-    /// they belong to; without an explicit cross-department management scope,
-    /// every other department is denied.
+    /// must never authorize a write. Organization-wide workflow managers
+    /// are checked separately by the workflow service.
     /// </remarks>
     public static bool CanManageDepartment(
         AccessContext? access,

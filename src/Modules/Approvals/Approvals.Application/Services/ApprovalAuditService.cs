@@ -74,7 +74,8 @@ public sealed class ApprovalAuditService : IApprovalAuditService
 
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
-        if (!ApprovalVisibility.CanReadDepartment(access, workflow.DepartmentId))
+        if (!await ApprovalVisibility.CanReadWorkflowDepartmentAsync(
+                access, workflow.DepartmentId, _organizationDirectory, cancellationToken))
             return [];
 
         var logs = await _repository.GetAuditLogsByWorkflowIdAsync(

@@ -11,6 +11,7 @@ namespace Approvals.Application.Services;
 
 public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 {
+    private const string ManagePermission = "approvals.workflows.manage";
     private readonly IApprovalsRepository _repository;
     private readonly IApprovalOrganizationDirectory _organizationDirectory;
     private readonly IAccessContextProvider _accessContextProvider;
@@ -23,6 +24,44 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
         _repository = repository;
         _organizationDirectory = organizationDirectory;
         _accessContextProvider = accessContextProvider;
+    }
+
+    public async Task<IReadOnlyList<ApprovalWorkflowDepartmentOption>> GetDepartmentOptionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+        if (access is null)
+            return [];
+
+        var organizationScope = await ApprovalVisibility.HasOrganizationWorkflowScopeAsync(
+            access, _organizationDirectory, cancellationToken);
+        var departments = await _organizationDirectory.GetDepartmentsAsync(cancellationToken);
+        return departments
+            .Where(department => organizationScope || ApprovalVisibility.CanReadDepartment(access, department.DepartmentId))
+            .OrderBy(department => department.Name)
+            .Select(department => new ApprovalWorkflowDepartmentOption(department.DepartmentId,
+                department.Name, department.Code, department.IsActive,
+                access.HasPermission(ManagePermission) &&
+                (organizationScope || ApprovalVisibility.CanManageDepartment(access, department.DepartmentId))))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<ApprovalWorkflowApproverOption>> GetApproverOptionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await _accessContextProvider.GetAsync(cancellationToken);
+        if (access is null || !access.HasPermission(ManagePermission) ||
+            (access.DepartmentId is null && !access.IsSystemAdministrator))
+            return [];
+
+        var organizationScope = access.HasGlobalAccess ||
+            await ApprovalVisibility.HasOrganizationWorkflowScopeAsync(access, _organizationDirectory, cancellationToken);
+        var employees = await _organizationDirectory.GetActiveApproversAsync(
+            organizationScope ? null : access.DepartmentId, cancellationToken);
+        return employees.OrderBy(employee => employee.LastName).ThenBy(employee => employee.FirstName)
+            .Select(employee => new ApprovalWorkflowApproverOption(
+                employee.EmployeeId, employee.DisplayName, employee.EmployeeNumber))
+            .ToArray();
     }
 
     /// <summary>
@@ -141,7 +180,8 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
 
         // Workflow steps name the assigned approvers of a department, so the
         // configuration is department-owned data.
-        return ApprovalVisibility.CanReadDepartment(access, workflow.DepartmentId)
+        return await ApprovalVisibility.CanReadWorkflowDepartmentAsync(
+                access, workflow.DepartmentId, _organizationDirectory, cancellationToken)
             ? await MapAsync(workflow, cancellationToken)
             : null;
     }
@@ -154,7 +194,8 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
-        if (!ApprovalVisibility.CanReadDepartment(access, departmentId))
+        if (!await ApprovalVisibility.CanReadWorkflowDepartmentAsync(
+                access, departmentId, _organizationDirectory, cancellationToken))
             return [];
 
         var workflows = await _repository.GetWorkflowsByDepartmentAsync(
@@ -356,10 +397,7 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
     }
 
     /// <summary>
-    /// Authorizes a workflow-management write. The caller must belong to the
-    /// department that owns the workflow. Read visibility is not a management
-    /// scope, so <c>data.global.read</c> never authorizes a write; there is no
-    /// implicit cross-department management scope.
+    /// Resolves management scope after the controller checks the functional permission.
     /// </summary>
     private async Task EnsureDepartmentAccessAsync(
         Guid departmentId,
@@ -367,9 +405,16 @@ public sealed class ApprovalWorkflowService : IApprovalWorkflowService
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
 
-        if (!ApprovalVisibility.CanManageDepartment(access, departmentId))
-            throw new ApprovalAuthorizationException(
-                "You are not authorized to manage approval workflows for this department.");
+        if (ApprovalVisibility.CanManageDepartment(access, departmentId))
+            return;
+
+        if (access?.HasPermission(ManagePermission) == true &&
+            await ApprovalVisibility.HasOrganizationWorkflowScopeAsync(
+                access, _organizationDirectory, cancellationToken))
+            return;
+
+        throw new ApprovalAuthorizationException(
+            "You are not authorized to manage approval workflows for this department.");
     }
 
     private async Task EnsureDepartmentUsableAsync(

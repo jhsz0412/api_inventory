@@ -278,6 +278,12 @@ public class RequisitionApprovalCoordinatorTests
 
     private sealed class FakeWorkflowService : IApprovalWorkflowService
     {
+        public Task<IReadOnlyList<ApprovalWorkflowDepartmentOption>> GetDepartmentOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ApprovalWorkflowApproverOption>> GetApproverOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<ApprovalWorkflowResponse> CreateAsync(
             CreateApprovalWorkflowRequest request,
             Guid actorEmployeeId,

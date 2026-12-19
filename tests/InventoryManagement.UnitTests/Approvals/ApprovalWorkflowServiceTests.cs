@@ -436,6 +436,74 @@ public class ApprovalWorkflowServiceTests
     }
 
     [Fact]
+    public async Task InactiveProcessingDepartment_DoesNotGrantOrganizationWorkflowManagement()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+        var departmentId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId, isActive: false, isProcessingDepartment: true)
+            .AddDepartment(targetId)
+            .AddEmployee(employeeId);
+        var service = new ApprovalWorkflowService(new ApprovalsRepository(context), directory,
+            new FakeApprovalsAccessContextProvider(new AccessContext(Guid.NewGuid(), employeeId, departmentId,
+                ["approvals.workflows.read", "approvals.workflows.manage", AccessPermissions.DataGlobalRead])));
+
+        Assert.False((await service.GetDepartmentOptionsAsync()).Single(option => option.Id == targetId).CanManage);
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() => service.CreateAsync(
+            CreateRequest(targetId, "Another department", [(employeeId, 1)]), employeeId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OrganizationWorkflowManager_CanManageAndAuditAnotherDepartmentsWorkflow(bool isAdmin)
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+        var departmentId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var directory = new FakeOrganizationDirectory()
+            .AddDepartment(departmentId, isProcessingDepartment: !isAdmin)
+            .AddDepartment(targetId)
+            .AddEmployee(approverId);
+        var access = new FakeApprovalsAccessContextProvider(new AccessContext(Guid.NewGuid(), actorId, departmentId,
+            ["approvals.workflows.read", "approvals.workflows.manage"], isSystemAdministrator: isAdmin));
+        var repo = new ApprovalsRepository(context);
+        var service = new ApprovalWorkflowService(repo, directory, access);
+        var audit = new ApprovalAuditService(repo, directory, access);
+
+        Assert.All(await service.GetDepartmentOptionsAsync(), option => Assert.True(option.CanManage));
+        Assert.Equal(approverId, Assert.Single(await service.GetApproverOptionsAsync()).Id);
+        var created = await service.CreateAsync(CreateRequest(targetId, "Approver chain", [(approverId, 1)]), actorId);
+        Assert.True(created.IsActive);
+        Assert.Equal(created.Id, Assert.Single(await service.GetByDepartmentAsync(targetId)).Id);
+        Assert.Equal(targetId, (await service.GetByIdAsync(created.Id))!.DepartmentId);
+        Assert.False((await service.SetStatusAsync(
+            created.Id, new SetApprovalWorkflowStatusRequest { IsActive = false }, actorId)).IsActive);
+        var edited = await service.UpdateAsync(created.Id, new UpdateApprovalWorkflowRequest
+        {
+            Name = "Updated chain",
+            Steps = [Step(approverId, 1)]
+        }, actorId);
+        Assert.Equal("Updated chain", edited.Name);
+        Assert.True((await service.SetStatusAsync(
+            created.Id, new SetApprovalWorkflowStatusRequest { IsActive = true }, actorId)).IsActive);
+        Assert.Contains(await audit.GetByWorkflowIdAsync(created.Id),
+            entry => entry.Action == ApprovalAuditAction.WorkflowDeactivated);
+
+        var readOnlyService = new ApprovalWorkflowService(repo, directory,
+            new FakeApprovalsAccessContextProvider(new AccessContext(Guid.NewGuid(), actorId, departmentId,
+                ["approvals.workflows.read"], isSystemAdministrator: isAdmin)));
+        Assert.False((await readOnlyService.GetDepartmentOptionsAsync()).Single(option => option.Id == targetId).CanManage);
+        Assert.Empty(await readOnlyService.GetApproverOptionsAsync());
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() => readOnlyService.SetStatusAsync(
+            created.Id, new SetApprovalWorkflowStatusRequest { IsActive = false }, actorId));
+    }
+
+    [Fact]
     public async Task CreateAsync_GlobalReadWithoutManagementScope_DeniesCrossDepartmentCreate()
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();

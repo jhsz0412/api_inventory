@@ -15,6 +15,20 @@ namespace Approvals.Presentation.Controllers;
 public sealed class ApprovalWorkflowsController(
     IApprovalWorkflowService workflowService) : ControllerBase
 {
+    [HttpGet("departments")]
+    [Authorize(Policy = "permission:approvals.workflows.read")]
+    [ProducesResponseType(typeof(IReadOnlyList<ApprovalWorkflowDepartmentOption>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetDepartmentOptions(CancellationToken cancellationToken) =>
+        Ok(await workflowService.GetDepartmentOptionsAsync(cancellationToken));
+
+    [HttpGet("approvers")]
+    [Authorize(Policy = "permission:approvals.workflows.manage")]
+    [ProducesResponseType(typeof(IReadOnlyList<ApprovalWorkflowApproverOption>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetApproverOptions(CancellationToken cancellationToken) =>
+        Ok(await workflowService.GetApproverOptionsAsync(cancellationToken));
+
     [HttpPost]
     [Authorize(Policy = "permission:approvals.workflows.manage")]
     public async Task<IActionResult> Create(

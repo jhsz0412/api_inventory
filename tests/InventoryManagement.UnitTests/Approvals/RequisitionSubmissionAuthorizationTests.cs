@@ -356,6 +356,12 @@ public class RequisitionSubmissionAuthorizationTests
 
     private sealed class ActiveWorkflowService : IApprovalWorkflowService
     {
+        public Task<IReadOnlyList<ApprovalWorkflowDepartmentOption>> GetDepartmentOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ApprovalWorkflowApproverOption>> GetApproverOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<ApprovalWorkflowResponse> CreateAsync(
             CreateApprovalWorkflowRequest request,
             Guid actorEmployeeId,

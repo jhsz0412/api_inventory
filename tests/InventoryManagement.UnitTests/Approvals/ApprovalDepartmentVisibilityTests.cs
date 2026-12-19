@@ -807,6 +807,12 @@ public class ApprovalDepartmentVisibilityTests
 
     private sealed class NoWorkflowService : IApprovalWorkflowService
     {
+        public Task<IReadOnlyList<ApprovalWorkflowDepartmentOption>> GetDepartmentOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ApprovalWorkflowApproverOption>> GetApproverOptionsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyCollection<ApprovalWorkflowResponse>>
             GetByDepartmentAsync(
                 Guid departmentId,
