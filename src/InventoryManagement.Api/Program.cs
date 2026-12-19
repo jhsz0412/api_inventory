@@ -113,6 +113,7 @@ builder.Services.AddRequisitionsInfrastructure(builder.Configuration);
 builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionOverviewQuery, RequisitionOverviewQuery>();
 builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionListQuery, RequisitionListQuery>();
 builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionTrackingQuery, RequisitionTrackingQuery>();
+builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionSlipQuery, RequisitionSlipQuery>();
 builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionHistoryQuery, RequisitionHistoryQuery>();
 builder.Services.AddInventoryInfrastructure(builder.Configuration);
 builder.Services.AddDeliveryInfrastructure(builder.Configuration);

@@ -108,6 +108,18 @@ public sealed class RequisitionsController : ControllerBase
         return Ok(requisition);
     }
 
+    [HttpGet("{id:guid}/slip")]
+    [Authorize(Policy = "permission:requisitions.read")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(RequisitionSlip), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RequisitionSlip>> GetSlip(Guid id,
+        [FromServices] IRequisitionSlipQuery query, CancellationToken cancellationToken)
+    {
+        var slip = await query.GetAsync(id, cancellationToken);
+        return slip is null ? NotFound() : Ok(slip);
+    }
+
     [HttpPut("{id:guid}/received-by")]
     [Authorize(Policy = "permission:requisitions.update")]
     [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status200OK)]

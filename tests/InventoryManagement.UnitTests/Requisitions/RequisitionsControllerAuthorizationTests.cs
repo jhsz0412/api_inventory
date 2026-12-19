@@ -9,6 +9,7 @@ public class RequisitionsControllerAuthorizationTests
     [Theory]
     [InlineData(nameof(RequisitionsController.GetAll), "requisitions.read")]
     [InlineData(nameof(RequisitionsController.GetById), "requisitions.read")]
+    [InlineData(nameof(RequisitionsController.GetSlip), "requisitions.read")]
     [InlineData(nameof(RequisitionsController.Create), "requisitions.create")]
     [InlineData(nameof(RequisitionsController.UpdateReceivedBy), "requisitions.update")]
     [InlineData(nameof(RequisitionsController.CreateIssuance), "requisitions.issue")]
