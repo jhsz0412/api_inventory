@@ -694,6 +694,7 @@ public class FulfillmentIssuanceTransactionTests
                     requisitionsDb,
                     inventoryDb),
                 new SealedFulfillmentDeliveryLookup(),
+                new SealedFulfillmentDashboardInventorySource(),
                 new ReceivingRepository(fulfillmentDb),
                 (IReceivingDeliverySource?)receivingSource ??
                     new EmptyReceivingDeliverySource(),
@@ -1163,6 +1164,22 @@ public class FulfillmentIssuanceTransactionTests
                 CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyCollection<FulfillmentDeliveryProgress>>(
                 Array.Empty<FulfillmentDeliveryProgress>());
+    }
+
+    private sealed class SealedFulfillmentDashboardInventorySource
+        : IFulfillmentDashboardInventorySource
+    {
+        public Task<FulfillmentDashboardInventoryResponse> GetAsync(
+            Guid? requestingDepartmentId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FulfillmentDashboardInventoryResponse(
+                TotalItems: 0,
+                TotalStockBalances: 0,
+                LowStockItems: 0,
+                OutOfStockItems: 0,
+                TotalQuantityOnHand: 0m,
+                RecentStockMovements: [],
+                RecentRequisitions: []));
     }
 
     private sealed class EmptyReceivingDeliverySource : IReceivingDeliverySource

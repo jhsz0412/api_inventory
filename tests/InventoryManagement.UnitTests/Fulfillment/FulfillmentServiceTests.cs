@@ -687,11 +687,36 @@ public class FulfillmentServiceTests
             new DateTime(2026, 12, 12, 11, 0, 0, DateTimeKind.Utc));
 
         var requestingService = app.CreateService(app.RequestingAccessContext);
+        var expectedInventory = new FulfillmentDashboardInventoryResponse(
+            TotalItems: 12,
+            TotalStockBalances: 9,
+            LowStockItems: 2,
+            OutOfStockItems: 1,
+            TotalQuantityOnHand: 45m,
+            RecentStockMovements: [],
+            RecentRequisitions:
+            [
+                new FulfillmentDashboardRequisitionActivityResponse(
+                    ownAccepted.RequisitionId,
+                    ownAccepted.RequisitionNumber,
+                    "Accounting",
+                    "Approved",
+                    ownAccepted.RequestedAtUtc,
+                    1,
+                    "Office supplies")
+            ]);
+        app.DashboardInventory.Response = expectedInventory;
+
         var dashboard = await requestingService.GetDashboardAsync();
 
         Assert.Equal("RequestingDepartment", dashboard.AccessScope);
         Assert.Equal(app.RequestingDepartmentId, dashboard.DepartmentId);
         Assert.Null(dashboard.Operations);
+        Assert.Equal(1, app.DashboardInventory.CallCount);
+        Assert.Equal(
+            app.RequestingDepartmentId,
+            app.DashboardInventory.LastRequestingDepartmentId);
+        Assert.Same(expectedInventory, dashboard.Inventory);
 
         Assert.Equal(2, dashboard.Requisitions.Count);
         Assert.DoesNotContain(
@@ -718,6 +743,56 @@ public class FulfillmentServiceTests
         Assert.Equal(0, dashboard.Summary.CompletedRequisitions);
         Assert.Equal(1, dashboard.Summary.OpenDeliveries);
         Assert.Equal(1, dashboard.Summary.DispatchedDeliveries);
+    }
+
+    [Fact]
+    public async Task Dashboard_ProcessingDepartment_UsesGlobalInventoryProjection()
+    {
+        await using var app = await FulfillmentTestApp.CreateAsync();
+        var expected = new FulfillmentDashboardInventoryResponse(
+            TotalItems: 12,
+            TotalStockBalances: 9,
+            LowStockItems: 2,
+            OutOfStockItems: 1,
+            TotalQuantityOnHand: 45m,
+            RecentStockMovements:
+            [
+                new FulfillmentDashboardStockMovementResponse(
+                    Guid.NewGuid(),
+                    Guid.NewGuid(),
+                    "ITEM-001",
+                    "Ballpen",
+                    "StockOut",
+                    5m,
+                    10m,
+                    5m,
+                    "ISS-202612-0001",
+                    "Warehouse issuance ISS-202612-0001 for RIS CS-26-12-001",
+                    "A-01",
+                    "Aisle 1",
+                    Guid.NewGuid(),
+                    "CS-26-12-001",
+                    DateTime.UtcNow)
+            ],
+            RecentRequisitions:
+            [
+                new FulfillmentDashboardRequisitionActivityResponse(
+                    Guid.NewGuid(),
+                    "CS-26-12-001",
+                    "Accounting",
+                    "Approved",
+                    DateTime.UtcNow,
+                    1,
+                    "Office supplies")
+            ]);
+        app.DashboardInventory.Response = expected;
+
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var dashboard = await service.GetDashboardAsync();
+
+        Assert.Equal(1, app.DashboardInventory.CallCount);
+        Assert.Null(app.DashboardInventory.LastRequestingDepartmentId);
+        Assert.Same(expected, dashboard.Inventory);
     }
 
     [Fact]
@@ -2050,6 +2125,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
     public FakeFulfillmentInventory Inventory { get; }
     public FakeFulfillmentIssuanceGateway IssuanceGateway { get; }
     public FakeFulfillmentDeliveryLookup DeliveryLookup { get; }
+    public FakeFulfillmentDashboardInventorySource DashboardInventory { get; } = new();
     public FakeFulfillmentProcessingDepartment ProcessingDepartment { get; }
     public FakeReceivingDeliverySource ReceivingDeliverySource { get; } = new();
 
@@ -2279,6 +2355,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             IssuanceGateway,
             new FakeFulfillmentIssuanceUnitOfWork(),
             DeliveryLookup,
+            DashboardInventory,
             new ReceivingRepository(_db),
             ReceivingDeliverySource,
             new SingleAccessContextProvider(accessContext));
@@ -2631,6 +2708,32 @@ internal sealed class FakeFulfillmentDeliveryLookup : IFulfillmentDeliveryLookup
             Deliveries.Values
                 .Where(delivery => requisitionIds.Contains(delivery.RequisitionId))
                 .ToArray());
+    }
+}
+
+internal sealed class FakeFulfillmentDashboardInventorySource
+    : IFulfillmentDashboardInventorySource
+{
+    public Guid? LastRequestingDepartmentId { get; private set; }
+    public int CallCount { get; private set; }
+
+    public FulfillmentDashboardInventoryResponse Response { get; set; } =
+        new(
+            TotalItems: 0,
+            TotalStockBalances: 0,
+            LowStockItems: 0,
+            OutOfStockItems: 0,
+            TotalQuantityOnHand: 0m,
+            RecentStockMovements: [],
+            RecentRequisitions: []);
+
+    public Task<FulfillmentDashboardInventoryResponse> GetAsync(
+        Guid? requestingDepartmentId,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        LastRequestingDepartmentId = requestingDepartmentId;
+        return Task.FromResult(Response);
     }
 }
 

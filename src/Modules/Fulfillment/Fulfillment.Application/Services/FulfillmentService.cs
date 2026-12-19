@@ -28,6 +28,7 @@ public sealed class FulfillmentService : IFulfillmentService
     private readonly IFulfillmentIssuanceGateway _issuanceGateway;
     private readonly IFulfillmentIssuanceUnitOfWork _issuanceUnitOfWork;
     private readonly IFulfillmentDeliveryLookup _deliveryLookup;
+    private readonly IFulfillmentDashboardInventorySource _dashboardInventorySource;
     private readonly IReceivingRepository _receivingRepository;
     private readonly IReceivingDeliverySource _receivingDeliverySource;
     private readonly IAccessContextProvider _accessContextProvider;
@@ -42,6 +43,7 @@ public sealed class FulfillmentService : IFulfillmentService
         IFulfillmentIssuanceGateway issuanceGateway,
         IFulfillmentIssuanceUnitOfWork issuanceUnitOfWork,
         IFulfillmentDeliveryLookup deliveryLookup,
+        IFulfillmentDashboardInventorySource dashboardInventorySource,
         IReceivingRepository receivingRepository,
         IReceivingDeliverySource receivingDeliverySource,
         IAccessContextProvider accessContextProvider)
@@ -55,6 +57,7 @@ public sealed class FulfillmentService : IFulfillmentService
         _issuanceGateway = issuanceGateway;
         _issuanceUnitOfWork = issuanceUnitOfWork;
         _deliveryLookup = deliveryLookup;
+        _dashboardInventorySource = dashboardInventorySource;
         _receivingRepository = receivingRepository;
         _receivingDeliverySource = receivingDeliverySource;
         _accessContextProvider = accessContextProvider;
@@ -399,6 +402,9 @@ public sealed class FulfillmentService : IFulfillmentService
             records,
             requisitions,
             deliveries);
+        var inventorySummary = await _dashboardInventorySource.GetAsync(
+            requestingDepartmentId: null,
+            cancellationToken);
 
         return new FulfillmentDashboardResponse(
             accessScope,
@@ -430,7 +436,8 @@ public sealed class FulfillmentService : IFulfillmentService
                 CompletedFulfillments: completedRequisitions,
                 Timings: timings,
                 RecentActivity: recentActivity),
-            Requesting: null);
+            Requesting: null,
+            Inventory: inventorySummary);
     }
 
     private async Task<ReceivingLedger> GetReceivingLedgerAsync(
@@ -967,6 +974,10 @@ public sealed class FulfillmentService : IFulfillmentService
             ResolvedDiscrepancies: resolvedDiscrepancies,
             Discrepancies: discrepancies);
 
+        var inventorySummary = await _dashboardInventorySource.GetAsync(
+            departmentId,
+            cancellationToken);
+
         return new FulfillmentDashboardResponse(
             "RequestingDepartment",
             departmentId,
@@ -978,7 +989,8 @@ public sealed class FulfillmentService : IFulfillmentService
             Requisitions: requisitionProgress,
             Deliveries: deliveryProgress,
             Operations: null,
-            Requesting: requesting);
+            Requesting: requesting,
+            Inventory: inventorySummary);
     }
 
     public async Task<FulfillmentDetailsResponse?> GetByIdAsync(

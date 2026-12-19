@@ -380,6 +380,10 @@ builder.Services.AddScoped<
     FulfillmentDeliveryLookup>();
 
 builder.Services.AddScoped<
+    IFulfillmentDashboardInventorySource,
+    FulfillmentDashboardInventorySource>();
+
+builder.Services.AddScoped<
     Delivery.Application.Contracts.IDeliveryIssuanceLookup,
     DeliveryIssuanceLookup>();
 

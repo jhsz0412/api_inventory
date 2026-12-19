@@ -328,7 +328,43 @@ public sealed record FulfillmentDashboardResponse(
     IReadOnlyCollection<FulfillmentDashboardRequisitionProgressResponse> Requisitions,
     IReadOnlyCollection<FulfillmentDashboardDeliveryProgressResponse> Deliveries,
     FulfillmentDashboardOperationsResponse? Operations,
-    FulfillmentDashboardRequestingResponse? Requesting);
+    FulfillmentDashboardRequestingResponse? Requesting,
+    FulfillmentDashboardInventoryResponse? Inventory = null);
+
+public sealed record FulfillmentDashboardInventoryResponse(
+    int TotalItems,
+    int TotalStockBalances,
+    int LowStockItems,
+    int OutOfStockItems,
+    decimal TotalQuantityOnHand,
+    IReadOnlyCollection<FulfillmentDashboardStockMovementResponse> RecentStockMovements,
+    IReadOnlyCollection<FulfillmentDashboardRequisitionActivityResponse> RecentRequisitions);
+
+public sealed record FulfillmentDashboardStockMovementResponse(
+    Guid TransactionId,
+    Guid InventoryItemId,
+    string ItemCode,
+    string ItemName,
+    string TransactionType,
+    decimal Quantity,
+    decimal QuantityBefore,
+    decimal QuantityAfter,
+    string? ReferenceNumber,
+    string? Remarks,
+    string? StorageLocationCode,
+    string? StorageLocationName,
+    Guid? RequisitionId,
+    string? RequisitionNumber,
+    DateTime CreatedAtUtc);
+
+public sealed record FulfillmentDashboardRequisitionActivityResponse(
+    Guid RequisitionId,
+    string RequisitionNumber,
+    string? DepartmentName,
+    string Status,
+    DateTime RequestedAtUtc,
+    int ItemCount,
+    string Purpose);
 
 public sealed record FulfillmentDashboardSummaryResponse(
     int OpenRequisitions,
