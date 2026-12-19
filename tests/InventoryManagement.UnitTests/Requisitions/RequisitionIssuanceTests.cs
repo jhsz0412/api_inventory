@@ -707,7 +707,7 @@ public class RequisitionIssuanceTests
     }
 
     [Fact]
-    public async Task CreateAsync_DispatchedDeliveryExists_IsRejectedWithoutDeductingStock()
+    public async Task CreateAsync_DispatchedUnlinkedDelivery_IsRejectedWithoutDeductingStock()
     {
         // Arrange
         await using var app = await RequisitionIssuanceTestApp.CreateAsync(
@@ -729,6 +729,37 @@ public class RequisitionIssuanceTests
 
         Assert.NotNull(requisition);
         Assert.Equal(RequisitionStatus.Approved, requisition.Status);
+    }
+
+    [Fact]
+    public async Task CreateAsync_DispatchedIssuanceLinkedDelivery_AllowsIssuingRemainingStock()
+    {
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync();
+        var first = await app.Service.CreateAsync(
+            app.Requisition.Id, app.CreateRequest(quantity: 3m), app.IssuerId);
+
+        var delivery = new DeliveryEntity("DEL-26-12-001", app.Requisition.Id, app.IssuerId);
+        delivery.LinkToIssuance(first.Id);
+        delivery.AddItem(new DeliveryItemEntity(app.Item.Id, app.LocationA.Id, 3m));
+        delivery.MarkReadyForDispatch(app.IssuerId);
+        delivery.Dispatch(app.IssuerId);
+        app.DeliveryDb.Deliveries.Add(delivery);
+        await app.DeliveryDb.SaveChangesAsync();
+
+        var second = await app.Service.CreateAsync(
+            app.Requisition.Id, app.CreateRequest(quantity: 2m), app.IssuerId);
+
+        Assert.NotEqual(first.IssuanceNumber, second.IssuanceNumber);
+        Assert.Equal(2m, Assert.Single(second.Items).QuantityIssued);
+        Assert.Equal(2, await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+        Assert.Equal(5m, (await app.GetLocationBalanceAsync(app.LocationA.Id))!.QuantityOnHand);
+        Assert.Equal(5m, (await app.GetAggregateBalanceAsync())!.QuantityOnHand);
+        var stockOut = (await app.InventoryService.GetStockTransactionsAsync(app.Item.Id))
+            .Where(transaction => transaction.TransactionType == InventoryStockTransactionType.StockOut)
+            .Select(transaction => transaction.ReferenceNumber);
+        Assert.Equal(
+            new[] { first.IssuanceNumber, second.IssuanceNumber }.Order(),
+            stockOut.Order());
     }
 
     [Fact]

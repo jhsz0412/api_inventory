@@ -37,10 +37,9 @@ public sealed class RequisitionIssuanceInventoryService
                 "At least one stock issue item is required.",
                 nameof(context));
 
-        // A dispatched delivery has already deducted the requisition stock from
-        // Inventory. Issuing it again through a warehouse document would
-        // deduct the same stock twice.
-        await EnsureDeliveryHasNotBeenDispatchedAsync(
+        // Legacy unlinked dispatches deduct stock. Dispatches linked to a
+        // formal issuance ship quantities already deducted by that issuance.
+        await EnsureNoStockDeductingDispatchAsync(
             context.RequisitionId,
             context.RequisitionNumber,
             cancellationToken);
@@ -351,7 +350,7 @@ public sealed class RequisitionIssuanceInventoryService
         }
     }
 
-    private async Task EnsureDeliveryHasNotBeenDispatchedAsync(
+    private async Task EnsureNoStockDeductingDispatchAsync(
         Guid requisitionId,
         string requisitionNumber,
         CancellationToken cancellationToken)
@@ -360,8 +359,8 @@ public sealed class RequisitionIssuanceInventoryService
             requisitionId,
             cancellationToken);
 
-        var dispatchedDelivery = deliveries.FirstOrDefault(
-            delivery => delivery.Status == DeliveryStatus.Dispatched);
+        var dispatchedDelivery = deliveries.FirstOrDefault(delivery =>
+            delivery.Status == DeliveryStatus.Dispatched && !delivery.IsFulfillmentLinked);
 
         if (dispatchedDelivery is not null)
         {
