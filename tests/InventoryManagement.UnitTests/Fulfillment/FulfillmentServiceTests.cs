@@ -503,28 +503,37 @@ public class FulfillmentServiceTests
         var package = Assert.Single(await requester.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default));
         Assert.True(package.CanConfirm);
         Assert.Equal(6m, Assert.Single(package.Items).RemainingQuantity);
+        var colleagueId = app.Organization.AddEmployee(app.RequestingDepartmentId, "RC-002", "Robin", "Reyes");
         var colleague = app.CreateReceivingService(
-            new AccessContext(Guid.NewGuid(), Guid.NewGuid(), app.RequestingDepartmentId, ["requisitions.read"]), source);
-        Assert.False(Assert.Single(await colleague.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default)).CanConfirm);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => colleague.ConfirmRequisitionReceiptAsync(
+            new AccessContext(Guid.NewGuid(), colleagueId, app.RequestingDepartmentId, ["requisitions.read"]), source);
+        Assert.True(Assert.Single(await colleague.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default)).CanConfirm);
+        var withoutPermission = app.CreateReceivingService(
+            new AccessContext(Guid.NewGuid(), colleagueId, app.RequestingDepartmentId, []), source);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => withoutPermission.ConfirmRequisitionReceiptAsync(
             requisition.RequisitionId, deliveryId, confirmation, default));
         var otherDepartment = app.CreateReceivingService(
             new AccessContext(Guid.NewGuid(), app.SecondRequesterId, app.SecondDepartmentId,
                 [AccessPermissions.DataGlobalRead, "requisitions.read"]), source);
         await Assert.ThrowsAsync<KeyNotFoundException>(() => otherDepartment.ConfirmRequisitionReceiptAsync(
             requisition.RequisitionId, deliveryId, confirmation, default));
+        var staleDepartment = app.CreateReceivingService(
+            new AccessContext(Guid.NewGuid(), app.SecondRequesterId, app.RequestingDepartmentId, ["requisitions.read"]), source);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => staleDepartment.ConfirmRequisitionReceiptAsync(
+            requisition.RequisitionId, deliveryId, confirmation, default));
         await Assert.ThrowsAsync<KeyNotFoundException>(() => requester.ConfirmRequisitionReceiptAsync(
             requisition.RequisitionId, Guid.NewGuid(), confirmation, default));
         await Assert.ThrowsAsync<FulfillmentConflictException>(() => requester.ConfirmRequisitionReceiptAsync(
             requisition.RequisitionId, deliveryId, confirmation with { Items = [new(deliveryItemId, 7m)] }, default));
-        await requester.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
-        await requester.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
+        await colleague.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
+        await colleague.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
         var complete = await processing.GetByIdAsync(deliveryId, default);
         Assert.Equal("Received", complete.Delivery.Status);
         Assert.False(Assert.Single(await requester.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default)).CanConfirm);
         Assert.Equal(2, complete.Receipts.Count);
-        Assert.Equal(app.RequesterId,
-            Assert.Single(complete.Receipts, item => item.RecordedByEmployeeId == app.RequesterId).ReceivedByEmployeeId);
+        var colleagueReceipt = Assert.Single(complete.Receipts, item => item.RecordedByEmployeeId == colleagueId);
+        Assert.Equal(colleagueId, colleagueReceipt.ReceivedByEmployeeId);
+        Assert.Equal("Robin Reyes", colleagueReceipt.ReceiverName);
+        Assert.Equal(app.RequestingDepartmentId, colleagueReceipt.ReceiverDepartmentId);
         Assert.Equal("PartiallyReceived", (await processingService.GetByIdAsync(accepted.FulfillmentId))!.FulfillmentStatus);
 
         var reviewed = await processing.ReviewExceptionAsync(deliveryId, exception.Id,

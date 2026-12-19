@@ -52,7 +52,6 @@ public sealed class FulfillmentRequisitionSourceAdapter(
                     item.InventoryItemId,
                     item.QuantityRequested,
                     item.FulfilledQuantity))
-                .ToArray(),
-            requisition.ReceivedByEmployeeId);
+                .ToArray());
     }
 }

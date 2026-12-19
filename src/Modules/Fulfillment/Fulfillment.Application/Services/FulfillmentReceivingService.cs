@@ -65,14 +65,14 @@ public sealed class FulfillmentReceivingService(
     public async Task<IReadOnlyList<RequisitionReceiptDelivery>> GetRequisitionDeliveriesAsync(
         Guid requisitionId, CancellationToken token)
     {
-        var (access, requisition) = await GetRequestingDepartmentAsync(requisitionId, token);
+        await RequireRequestingDepartmentAsync(requisitionId, token);
         var rows = await deliveries.GetDispatchedAsync(token, requisitionId);
         if (rows.Count == 0)
             return [];
 
         var fulfillment = await fulfillments.GetByRequisitionIdAsync(requisitionId, token);
-        var canConfirm = access.EmployeeId == ReceiptRecipient(requisition) &&
-            fulfillment?.Status is not (FulfillmentStatus.OnHold or FulfillmentStatus.Cancelled or FulfillmentStatus.Completed);
+        var canConfirm = fulfillment?.Status is not
+            (FulfillmentStatus.OnHold or FulfillmentStatus.Cancelled or FulfillmentStatus.Completed);
         var ledger = await repository.GetAsync([requisitionId], token);
         var result = new List<RequisitionReceiptDelivery>();
 
@@ -95,9 +95,7 @@ public sealed class FulfillmentReceivingService(
     public async Task ConfirmRequisitionReceiptAsync(Guid requisitionId, Guid deliveryId,
         ConfirmRequisitionReceiptRequest request, CancellationToken token)
     {
-        var (access, requisition) = await GetRequestingDepartmentAsync(requisitionId, token);
-        if (access.EmployeeId != ReceiptRecipient(requisition))
-            throw new UnauthorizedAccessException("Only the requisition's receiving employee can confirm receipt.");
+        var access = await RequireRequestingDepartmentAsync(requisitionId, token);
 
         var delivery = await deliveries.GetByIdAsync(deliveryId, token);
         if (delivery is null || delivery.RequisitionId != requisitionId)
@@ -105,10 +103,11 @@ public sealed class FulfillmentReceivingService(
 
         EnsureDispatched(delivery);
         await RecordReceiptAsync(delivery,
-            new ReceiveDeliveryRequest(request.RequestId, access.EmployeeId, request.Items, Remarks: null), access, token);
+            new ReceiveDeliveryRequest(request.RequestId, access.EmployeeId, request.Items, Remarks: null),
+            access, token, requiredReceiverDepartmentId: access.DepartmentId);
     }
 
-    private async Task<(AccessContext Access, FulfillmentRequisitionSource Requisition)> GetRequestingDepartmentAsync(
+    private async Task<AccessContext> RequireRequestingDepartmentAsync(
         Guid requisitionId, CancellationToken token)
     {
         var access = await accessContext.GetAsync(token);
@@ -120,14 +119,11 @@ public sealed class FulfillmentReceivingService(
             requisition.Status is not ("Approved" or "FulfillmentInProgress" or "Fulfilled"))
             throw new KeyNotFoundException("The requisition was not found for receiving.");
 
-        return (access, requisition);
+        return access;
     }
 
-    private static Guid ReceiptRecipient(FulfillmentRequisitionSource requisition) =>
-        requisition.ReceivedByEmployeeId ?? requisition.RequestedByEmployeeId;
-
     private async Task RecordReceiptAsync(ReceivingDelivery delivery, ReceiveDeliveryRequest request,
-        AccessContext employee, CancellationToken cancellationToken)
+        AccessContext employee, CancellationToken cancellationToken, Guid? requiredReceiverDepartmentId = null)
     {
         var deliveryId = delivery.Id;
         RequireRequestId(request.RequestId);
@@ -160,6 +156,9 @@ public sealed class FulfillmentReceivingService(
             }
 
             var receiver = await GetReceiverAsync(request.ReceivedByEmployeeId, token);
+            if (requiredReceiverDepartmentId is Guid departmentId && receiver.DepartmentId != departmentId)
+                throw new UnauthorizedAccessException("The receiving employee must belong to the requisition's department.");
+
             var issuance = await GetIssuanceAsync(delivery, token);
             var fulfillment = await fulfillments.GetByRequisitionIdAsync(delivery.RequisitionId, token);
             if (fulfillment?.Status is FulfillmentStatus.OnHold or FulfillmentStatus.Cancelled)
