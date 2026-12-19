@@ -1,5 +1,4 @@
-﻿
-namespace Organization.Application.DTOs.Employees;
+﻿namespace Organization.Application.DTOs.Employees;
 
 public sealed record UpdateEmployeeRequest(
     string FirstName,
@@ -8,4 +7,8 @@ public sealed record UpdateEmployeeRequest(
     Guid? PositionId,
     string? MiddleName,
     string? WorkEmail,
-    string? ContactNumber);
+    string? ContactNumber,
+    bool RemoveProfilePicture = false,
+    bool RemoveSignatureImage = false,
+    EmployeeImageUpload? ProfilePicture = null,
+    EmployeeImageUpload? SignatureImage = null);

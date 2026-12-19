@@ -44,6 +44,18 @@ public sealed class EmployeeConfiguration
         builder.Property(e => e.CreatedAtUtc)
             .IsRequired();
 
+        builder.Property(e => e.ProfilePictureData)
+            .HasColumnType("varbinary(max)");
+
+        builder.Property(e => e.ProfilePictureContentType)
+            .HasMaxLength(100);
+
+        builder.Property(e => e.SignatureImageData)
+            .HasColumnType("varbinary(max)");
+
+        builder.Property(e => e.SignatureImageContentType)
+            .HasMaxLength(100);
+
         builder.HasOne<Department>()
             .WithMany()
             .HasForeignKey(e => e.DepartmentId)

@@ -1,5 +1,4 @@
-﻿
-namespace Organization.Application.DTOs.Employees;
+﻿namespace Organization.Application.DTOs.Employees;
 
 public sealed record CreateEmployeeRequest(
     string EmployeeNumber,
@@ -9,4 +8,6 @@ public sealed record CreateEmployeeRequest(
     Guid? PositionId,
     string? MiddleName,
     string? WorkEmail,
-    string? ContactNumber);
+    string? ContactNumber,
+    EmployeeImageUpload? ProfilePicture = null,
+    EmployeeImageUpload? SignatureImage = null);

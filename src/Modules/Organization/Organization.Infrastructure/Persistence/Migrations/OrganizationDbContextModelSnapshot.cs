@@ -103,6 +103,26 @@ namespace Organization.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("PositionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ProfilePictureContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte[]>("ProfilePictureData")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTime?>("ProfilePictureUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SignatureImageContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte[]>("SignatureImageData")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTime?>("SignatureImageUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("WorkEmail")
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");

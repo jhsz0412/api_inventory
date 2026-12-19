@@ -10,8 +10,23 @@ namespace InventoryManagement.UnitTests.Organization;
 public class EmployeesControllerAuthorizationTests
 {
     [Theory]
+    [InlineData(nameof(EmployeesController.GetCurrent))]
+    [InlineData(nameof(EmployeesController.GetCurrentProfilePicture))]
+    public void CurrentProfileActions_RequireAuthenticationWithoutDirectoryPermission(string actionName)
+    {
+        var action = typeof(EmployeesController).GetMethod(actionName);
+        Assert.NotNull(action);
+        Assert.NotNull(action.GetCustomAttribute<AuthorizeAttribute>());
+        Assert.Null(action.GetCustomAttribute<AllowAnonymousAttribute>());
+        Assert.Null(action.GetCustomAttribute<AuthorizeAttribute>()!.Policy);
+        Assert.DoesNotContain(action.GetParameters(), parameter => parameter.ParameterType == typeof(Guid));
+    }
+
+    [Theory]
     [InlineData(nameof(EmployeesController.GetAll))]
     [InlineData(nameof(EmployeesController.GetById))]
+    [InlineData(nameof(EmployeesController.GetProfilePicture))]
+    [InlineData(nameof(EmployeesController.GetSignatureImage))]
     [InlineData(nameof(EmployeesController.Export))]
     public void EmployeeReadActions_RequireReadPermissionPolicy(
         string actionName)

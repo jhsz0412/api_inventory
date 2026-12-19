@@ -15,6 +15,30 @@ public sealed class EmployeesController(
 {
     private const string SpreadsheetContentType =
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    [Authorize]
+    [HttpGet("me")]
+    [ProducesResponseType(typeof(EmployeeResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCurrent(CancellationToken cancellationToken)
+    {
+        var employee = await employeeService.GetCurrentAsync(cancellationToken);
+        return employee is null ? NotFound() : Ok(employee);
+    }
+
+    [Authorize]
+    [HttpGet("me/profile-picture")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCurrentProfilePicture(
+        CancellationToken cancellationToken)
+    {
+        var image = await employeeService.GetCurrentProfilePictureAsync(
+            cancellationToken);
+        Response.Headers.CacheControl = "no-store";
+        return image is null ? NotFound() : File(image.Content, image.ContentType);
+    }
+
     [Authorize(Policy = "permission:employees.read")]
     [HttpGet]
     public async Task<IActionResult> GetAll(
@@ -38,16 +62,69 @@ public sealed class EmployeesController(
         return employee is null ? NotFound() : Ok(employee);
     }
 
+    [Authorize(Policy = "permission:employees.read")]
+    [HttpGet("{id:guid}/profile-picture")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetProfilePicture(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var image = await employeeService.GetVisibleProfilePictureAsync(
+            id, cancellationToken);
+
+        return image is null
+            ? NotFound()
+            : File(image.Content, image.ContentType);
+    }
+
+    [Authorize(Policy = "permission:employees.read")]
+    [HttpGet("{id:guid}/signature-image")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetSignatureImage(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var image = await employeeService.GetVisibleSignatureImageAsync(
+            id, cancellationToken);
+
+        return image is null
+            ? NotFound()
+            : File(image.Content, image.ContentType);
+    }
+
     [Authorize(Policy = "permission:employees.manage")]
     [HttpPost]
+    [Consumes("multipart/form-data")]
     public async Task<IActionResult> Create(
-        [FromBody] CreateEmployeeRequest request,
+        [FromForm] EmployeeFormRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
+            var profilePicture = await ReadImageAsync(
+                request.ProfilePicture,
+                "Profile picture",
+                cancellationToken);
+            var signatureImage = await ReadImageAsync(
+                request.SignatureImage,
+                "Signature image",
+                cancellationToken);
+
             var employee = await employeeService.CreateAsync(
-                request, cancellationToken);
+                new CreateEmployeeRequest(
+                    request.EmployeeNumber ?? string.Empty,
+                    request.FirstName ?? string.Empty,
+                    request.LastName ?? string.Empty,
+                    request.DepartmentId,
+                    request.PositionId,
+                    request.MiddleName,
+                    request.WorkEmail,
+                    request.ContactNumber,
+                    profilePicture,
+                    signatureImage),
+                cancellationToken);
 
             return CreatedAtAction(
                 nameof(GetById),
@@ -66,15 +143,38 @@ public sealed class EmployeesController(
 
     [Authorize(Policy = "permission:employees.manage")]
     [HttpPut("{id:guid}")]
+    [Consumes("multipart/form-data")]
     public async Task<IActionResult> Update(
         Guid id,
-        [FromBody] UpdateEmployeeRequest request,
+        [FromForm] EmployeeFormRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
+            var profilePicture = await ReadImageAsync(
+                request.ProfilePicture,
+                "Profile picture",
+                cancellationToken);
+            var signatureImage = await ReadImageAsync(
+                request.SignatureImage,
+                "Signature image",
+                cancellationToken);
+
             var employee = await employeeService.UpdateAsync(
-                id, request, cancellationToken);
+                id,
+                new UpdateEmployeeRequest(
+                    request.FirstName ?? string.Empty,
+                    request.LastName ?? string.Empty,
+                    request.DepartmentId,
+                    request.PositionId,
+                    request.MiddleName,
+                    request.WorkEmail,
+                    request.ContactNumber,
+                    request.RemoveProfilePicture,
+                    request.RemoveSignatureImage,
+                    profilePicture,
+                    signatureImage),
+                cancellationToken);
 
             return employee is null ? NotFound() : Ok(employee);
         }
@@ -86,6 +186,30 @@ public sealed class EmployeesController(
         {
             return BadRequest(new { message = exception.Message });
         }
+    }
+
+    private static async Task<EmployeeImageUpload?> ReadImageAsync(
+        IFormFile? file,
+        string label,
+        CancellationToken cancellationToken)
+    {
+        if (file is null)
+            return null;
+
+        if (file.Length == 0)
+            throw new ArgumentException($"{label} file is empty.");
+
+        if (file.Length > EmployeeImageLimits.MaxBytes)
+            throw new ArgumentException($"{label} must not exceed 2 MB.");
+
+        using var memoryStream = new MemoryStream((int)file.Length);
+
+        await file.CopyToAsync(memoryStream, cancellationToken);
+
+        return new EmployeeImageUpload(
+            memoryStream.ToArray(),
+            file.ContentType ?? string.Empty,
+            file.FileName ?? string.Empty);
     }
 
     [Authorize(Policy = "permission:employees.manage")]
@@ -207,4 +331,31 @@ public sealed class EmployeesController(
     }
 
     public sealed record UpdateEmployeeStatusRequest(bool IsActive);
+
+    public sealed class EmployeeFormRequest
+    {
+        public string? EmployeeNumber { get; set; }
+
+        public string? FirstName { get; set; }
+
+        public string? LastName { get; set; }
+
+        public Guid DepartmentId { get; set; }
+
+        public Guid? PositionId { get; set; }
+
+        public string? MiddleName { get; set; }
+
+        public string? WorkEmail { get; set; }
+
+        public string? ContactNumber { get; set; }
+
+        public bool RemoveProfilePicture { get; set; }
+
+        public bool RemoveSignatureImage { get; set; }
+
+        public IFormFile? ProfilePicture { get; set; }
+
+        public IFormFile? SignatureImage { get; set; }
+    }
 }

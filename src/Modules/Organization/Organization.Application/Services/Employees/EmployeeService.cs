@@ -14,6 +14,35 @@ public sealed class EmployeeService(
     IAccessContextProvider accessContextProvider)
     : IEmployeeService
 {
+    public async Task<EmployeeResponse?> GetCurrentAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+        return access is null
+            ? null
+            : await GetByIdAsync(access.EmployeeId, cancellationToken);
+    }
+
+    public async Task<EmployeeImageResult?> GetCurrentProfilePictureAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+        if (access is null)
+            return null;
+
+        var employee = await employeeRepository.GetByIdAsync(
+            access.EmployeeId, cancellationToken);
+
+        if (employee?.ProfilePictureData is not { Length: > 0 } data ||
+            string.IsNullOrWhiteSpace(employee.ProfilePictureContentType))
+            return null;
+
+        return new EmployeeImageResult(
+            data,
+            employee.ProfilePictureContentType,
+            employee.ProfilePictureUpdatedAtUtc);
+    }
+
     public async Task<IReadOnlyList<EmployeeResponse>> GetVisibleAsync(
         CancellationToken cancellationToken = default)
     {
@@ -46,31 +75,45 @@ public sealed class EmployeeService(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var access = await accessContextProvider.GetAsync(cancellationToken);
+        var employee = await GetVisibleEmployeeAsync(id, cancellationToken);
 
-        if (access is null)
-            return null;
+        return employee is null ? null : MapToResponse(employee);
+    }
 
-        if (access.HasGlobalAccess)
+    public async Task<EmployeeImageResult?> GetVisibleProfilePictureAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var employee = await GetVisibleEmployeeAsync(id, cancellationToken);
+
+        if (employee?.ProfilePictureData is not { Length: > 0 } data ||
+            string.IsNullOrWhiteSpace(employee.ProfilePictureContentType))
         {
-            var employee = await employeeRepository.GetByIdAsync(
-                id, cancellationToken);
-
-            return employee is null ? null : MapToResponse(employee);
+            return null;
         }
 
-        if (access.DepartmentId is null)
+        return new EmployeeImageResult(
+            data,
+            employee.ProfilePictureContentType,
+            employee.ProfilePictureUpdatedAtUtc);
+    }
+
+    public async Task<EmployeeImageResult?> GetVisibleSignatureImageAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var employee = await GetVisibleEmployeeAsync(id, cancellationToken);
+
+        if (employee?.SignatureImageData is not { Length: > 0 } data ||
+            string.IsNullOrWhiteSpace(employee.SignatureImageContentType))
+        {
             return null;
+        }
 
-        var departmentEmployee =
-            await employeeRepository.GetByIdInDepartmentAsync(
-                id,
-                access.DepartmentId.Value,
-                cancellationToken);
-
-        return departmentEmployee is null
-            ? null
-            : MapToResponse(departmentEmployee);
+        return new EmployeeImageResult(
+            data,
+            employee.SignatureImageContentType,
+            employee.SignatureImageUpdatedAtUtc);
     }
 
     public async Task<IReadOnlyList<EmployeeResponse>> GetAllAsync(
@@ -124,6 +167,13 @@ public sealed class EmployeeService(
             request.PositionId,
             cancellationToken);
 
+        var profilePicture = EmployeeImageValidator.Validate(
+            request.ProfilePicture,
+            "Profile picture");
+        var signatureImage = EmployeeImageValidator.Validate(
+            request.SignatureImage,
+            "Signature image");
+
         var employee = new Employee(
             employeeNumber,
             request.FirstName,
@@ -133,6 +183,20 @@ public sealed class EmployeeService(
             request.MiddleName,
             request.WorkEmail,
             request.ContactNumber);
+
+        if (profilePicture is not null)
+        {
+            employee.SetProfilePicture(
+                profilePicture.Content,
+                profilePicture.ContentType);
+        }
+
+        if (signatureImage is not null)
+        {
+            employee.SetSignatureImage(
+                signatureImage.Content,
+                signatureImage.ContentType);
+        }
 
         await employeeRepository.AddAsync(
             employee, cancellationToken);
@@ -159,6 +223,13 @@ public sealed class EmployeeService(
             request.PositionId,
             cancellationToken);
 
+        var profilePicture = EmployeeImageValidator.Validate(
+            request.ProfilePicture,
+            "Profile picture");
+        var signatureImage = EmployeeImageValidator.Validate(
+            request.SignatureImage,
+            "Signature image");
+
         employee.UpdateDetails(
             request.FirstName,
             request.LastName,
@@ -167,6 +238,28 @@ public sealed class EmployeeService(
             request.MiddleName,
             request.WorkEmail,
             request.ContactNumber);
+
+        if (profilePicture is not null)
+        {
+            employee.SetProfilePicture(
+                profilePicture.Content,
+                profilePicture.ContentType);
+        }
+        else if (request.RemoveProfilePicture)
+        {
+            employee.RemoveProfilePicture();
+        }
+
+        if (signatureImage is not null)
+        {
+            employee.SetSignatureImage(
+                signatureImage.Content,
+                signatureImage.ContentType);
+        }
+        else if (request.RemoveSignatureImage)
+        {
+            employee.RemoveSignatureImage();
+        }
 
         await employeeRepository.SaveChangesAsync(
             cancellationToken);
@@ -246,6 +339,30 @@ public sealed class EmployeeService(
         }
     }
 
+    private async Task<Employee?> GetVisibleEmployeeAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var access = await accessContextProvider.GetAsync(cancellationToken);
+
+        if (access is null)
+            return null;
+
+        if (access.HasGlobalAccess)
+        {
+            return await employeeRepository.GetByIdAsync(
+                id, cancellationToken);
+        }
+
+        if (access.DepartmentId is null)
+            return null;
+
+        return await employeeRepository.GetByIdInDepartmentAsync(
+            id,
+            access.DepartmentId.Value,
+            cancellationToken);
+    }
+
     private static EmployeeResponse MapToResponse(Employee employee) =>
         new(
             employee.Id,
@@ -258,5 +375,9 @@ public sealed class EmployeeService(
             employee.DepartmentId,
             employee.PositionId,
             employee.IsActive,
-            employee.CreatedAtUtc);
+            employee.CreatedAtUtc,
+            employee.ProfilePictureData is { Length: > 0 },
+            employee.ProfilePictureUpdatedAtUtc,
+            employee.SignatureImageData is { Length: > 0 },
+            employee.SignatureImageUpdatedAtUtc);
 }

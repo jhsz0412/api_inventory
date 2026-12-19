@@ -1,5 +1,4 @@
-﻿
-namespace Organization.Application.DTOs.Employees;
+﻿namespace Organization.Application.DTOs.Employees;
 
 public sealed record EmployeeResponse(
     Guid Id,
@@ -12,4 +11,8 @@ public sealed record EmployeeResponse(
     Guid DepartmentId,
     Guid? PositionId,
     bool IsActive,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    bool HasProfilePicture,
+    DateTime? ProfilePictureUpdatedAtUtc,
+    bool HasSignatureImage,
+    DateTime? SignatureImageUpdatedAtUtc);

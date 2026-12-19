@@ -5,6 +5,12 @@ namespace Organization.Application.Services.Employees;
 
 public interface IEmployeeService
 {
+    Task<EmployeeResponse?> GetCurrentAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<EmployeeImageResult?> GetCurrentProfilePictureAsync(
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Returns only the employees the current caller is allowed to see.
     /// Callers with <c>data.global.read</c> see every employee; other callers
@@ -21,6 +27,14 @@ public interface IEmployeeService
     /// the two cases apart.
     /// </summary>
     Task<EmployeeResponse?> GetVisibleByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<EmployeeImageResult?> GetVisibleProfilePictureAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<EmployeeImageResult?> GetVisibleSignatureImageAsync(
         Guid id,
         CancellationToken cancellationToken = default);
 
