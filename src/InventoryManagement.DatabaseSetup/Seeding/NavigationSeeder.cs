@@ -171,6 +171,14 @@ public static class NavigationSeeder
             "/requisitions", "clipboard-pen-line", "Requisitions", 10);
 
         EnsureMenu(
+            "RequisitionTracking", "Requisition Tracking",
+            "/requisitions/tracking", "route", "Requisitions", 20);
+
+        EnsureMenu(
+            "RequisitionHistory", "Requisition History & Audit",
+            "/requisitions/history", "history", "Requisitions", 30);
+
+        EnsureMenu(
             "Inventory", "Inventory",
             null, "boxes", null, 20);
 
