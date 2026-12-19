@@ -274,40 +274,12 @@ public sealed class RequisitionService : IRequisitionService
                     throw new InvalidOperationException(
                         "Items can only be added to draft requisitions.");
 
-                var inventoryItem = await _inventoryService.GetItemAsync(
-                    request.InventoryItemId,
-                    lockedCancellationToken);
-
-                if (inventoryItem is null)
-                    throw new KeyNotFoundException(
-                        $"Inventory item '{request.InventoryItemId}' was not found.");
-
-                if (!inventoryItem.IsActive)
-                    throw new InvalidOperationException(
-                        $"Inventory item '{inventoryItem.ItemCode}' is inactive " +
-                        "and cannot be added to a requisition.");
-
-                var ppmpItem = await GetApprovedPpmpItemAsync(
+                                var item = await CreateApprovedItemAsync(
                     requisition,
-                    request.PPMPItemId,
-                    request.InventoryItemId,
+                    request,
                     lockedCancellationToken);
-
-                EnsureAllocationAvailable(
-                    ppmpItem,
-                    request.QuantityRequested,
-                    ppmpItem.EstimatedUnitCost);
-
-                var item = new RequisitionItem(
-                    requisition.Id,
-                    request.PPMPItemId,
-                    request.InventoryItemId,
-                    request.QuantityRequested,
-                    ppmpItem.EstimatedUnitCost,
-                    request.Notes);
 
                 requisition.AddItem(item);
-
                 await _repository.AddItemAsync(item, lockedCancellationToken);
                 await _repository.SaveChangesAsync(lockedCancellationToken);
 
@@ -317,6 +289,104 @@ public sealed class RequisitionService : IRequisitionService
             },
             cancellationToken);
     }
+
+    public async Task<RequisitionResponse?> AddItemsAsync(
+        Guid requisitionId,
+        AddRequisitionItemsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.Items is null || request.Items.Count == 0)
+            throw new ArgumentException(
+                "At least one requisition item is required.",
+                nameof(request));
+
+        var items = request.Items.ToArray();
+
+        if (items.Any(item => item is null))
+            throw new ArgumentException(
+                "Each requisition item must be provided.",
+                nameof(request));
+
+        foreach (var item in items)
+        {
+            ValidatePpmpItemRequest(
+                item.PPMPItemId,
+                item.InventoryItemId,
+                item.QuantityRequested);
+        }
+
+        if (items.Select(item => item.PPMPItemId).Distinct().Count() != items.Length)
+            throw new ArgumentException(
+                "Each PPMP item can only be added once per request.",
+                nameof(request));
+
+        if (items.Select(item => item.InventoryItemId).Distinct().Count() != items.Length)
+            throw new ArgumentException(
+                "Each inventory item can only be added once per request.",
+                nameof(request));
+
+        // Reject an unauthorized or missing requisition before acquiring the
+        // PPMP allocation locks. The whole batch then runs inside one
+        // serializable transaction with an application lock per PPMP item, so
+        // either every item is saved or none is.
+        if (await GetWritableRequisitionAsync(
+                requisitionId,
+                cancellationToken) is null)
+        {
+            return null;
+        }
+
+        var ppmpItemIds = items
+            .Select(item => item.PPMPItemId)
+            .Distinct()
+            .ToArray();
+
+        return await _repository.ExecuteWithPpmpAllocationLocksAsync(
+            ppmpItemIds,
+            async lockedCancellationToken =>
+            {
+                var requisition = await GetWritableRequisitionAsync(
+                    requisitionId,
+                    lockedCancellationToken);
+
+                if (requisition is null)
+                    return null;
+
+                if (requisition.Status != RequisitionStatus.Draft)
+                    throw new InvalidOperationException(
+                        "Items can only be added to draft requisitions.");
+
+                // Validate and build every line before changing the
+                // requisition, so a rejected line never leaves partial items.
+                var newItems = new List<RequisitionItem>(items.Length);
+
+                foreach (var itemRequest in items)
+                {
+                    newItems.Add(await CreateApprovedItemAsync(
+                        requisition,
+                        itemRequest,
+                        lockedCancellationToken));
+                }
+
+                foreach (var item in newItems)
+                {
+                    requisition.AddItem(item);
+                    await _repository.AddItemAsync(
+                        item,
+                        lockedCancellationToken);
+                }
+
+                await _repository.SaveChangesAsync(lockedCancellationToken);
+
+                return await MapToResponseAsync(
+                    requisition,
+                    lockedCancellationToken);
+            },
+            cancellationToken);
+    }
+
 
     public async Task<RequisitionResponse?> UpdateItemAsync(
         Guid requisitionId,
@@ -922,6 +992,44 @@ public sealed class RequisitionService : IRequisitionService
         IReadOnlyDictionary<Guid, RequisitionFiscalYearInfo> FiscalYears,
         IReadOnlyDictionary<Guid, RequisitionApprovalSummary> Approvals,
         IReadOnlyDictionary<Guid, RequisitionInventoryItem> InventoryItems);
+
+    private async Task<RequisitionItem> CreateApprovedItemAsync(
+        Requisition requisition,
+        AddRequisitionItemRequest request,
+        CancellationToken cancellationToken)
+    {
+        var inventoryItem = await _inventoryService.GetItemAsync(
+            request.InventoryItemId,
+            cancellationToken);
+
+        if (inventoryItem is null)
+            throw new KeyNotFoundException(
+                $"Inventory item '{request.InventoryItemId}' was not found.");
+
+        if (!inventoryItem.IsActive)
+            throw new InvalidOperationException(
+                $"Inventory item '{inventoryItem.ItemCode}' is inactive " +
+                "and cannot be added to a requisition.");
+
+        var ppmpItem = await GetApprovedPpmpItemAsync(
+            requisition,
+            request.PPMPItemId,
+            request.InventoryItemId,
+            cancellationToken);
+
+        EnsureAllocationAvailable(
+            ppmpItem,
+            request.QuantityRequested,
+            ppmpItem.EstimatedUnitCost);
+
+        return new RequisitionItem(
+            requisition.Id,
+            request.PPMPItemId,
+            request.InventoryItemId,
+            request.QuantityRequested,
+            ppmpItem.EstimatedUnitCost,
+            request.Notes);
+    }
 
     private async Task<RequisitionPpmpItem> GetApprovedPpmpItemAsync(
         Requisition requisition,

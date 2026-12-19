@@ -55,6 +55,11 @@ public interface IRequisitionService
         AddRequisitionItemRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<RequisitionResponse?> AddItemsAsync(
+        Guid requisitionId,
+        AddRequisitionItemsRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<RequisitionResponse?> UpdateItemAsync(
         Guid requisitionId,
         Guid requisitionItemId,

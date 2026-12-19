@@ -209,6 +209,54 @@ public sealed class RequisitionsController : ControllerBase
             }
     }
 
+    [HttpPost("{id:guid}/items/bulk")]
+    [Authorize(Policy = "permission:requisitions.update")]
+    [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<RequisitionResponse>> AddItems(
+        Guid id,
+        [FromBody] AddRequisitionItemsRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var requisition = await _service.AddItemsAsync(
+                id,
+                request,
+                cancellationToken);
+
+            if (requisition is null)
+                return NotFound(new
+                {
+                    message = "Requisition was not found."
+                });
+
+            return Ok(requisition);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new
+            {
+                message = exception.Message
+            });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new
+            {
+                message = exception.Message
+            });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return BadRequest(new
+            {
+                message = exception.Message
+            });
+        }
+    }
+
     [HttpPut("{id:guid}/items/{itemId:guid}")]
     [Authorize(Policy = "permission:requisitions.update")]
     [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status200OK)]

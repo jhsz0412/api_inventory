@@ -211,9 +211,37 @@ public class RequisitionsControllerTests
         Assert.Contains("warehouse issuance", message);
     }
 
+    [Fact]
+    public async Task AddItems_PassesEveryItemToService()
+    {
+        // Arrange
+        var service = new CapturingRequisitionService();
+        var controller = CreateController(service, Guid.NewGuid());
+        var request = new AddRequisitionItemsRequest(
+        [
+            new AddRequisitionItemRequest(
+                Guid.NewGuid(), Guid.NewGuid(), 2m, "First"),
+            new AddRequisitionItemRequest(
+                Guid.NewGuid(), Guid.NewGuid(), 3m, null),
+        ]);
+
+        // Act
+        var result = await controller.AddItems(
+            Guid.NewGuid(),
+            request,
+            CancellationToken.None);
+
+        // Assert
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.IsType<RequisitionResponse>(ok.Value);
+        Assert.Equal(2, service.CapturedAddItemsRequest?.Items.Count);
+    }
+
     private sealed class CapturingRequisitionService : IRequisitionService
     {
         public Guid? CapturedRequesterId { get; private set; }
+
+        public AddRequisitionItemsRequest? CapturedAddItemsRequest { get; private set; }
 
         public Exception? CreateException { get; set; }
 
@@ -276,6 +304,25 @@ public class RequisitionsControllerTests
             AddRequisitionItemRequest request,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+
+        public Task<RequisitionResponse?> AddItemsAsync(
+            Guid requisitionId,
+            AddRequisitionItemsRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            CapturedAddItemsRequest = request;
+
+            return Task.FromResult<RequisitionResponse?>(new RequisitionResponse(
+                requisitionId,
+                "CS-26-12-001",
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                DateTime.UtcNow,
+                "Office supplies",
+                "Draft",
+                []));
+        }
 
         public Task<RequisitionResponse?> UpdateItemAsync(
             Guid requisitionId,

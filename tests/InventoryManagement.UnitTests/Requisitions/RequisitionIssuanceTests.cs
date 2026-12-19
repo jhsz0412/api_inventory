@@ -1455,6 +1455,12 @@ public class RequisitionIssuanceTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionResponse?> AddItemsAsync(
+            Guid requisitionId,
+            AddRequisitionItemsRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<RequisitionResponse?> UpdateItemAsync(
             Guid requisitionId,
             Guid requisitionItemId,
