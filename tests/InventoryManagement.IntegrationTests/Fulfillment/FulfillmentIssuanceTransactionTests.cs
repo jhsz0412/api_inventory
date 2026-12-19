@@ -719,7 +719,7 @@ public class FulfillmentIssuanceTransactionTests
                 receiving = new FulfillmentReceivingService(receivingRepository, repository, receivingSource,
                     new FulfillmentIssuanceUnitOfWork(fulfillmentDb, requisitionsDb, inventoryDb),
                     processingDirectory, accessProvider, receivingSource, new FulfillmentInventoryService(inventoryService),
-                    new ReceivingStockReturn(warehouseReturn));
+                    new ReceivingStockReturn(warehouseReturn), new SealedFulfillmentRequisitionSource(BuildSource()));
             }
 
             return new Attempt(
@@ -955,8 +955,9 @@ public class FulfillmentIssuanceTransactionTests
     {
         public ReceivingDelivery Delivery => delivery;
 
-        public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token) =>
-            Task.FromResult<IReadOnlyList<ReceivingDelivery>>([delivery]);
+        public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token, Guid? requisitionId = null) =>
+            Task.FromResult<IReadOnlyList<ReceivingDelivery>>(
+                requisitionId is null || delivery.RequisitionId == requisitionId ? [delivery] : []);
 
         public Task<ReceivingDelivery?> GetByIdAsync(Guid id, CancellationToken token) =>
             Task.FromResult<ReceivingDelivery?>(id == delivery.Id ? delivery : null);
@@ -1185,7 +1186,7 @@ public class FulfillmentIssuanceTransactionTests
     private sealed class EmptyReceivingDeliverySource : IReceivingDeliverySource
     {
         public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
-            CancellationToken token) =>
+            CancellationToken token, Guid? requisitionId = null) =>
             Task.FromResult<IReadOnlyList<ReceivingDelivery>>([]);
 
         public Task<ReceivingDelivery?> GetByIdAsync(

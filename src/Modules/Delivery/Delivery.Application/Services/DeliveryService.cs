@@ -261,7 +261,7 @@ public sealed class DeliveryService(
         if (access is null || !await CanOperateAsync(access, permission, cancellationToken))
         {
             throw new UnauthorizedAccessException(
-                "The designated Processing Department or global access and the required Delivery permissions are needed.");
+                "Delivery operations require the System Administrator role or Processing Department membership, and the required permissions.");
         }
 
         return access.EmployeeId;
@@ -273,7 +273,7 @@ public sealed class DeliveryService(
         if (access is null || !access.HasPermission(ReadPermission) || !access.HasPermission(permission))
             return false;
 
-        if (access.HasGlobalAccess)
+        if (access.IsSystemAdministrator)
             return true;
 
         return access.DepartmentId is Guid departmentId &&

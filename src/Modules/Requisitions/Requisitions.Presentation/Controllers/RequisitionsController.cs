@@ -329,6 +329,7 @@ public sealed class RequisitionsController : ControllerBase
 
     [HttpPost("{id:guid}/fulfill")]
     [Authorize(Policy = "permission:requisitions.fulfill")]
+    [Authorize(Policy = "warehouse-operations")]
     [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -375,6 +376,7 @@ public sealed class RequisitionsController : ControllerBase
 
     [HttpPost("{id:guid}/issuances")]
     [Authorize(Policy = "permission:requisitions.issue")]
+    [Authorize(Policy = "warehouse-operations")]
     [ProducesResponseType(
         typeof(RequisitionIssuanceDetailResponse),
         StatusCodes.Status201Created)]

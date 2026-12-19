@@ -491,7 +491,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions], isSystemAdministrator: true));
 
         // Act
         var response = await app.Service.MarkReadyForDispatchAsync(
@@ -537,7 +537,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions], isSystemAdministrator: true));
 
         // Act
         var response = await app.Service.DispatchAsync(
@@ -562,7 +562,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions], isSystemAdministrator: true));
 
         // Act
         await app.Service.CancelAsync(
@@ -753,7 +753,7 @@ public class DeliveryDispatchTests
                 Guid.NewGuid(),
                 Guid.NewGuid(),
                 otherDepartmentId,
-                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions]));
+                [AccessPermissions.DataGlobalRead, .. DeliveryPermissions], isSystemAdministrator: true));
 
         var byId = await app.Service.GetByIdAsync(app.Delivery.Id);
         Assert.NotNull(byId);
@@ -768,7 +768,7 @@ public class DeliveryDispatchTests
     public async Task GlobalReadWithDeliveryRead_CannotWriteWithoutFunctionalPermissions()
     {
         var access = new AccessContext(Guid.NewGuid(), Guid.NewGuid(), null,
-            [AccessPermissions.DataGlobalRead, "deliveries.read"]);
+            [AccessPermissions.DataGlobalRead, "deliveries.read"], isSystemAdministrator: true);
         await using var app = await DeliveryDispatchTestApp.CreateAsync(
             quantityPrepared: 2m, stockQuantity: 5m, markReadyForDispatch: false, accessContext: access);
 

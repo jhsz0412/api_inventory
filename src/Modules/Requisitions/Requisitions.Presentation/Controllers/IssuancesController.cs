@@ -46,6 +46,7 @@ public sealed class IssuancesController : ControllerBase
 
     [HttpPost("{issuanceId:guid}/returns")]
     [Authorize(Policy = "permission:requisitions.returns.create")]
+    [Authorize(Policy = "warehouse-operations")]
     [ProducesResponseType(
         typeof(RequisitionIssuanceReturnResponse),
         StatusCodes.Status201Created)]
@@ -108,6 +109,7 @@ public sealed class IssuancesController : ControllerBase
 
     [HttpPost("{issuanceId:guid}/corrections")]
     [Authorize(Policy = "permission:requisitions.corrections.create")]
+    [Authorize(Policy = "warehouse-operations")]
     [ProducesResponseType(
         typeof(RequisitionIssuanceCorrectionResponse),
         StatusCodes.Status201Created)]

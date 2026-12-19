@@ -237,7 +237,7 @@ public class MenuVisibilityServiceTests
     }
 
     [Fact]
-    public async Task GetVisibleMenuItemsAsync_GlobalAccessSeesOperationalDeliveryMenus()
+    public async Task GetVisibleMenuItemsAsync_SystemAdministratorSeesOperationalDeliveryMenus()
     {
         var (navigationDb, organizationDb) =
             NavigationTestContexts.Create();
@@ -261,7 +261,7 @@ public class MenuVisibilityServiceTests
                     Guid.NewGuid(),
                     employeeId,
                     requestingDepartment.Id,
-                    [AccessPermissions.DataGlobalRead])));
+                    [AccessPermissions.DataGlobalRead], isSystemAdministrator: true)));
 
         var visible = await service.GetVisibleMenuItemsAsync(employeeId);
 

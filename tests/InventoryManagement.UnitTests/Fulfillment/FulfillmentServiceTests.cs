@@ -464,7 +464,7 @@ public class FulfillmentServiceTests
 
         foreach (var denied in new[] { app.SecondDepartmentAccessContext, app.RequestingAccessContext,
                      new AccessContext(Guid.NewGuid(), app.RequesterId, app.RequestingDepartmentId,
-                         [AccessPermissions.DataGlobalRead, "fulfillment.read"]) })
+                         [AccessPermissions.DataGlobalRead, "fulfillment.read", "fulfillment.receive"]) })
         {
             var service = app.CreateReceivingService(denied, source);
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
@@ -497,10 +497,34 @@ public class FulfillmentServiceTests
         var exception = Assert.Single(reported.Exceptions);
         Assert.Equal("Open", exception.Status);
 
-        var complete = await processing.ReceiveAsync(deliveryId,
-            new ReceiveDeliveryRequest(Guid.NewGuid(), app.RequesterId, [new(deliveryItemId, 6m)], null),
-            CancellationToken.None);
+        var requester = app.CreateReceivingService(
+            new AccessContext(Guid.NewGuid(), app.RequesterId, app.RequestingDepartmentId, ["requisitions.read"]), source);
+        var confirmation = new ConfirmRequisitionReceiptRequest(Guid.NewGuid(), [new(deliveryItemId, 6m)]);
+        var package = Assert.Single(await requester.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default));
+        Assert.True(package.CanConfirm);
+        Assert.Equal(6m, Assert.Single(package.Items).RemainingQuantity);
+        var colleague = app.CreateReceivingService(
+            new AccessContext(Guid.NewGuid(), Guid.NewGuid(), app.RequestingDepartmentId, ["requisitions.read"]), source);
+        Assert.False(Assert.Single(await colleague.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default)).CanConfirm);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => colleague.ConfirmRequisitionReceiptAsync(
+            requisition.RequisitionId, deliveryId, confirmation, default));
+        var otherDepartment = app.CreateReceivingService(
+            new AccessContext(Guid.NewGuid(), app.SecondRequesterId, app.SecondDepartmentId,
+                [AccessPermissions.DataGlobalRead, "requisitions.read"]), source);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => otherDepartment.ConfirmRequisitionReceiptAsync(
+            requisition.RequisitionId, deliveryId, confirmation, default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => requester.ConfirmRequisitionReceiptAsync(
+            requisition.RequisitionId, Guid.NewGuid(), confirmation, default));
+        await Assert.ThrowsAsync<FulfillmentConflictException>(() => requester.ConfirmRequisitionReceiptAsync(
+            requisition.RequisitionId, deliveryId, confirmation with { Items = [new(deliveryItemId, 7m)] }, default));
+        await requester.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
+        await requester.ConfirmRequisitionReceiptAsync(requisition.RequisitionId, deliveryId, confirmation, default);
+        var complete = await processing.GetByIdAsync(deliveryId, default);
         Assert.Equal("Received", complete.Delivery.Status);
+        Assert.False(Assert.Single(await requester.GetRequisitionDeliveriesAsync(requisition.RequisitionId, default)).CanConfirm);
+        Assert.Equal(2, complete.Receipts.Count);
+        Assert.Equal(app.RequesterId,
+            Assert.Single(complete.Receipts, item => item.RecordedByEmployeeId == app.RequesterId).ReceivedByEmployeeId);
         Assert.Equal("PartiallyReceived", (await processingService.GetByIdAsync(accepted.FulfillmentId))!.FulfillmentStatus);
 
         var reviewed = await processing.ReviewExceptionAsync(deliveryId, exception.Id,
@@ -2056,8 +2080,9 @@ internal sealed class FakeReceivingSource(ReceivingDelivery delivery, ReceivingI
     public ReceivingDelivery Delivery { get; set; } = delivery;
     public int StockReceipts { get; private set; }
 
-    public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(Delivery.IsDispatched ? [Delivery] : []);
+    public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token, Guid? requisitionId = null) =>
+        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(
+            Delivery.IsDispatched && (requisitionId is null || Delivery.RequisitionId == requisitionId) ? [Delivery] : []);
     public Task<ReceivingDelivery?> GetByIdAsync(Guid id, CancellationToken token) =>
         Task.FromResult<ReceivingDelivery?>(Delivery.Id == id ? Delivery : null);
     public Task<ReceivingIssuance?> GetIssuanceAsync(Guid id, CancellationToken token) =>
@@ -2172,7 +2197,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             Guid.NewGuid(),
             RequesterId,
             RequestingDepartmentId,
-            [AccessPermissions.DataGlobalRead, .. FulfillmentPermissions]);
+            [AccessPermissions.DataGlobalRead, .. FulfillmentPermissions], isSystemAdministrator: true);
 
     public AccessContext GlobalReadOnlyAccessContext =>
         new(
@@ -2324,7 +2349,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
 
     public FulfillmentReceivingService CreateReceivingService(AccessContext accessContext, FakeReceivingSource source) =>
         new(new ReceivingRepository(_db), _repository, source, new FakeFulfillmentIssuanceUnitOfWork(),
-            ProcessingDepartment, new SingleAccessContextProvider(accessContext), Organization, Inventory, source);
+            ProcessingDepartment, new SingleAccessContextProvider(accessContext), Organization, Inventory, source, Requisitions);
 
     public void RegisterDispatchedDeliveryForDashboard(
         FulfillmentRequisitionSource requisition,
@@ -2669,8 +2694,9 @@ internal sealed class FakeReceivingDeliverySource : IReceivingDeliverySource
     public List<ReceivingDelivery> Dispatched { get; } = [];
 
     public Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
-        CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(Dispatched.ToArray());
+        CancellationToken token, Guid? requisitionId = null) =>
+        Task.FromResult<IReadOnlyList<ReceivingDelivery>>(
+            Dispatched.Where(row => requisitionId is null || row.RequisitionId == requisitionId).ToArray());
 
     public Task<ReceivingDelivery?> GetByIdAsync(
         Guid id,

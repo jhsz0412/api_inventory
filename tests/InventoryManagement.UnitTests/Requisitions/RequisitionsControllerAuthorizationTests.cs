@@ -23,9 +23,18 @@ public class RequisitionsControllerAuthorizationTests
 
         Assert.NotNull(action);
 
-        var authorize = action.GetCustomAttribute<AuthorizeAttribute>();
+        Assert.Contains(action.GetCustomAttributes<AuthorizeAttribute>(),
+            authorization => authorization.Policy == $"permission:{permission}");
+    }
 
-        Assert.NotNull(authorize);
-        Assert.Equal($"permission:{permission}", authorize.Policy);
+    [Theory]
+    [InlineData(nameof(RequisitionsController.CreateIssuance))]
+    [InlineData(nameof(RequisitionsController.Fulfill))]
+    public void WarehouseActions_RequireOperationsPolicy(string actionName)
+    {
+        var action = typeof(RequisitionsController).GetMethod(actionName);
+        Assert.NotNull(action);
+        Assert.Contains(action.GetCustomAttributes<AuthorizeAttribute>(),
+            authorization => authorization.Policy == "warehouse-operations");
     }
 }

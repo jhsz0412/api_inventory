@@ -153,9 +153,7 @@ public sealed class GroupMenuVisibilityService(
         if (access is null)
             return false;
 
-        // Global access (data.global.read, held by the System Administrator)
-        // sees the complete navigation.
-        if (access.HasGlobalAccess)
+        if (access.IsSystemAdministrator)
             return true;
 
         if (access.DepartmentId is not Guid departmentId)

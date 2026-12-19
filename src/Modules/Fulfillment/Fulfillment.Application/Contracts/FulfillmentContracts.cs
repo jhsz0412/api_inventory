@@ -33,7 +33,8 @@ public sealed record FulfillmentRequisitionSource(
     Guid RequestedByEmployeeId,
     DateTime RequestedAtUtc,
     string Purpose,
-    IReadOnlyCollection<FulfillmentRequisitionItemSource> Items);
+    IReadOnlyCollection<FulfillmentRequisitionItemSource> Items,
+    Guid? ReceivedByEmployeeId = null);
 
 public sealed record FulfillmentRequisitionItemSource(
     Guid RequisitionItemId,

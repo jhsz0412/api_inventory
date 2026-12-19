@@ -6,6 +6,17 @@ public sealed record ReceiveDeliveryRequest(
 
 public sealed record ReceiveDeliveryItem(Guid DeliveryItemId, decimal QuantityReceived);
 
+public sealed record ConfirmRequisitionReceiptRequest(
+    Guid RequestId, IReadOnlyList<ReceiveDeliveryItem> Items);
+
+public sealed record RequisitionReceiptDelivery(
+    Guid Id, string DeliveryNumber, string Status, bool CanConfirm,
+    IReadOnlyList<RequisitionReceiptItem> Items);
+
+public sealed record RequisitionReceiptItem(
+    Guid Id, string? ItemName, string? UnitOfMeasure,
+    decimal ExpectedQuantity, decimal ReceivedQuantity, decimal RemainingQuantity);
+
 public sealed record RecordReceivingExceptionRequest(
     Guid RequestId, Guid DeliveryItemId, string Type, decimal Quantity, string Description);
 

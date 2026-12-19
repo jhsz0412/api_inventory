@@ -232,6 +232,22 @@ builder.Services.AddAuthorization(options =>
         .RequireAssertion(async context => context.Resource is HttpContext httpContext &&
             await httpContext.RequestServices.GetRequiredService<IDeliveryService>()
                 .CanAccessAsync(httpContext.RequestAborted)));
+
+    options.AddPolicy("warehouse-operations", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(async context =>
+        {
+            if (context.Resource is not HttpContext httpContext)
+                return false;
+
+            var services = httpContext.RequestServices;
+            var access = await services.GetRequiredService<IAccessContextProvider>()
+                .GetAsync(httpContext.RequestAborted);
+            return access?.IsSystemAdministrator == true ||
+                (access?.DepartmentId is Guid departmentId &&
+                 departmentId == await services.GetRequiredService<ProcessingDepartmentDirectory>()
+                     .GetProcessingDepartmentIdAsync(httpContext.RequestAborted));
+        }));
 });
 
 builder.Services.AddScoped<

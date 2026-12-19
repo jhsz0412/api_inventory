@@ -16,11 +16,13 @@ public sealed class ReceivingDeliverySource(
     IRequisitionDeliveryLookup requisitions,
     IRequisitionIssuanceService issuances) : IReceivingDeliverySource, IDeliveryReturnScope
 {
-    public async Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken token)
+    public async Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
+        CancellationToken token, Guid? requisitionId = null)
     {
         var rows = await deliveryDb.Deliveries.AsNoTracking().Include(delivery => delivery.Items)
             .Where(delivery => delivery.Status == DeliveryStatus.Dispatched &&
-                delivery.DispatchedAtUtc.HasValue && delivery.IssuanceId.HasValue)
+                delivery.DispatchedAtUtc.HasValue && delivery.IssuanceId.HasValue &&
+                (!requisitionId.HasValue || delivery.RequisitionId == requisitionId.Value))
             .OrderByDescending(delivery => delivery.DispatchedAtUtc).ToListAsync(token);
         return await MapAsync(rows, token);
     }

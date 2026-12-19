@@ -2,7 +2,8 @@ namespace Fulfillment.Application.Contracts;
 
 public interface IReceivingDeliverySource
 {
-    Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<ReceivingDelivery>> GetDispatchedAsync(
+        CancellationToken cancellationToken, Guid? requisitionId = null);
     Task<ReceivingDelivery?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
     Task<ReceivingIssuance?> GetIssuanceAsync(Guid id, CancellationToken cancellationToken);
     Task<IReadOnlyList<ReceivingEmployee>> GetActiveReceiversAsync(CancellationToken cancellationToken);

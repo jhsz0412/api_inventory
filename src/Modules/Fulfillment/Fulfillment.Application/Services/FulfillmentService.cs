@@ -1927,9 +1927,7 @@ public sealed class FulfillmentService : IFulfillmentService
             await _processingDepartmentDirectory.GetProcessingDepartmentIdAsync(
                 cancellationToken);
 
-        // Global access (data.global.read, held by the System Administrator)
-        // widens operational scope after the functional permission is checked.
-        if (access.HasGlobalAccess)
+        if (access.IsSystemAdministrator)
         {
             var scopeDepartmentId =
                 processingDepartmentId ?? access.DepartmentId;

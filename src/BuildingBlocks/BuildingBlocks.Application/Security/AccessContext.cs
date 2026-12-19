@@ -20,7 +20,8 @@ public sealed class AccessContext
         Guid userId,
         Guid employeeId,
         Guid? departmentId,
-        IReadOnlyCollection<string> effectivePermissions)
+        IReadOnlyCollection<string> effectivePermissions,
+        bool isSystemAdministrator = false)
     {
         if (userId == Guid.Empty)
             throw new ArgumentException(
@@ -35,6 +36,7 @@ public sealed class AccessContext
         UserId = userId;
         EmployeeId = employeeId;
         DepartmentId = departmentId;
+        IsSystemAdministrator = isSystemAdministrator;
         EffectivePermissions = effectivePermissions.ToArray();
         HasGlobalAccess = EffectivePermissions.Contains(
             AccessPermissions.DataGlobalRead,
@@ -44,6 +46,8 @@ public sealed class AccessContext
     public Guid UserId { get; }
 
     public Guid EmployeeId { get; }
+
+    public bool IsSystemAdministrator { get; }
 
     /// <summary>
     /// Current department of the employee, or <see langword="null"/> when the

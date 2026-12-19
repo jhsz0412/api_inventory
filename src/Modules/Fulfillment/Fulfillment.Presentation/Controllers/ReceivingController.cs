@@ -64,15 +64,21 @@ public sealed class ReceivingController(FulfillmentReceivingService receiving) :
         ExecuteAsync(() => receiving.ReturnAsync(deliveryId, request, token));
 
     private async Task<ActionResult<T>> ExecuteAsync<T>(Func<Task<T>> operation)
+        => await ExecuteReceivingAsync(async () => Ok(await operation()));
+
+    internal static async Task<ActionResult> ExecuteReceivingAsync(Func<Task<ActionResult>> operation)
     {
         try
         {
-            return Ok(await operation());
+            return await operation();
         }
-        catch (UnauthorizedAccessException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Message }); }
-        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
-        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
-        catch (FulfillmentConflictException ex) { return Conflict(new { message = ex.Message }); }
-        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+        catch (UnauthorizedAccessException ex) { return Error(StatusCodes.Status403Forbidden, ex); }
+        catch (KeyNotFoundException ex) { return Error(StatusCodes.Status404NotFound, ex); }
+        catch (ArgumentException ex) { return Error(StatusCodes.Status400BadRequest, ex); }
+        catch (InvalidOperationException ex) { return Error(StatusCodes.Status409Conflict, ex); }
+        catch (FulfillmentConflictException ex) { return Error(StatusCodes.Status409Conflict, ex); }
     }
+
+    private static ObjectResult Error(int status, Exception exception) =>
+        new(new { message = exception.Message }) { StatusCode = status };
 }

@@ -17,7 +17,8 @@ public sealed class FulfillmentReceivingService(
     IAccessContextProvider accessContext,
     IFulfillmentOrganizationDirectory organization,
     IFulfillmentInventoryService inventory,
-    IReceivingStockReturn stockReturns)
+    IReceivingStockReturn stockReturns,
+    IFulfillmentRequisitionSource requisitions)
 {
     private const string ReadPermission = "fulfillment.read";
     private const string ReceivePermission = "fulfillment.receive";
@@ -53,6 +54,82 @@ public sealed class FulfillmentReceivingService(
         Guid deliveryId, ReceiveDeliveryRequest request, CancellationToken cancellationToken, Guid? fulfillmentId = null)
     {
         var employee = await RequireAccessAsync(ReceivePermission, cancellationToken);
+        var delivery = await GetDeliveryAsync(deliveryId, cancellationToken);
+        if (fulfillmentId.HasValue && delivery.FulfillmentId != fulfillmentId.Value)
+            throw new KeyNotFoundException("The delivery does not belong to the selected fulfillment.");
+
+        await RecordReceiptAsync(delivery, request, employee, cancellationToken);
+        return await GetByIdAsync(deliveryId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<RequisitionReceiptDelivery>> GetRequisitionDeliveriesAsync(
+        Guid requisitionId, CancellationToken token)
+    {
+        var (access, requisition) = await GetRequestingDepartmentAsync(requisitionId, token);
+        var rows = await deliveries.GetDispatchedAsync(token, requisitionId);
+        if (rows.Count == 0)
+            return [];
+
+        var fulfillment = await fulfillments.GetByRequisitionIdAsync(requisitionId, token);
+        var canConfirm = access.EmployeeId == ReceiptRecipient(requisition) &&
+            fulfillment?.Status is not (FulfillmentStatus.OnHold or FulfillmentStatus.Cancelled or FulfillmentStatus.Completed);
+        var ledger = await repository.GetAsync([requisitionId], token);
+        var result = new List<RequisitionReceiptDelivery>();
+
+        foreach (var delivery in rows)
+        {
+            var issuance = await deliveries.GetIssuanceAsync(delivery.IssuanceId!.Value, token);
+            if (issuance is null || issuance.RequisitionId != requisitionId)
+                continue;
+
+            var details = BuildDetails(delivery, issuance, ledger);
+            result.Add(new RequisitionReceiptDelivery(delivery.Id, delivery.Number, details.Delivery.Status,
+                canConfirm && issuance.Status == "Issued" && details.Items.Any(item => item.RemainingQuantity > 0),
+                details.Items.Select(item => new RequisitionReceiptItem(item.Id, item.ItemName, item.UnitOfMeasure,
+                    item.ExpectedQuantity, item.ReceivedQuantity, item.RemainingQuantity)).ToArray()));
+        }
+
+        return result;
+    }
+
+    public async Task ConfirmRequisitionReceiptAsync(Guid requisitionId, Guid deliveryId,
+        ConfirmRequisitionReceiptRequest request, CancellationToken token)
+    {
+        var (access, requisition) = await GetRequestingDepartmentAsync(requisitionId, token);
+        if (access.EmployeeId != ReceiptRecipient(requisition))
+            throw new UnauthorizedAccessException("Only the requisition's receiving employee can confirm receipt.");
+
+        var delivery = await deliveries.GetByIdAsync(deliveryId, token);
+        if (delivery is null || delivery.RequisitionId != requisitionId)
+            throw new KeyNotFoundException("The delivery was not found for this requisition.");
+
+        EnsureDispatched(delivery);
+        await RecordReceiptAsync(delivery,
+            new ReceiveDeliveryRequest(request.RequestId, access.EmployeeId, request.Items, Remarks: null), access, token);
+    }
+
+    private async Task<(AccessContext Access, FulfillmentRequisitionSource Requisition)> GetRequestingDepartmentAsync(
+        Guid requisitionId, CancellationToken token)
+    {
+        var access = await accessContext.GetAsync(token);
+        if (access is null || !access.HasPermission("requisitions.read"))
+            throw new UnauthorizedAccessException("Requisition read permission is required.");
+
+        var requisition = await requisitions.GetRequisitionAsync(requisitionId, token);
+        if (requisition is null || access.DepartmentId != requisition.DepartmentId ||
+            requisition.Status is not ("Approved" or "FulfillmentInProgress" or "Fulfilled"))
+            throw new KeyNotFoundException("The requisition was not found for receiving.");
+
+        return (access, requisition);
+    }
+
+    private static Guid ReceiptRecipient(FulfillmentRequisitionSource requisition) =>
+        requisition.ReceivedByEmployeeId ?? requisition.RequestedByEmployeeId;
+
+    private async Task RecordReceiptAsync(ReceivingDelivery delivery, ReceiveDeliveryRequest request,
+        AccessContext employee, CancellationToken cancellationToken)
+    {
+        var deliveryId = delivery.Id;
         RequireRequestId(request.RequestId);
         if (request.Items is not { Count: > 0 } ||
             request.Items.Any(item => item is null || item.DeliveryItemId == Guid.Empty || !IsQuantity(item.QuantityReceived)) ||
@@ -65,10 +142,6 @@ public sealed class FulfillmentReceivingService(
             throw new ArgumentException("Select the employee who actually received the items.");
 
         var remarks = Normalize(request.Remarks);
-        var delivery = await GetDeliveryAsync(deliveryId, cancellationToken);
-        if (fulfillmentId.HasValue && delivery.FulfillmentId != fulfillmentId.Value)
-            throw new KeyNotFoundException("The delivery does not belong to the selected fulfillment.");
-
         await unitOfWork.ExecuteAsync(delivery.RequisitionId, async token =>
         {
             var ledger = await repository.GetAsync([delivery.RequisitionId], token);
@@ -125,8 +198,6 @@ public sealed class FulfillmentReceivingService(
             await repository.SaveChangesAsync(token);
             return true;
         }, cancellationToken);
-
-        return await GetByIdAsync(deliveryId, cancellationToken);
     }
 
     public async Task<ReceivingDeliveryDetails> RecordExceptionAsync(
@@ -355,10 +426,10 @@ public sealed class FulfillmentReceivingService(
             throw new UnauthorizedAccessException("The required Receiving & Exceptions permission is missing.");
         }
 
-        if (!access.HasGlobalAccess && (access.DepartmentId is not Guid department ||
+        if (!access.IsSystemAdministrator && (access.DepartmentId is not Guid department ||
             department != await processingDepartments.GetProcessingDepartmentIdAsync(token)))
         {
-            throw new UnauthorizedAccessException("Receiving & Exceptions requires Processing Department or authorized global access.");
+            throw new UnauthorizedAccessException("Receiving & Exceptions requires the System Administrator role or Processing Department membership.");
         }
 
         return access;
@@ -368,10 +439,14 @@ public sealed class FulfillmentReceivingService(
     {
         var delivery = await deliveries.GetByIdAsync(id, token)
             ?? throw new KeyNotFoundException("The delivery was not found.");
+        EnsureDispatched(delivery);
+        return delivery;
+    }
+
+    private static void EnsureDispatched(ReceivingDelivery delivery)
+    {
         if (!delivery.IsDispatched || !delivery.DispatchedAtUtc.HasValue || !delivery.IssuanceId.HasValue)
             throw new FulfillmentConflictException("Receiving requires a dispatched delivery linked to a formal issuance.");
-
-        return delivery;
     }
 
     private async Task<ReceivingIssuance> GetIssuanceAsync(

@@ -58,6 +58,8 @@ public sealed class AccessContextProvider(
             user.Id,
             user.EmployeeId,
             departmentId,
-            effectivePermissions.PermissionCodes);
+            effectivePermissions.PermissionCodes,
+            isSystemAdministrator: effectivePermissions.Roles.Contains(
+                "System Administrator", StringComparer.OrdinalIgnoreCase));
     }
 }

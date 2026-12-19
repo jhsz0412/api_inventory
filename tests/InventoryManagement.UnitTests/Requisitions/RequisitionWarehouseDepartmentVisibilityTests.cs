@@ -118,14 +118,13 @@ public class RequisitionWarehouseDepartmentVisibilityTests
     }
 
     [Fact]
-    public async Task CreateAsync_GlobalAccessEmployee_IssuesOtherDepartmentRequisition()
+    public async Task CreateAsync_SystemAdministrator_IssuesOtherDepartmentRequisition()
     {
         await using var app = await WarehouseTestApp.CreateAsync();
 
-        // Global access (data.global.read, held by the System Administrator)
-        // may issue any requisition regardless of department membership.
         var service = app.CreateIssuanceService(
-            app.GlobalReadAccessContext);
+            new AccessContext(Guid.NewGuid(), app.EmployeeId, app.OwnDepartmentId,
+                [AccessPermissions.DataGlobalRead, "requisitions.issue"], isSystemAdministrator: true));
 
         var result = await service.CreateAsync(
             app.OtherRequisition.Id,

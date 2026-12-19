@@ -268,8 +268,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     /// Resolves warehouse issuance write authorization. Centralized
     /// fulfillment means only an employee of the designated processing
     /// department may issue stock, including for another department's
-    /// requisition. Global access (data.global.read, held by the System
-    /// Administrator) may issue any requisition regardless of department.
+    /// requisition. The System Administrator may issue regardless of department.
     /// The controller policy enforces the functional permission. When no
     /// processing department is designated, non-global issuance is denied.
     /// </summary>
@@ -282,7 +281,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         if (access is null)
             return false;
 
-        if (access.HasGlobalAccess)
+        if (access.IsSystemAdministrator)
         {
             return await _requisitionRepository.GetByIdAsync(
                 requisitionId,
