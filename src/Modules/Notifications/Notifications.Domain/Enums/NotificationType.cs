@@ -27,5 +27,12 @@ public enum NotificationType
     RequisitionPartiallyIssued = 19,
     RequisitionFullyIssued = 20,
     RequisitionIssuanceReturned = 21,
-    RequisitionIssuanceCorrected = 22
+    RequisitionIssuanceCorrected = 22,
+    DeliveryCreated = 23,
+    DeliveryPreparationStarted = 24,
+    DeliveryReadyForDispatch = 25,
+    DeliveryDispatched = 26,
+    RequisitionFulfilledByDelivery = 27,
+    DeliveryCancelled = 28,
+    DeliveryFulfillmentRecovered = 29
 }

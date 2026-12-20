@@ -215,7 +215,8 @@ public class DeliveryDispatchTests
             DeliveryEntity delivery,
             Guid inventoryItemId,
             StorageLocation location,
-            Guid dispatchedByEmployeeId)
+            Guid dispatchedByEmployeeId,
+            IDeliveryNotificationSink? notificationSink)
         {
             DeliveryDb = deliveryDb;
             InventoryDb = inventoryDb;
@@ -224,6 +225,7 @@ public class DeliveryDispatchTests
             _inventoryItemId = inventoryItemId;
             Location = location;
             DispatchedByEmployeeId = dispatchedByEmployeeId;
+            NotificationSink = notificationSink;
         }
 
         public DeliveryDbContext DeliveryDb { get; }
@@ -238,6 +240,8 @@ public class DeliveryDispatchTests
 
         public Guid DispatchedByEmployeeId { get; }
 
+        public IDeliveryNotificationSink? NotificationSink { get; }
+
         public Guid InventoryItemId => _inventoryItemId;
 
         public static async Task<DeliveryDispatchTestApp> CreateAsync(
@@ -247,7 +251,8 @@ public class DeliveryDispatchTests
             AccessContext? accessContext = null,
             IRequisitionDeliveryLookup? requisitionLookup = null,
             FakeDeliveryIssuanceLookup? issuanceLookup = null,
-            Guid? processingDepartmentId = null)
+            Guid? processingDepartmentId = null,
+            IDeliveryNotificationSink? notificationSink = null)
         {
             var deliveryOptions =
                 new DbContextOptionsBuilder<DeliveryDbContext>()
@@ -331,7 +336,8 @@ public class DeliveryDispatchTests
                 new FixedAccessContextProvider(access),
                 issuanceLookup ?? new FakeDeliveryIssuanceLookup(),
                 new FakeDeliveryProcessingDepartmentDirectory(
-                    effectiveProcessingDepartmentId));
+                    effectiveProcessingDepartmentId),
+                notificationSink);
 
             return new DeliveryDispatchTestApp(
                 deliveryDb,
@@ -340,7 +346,8 @@ public class DeliveryDispatchTests
                 delivery,
                 item.Id,
                 location,
-                access.EmployeeId);
+                access.EmployeeId,
+                notificationSink);
         }
 
         public Task<InventoryLocationStockBalance?> GetLocationBalanceAsync()
@@ -925,8 +932,186 @@ public class DeliveryDispatchTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => app.Service.CreateAsync(create));
     }
 
+    [Fact]
+    public async Task CreateAsync_Success_RaisesCreatedNotification_AndReplayDoesNotRaiseAgain()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        var (app, request, _) = await SetUpIssuedDeliveryAsync(sink);
+        await using var dispose = app;
+        var create = request(2m);
+
+        var first = await app.Service.CreateAsync(create);
+        await app.Service.CreateAsync(create);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.Created, notification.Kind);
+        Assert.Equal(first.Id, notification.DeliveryId);
+        Assert.Equal(create.RequisitionId, notification.RequisitionId);
+        Assert.Equal(first.DeliveryNumber, notification.DeliveryNumber);
+        Assert.Equal(app.DispatchedByEmployeeId, notification.ActorEmployeeId);
+        Assert.Null(notification.Detail);
+    }
+
+    [Fact]
+    public async Task CreateAsync_Rejected_RaisesNoNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        var (app, request, lookup) = await SetUpIssuedDeliveryAsync(sink);
+        await using var dispose = app;
+        var create = request(2m);
+        var issuance = lookup.Issuances[create.IssuanceId];
+        lookup.Issuances[create.IssuanceId] = issuance with { Status = "Cancelled" };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(create));
+
+        Assert.Empty(sink.Notifications);
+    }
+
+    [Fact]
+    public async Task UpdatePreparationAsync_Success_RaisesPreparationStartedNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        var (app, request, _) = await SetUpIssuedDeliveryAsync(sink);
+        await using var dispose = app;
+        var created = await app.Service.CreateAsync(request(2m));
+        sink.Notifications.Clear();
+
+        var updated = await app.Service.UpdatePreparationAsync(
+            created.Id,
+            new DeliveryPreparationRequest
+            {
+                Items = [
+                    new CreateDeliveryItemRequest
+                    {
+                        InventoryItemId = app.InventoryItemId,
+                        StorageLocationId = app.Location.Id,
+                        QuantityPrepared = 2m
+                    }
+                ],
+                Remarks = "Packed for dispatch",
+                PlannedDispatchDate = new DateOnly(2026, 12, 21),
+                TransportMethod = "Vehicle"
+            });
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.PreparationStarted, notification.Kind);
+        Assert.Equal(updated.Id, notification.DeliveryId);
+        Assert.Equal(updated.RequisitionId, notification.RequisitionId);
+        Assert.Equal(updated.DeliveryNumber, notification.DeliveryNumber);
+        Assert.Equal(app.DispatchedByEmployeeId, notification.ActorEmployeeId);
+        Assert.Equal("Packed for dispatch", notification.Detail);
+    }
+
+    [Fact]
+    public async Task MarkReadyForDispatchAsync_Success_RaisesReadyForDispatchNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            notificationSink: sink);
+
+        await app.Service.MarkReadyForDispatchAsync(app.Delivery.Id);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.ReadyForDispatch, notification.Kind);
+        Assert.Equal(app.Delivery.Id, notification.DeliveryId);
+        Assert.Equal(app.Delivery.RequisitionId, notification.RequisitionId);
+        Assert.Equal(app.Delivery.DeliveryNumber, notification.DeliveryNumber);
+        Assert.Equal(app.DispatchedByEmployeeId, notification.ActorEmployeeId);
+        Assert.Null(notification.Detail);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_Success_RaisesDispatchedNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            notificationSink: sink);
+
+        await app.Service.DispatchAsync(app.Delivery.Id);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.Dispatched, notification.Kind);
+        Assert.Equal(app.Delivery.Id, notification.DeliveryId);
+        Assert.Equal(app.Delivery.RequisitionId, notification.RequisitionId);
+        Assert.Equal(app.Delivery.DeliveryNumber, notification.DeliveryNumber);
+        Assert.Equal(app.DispatchedByEmployeeId, notification.ActorEmployeeId);
+        Assert.Null(notification.Detail);
+    }
+
+    [Fact]
+    public async Task CancelAsync_Success_RaisesCancelledNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            notificationSink: sink);
+
+        await app.Service.CancelAsync(app.Delivery.Id, "No longer needed");
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.Cancelled, notification.Kind);
+        Assert.Equal(app.Delivery.Id, notification.DeliveryId);
+        Assert.Equal(app.Delivery.RequisitionId, notification.RequisitionId);
+        Assert.Equal(app.Delivery.DeliveryNumber, notification.DeliveryNumber);
+        Assert.Equal(app.DispatchedByEmployeeId, notification.ActorEmployeeId);
+        Assert.Equal("No longer needed", notification.Detail);
+    }
+
+    [Fact]
+    public async Task RejectedLifecycleOperation_RaisesNoNotification()
+    {
+        var sink = new RecordingDeliveryNotificationSink();
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            notificationSink: sink);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.DispatchAsync(app.Delivery.Id));
+
+        await app.Service.CancelAsync(app.Delivery.Id, "first cancellation");
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CancelAsync(app.Delivery.Id, "second cancellation"));
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(DeliveryNotificationKind.Cancelled, notification.Kind);
+        Assert.Equal("first cancellation", notification.Detail);
+    }
+
+    [Fact]
+    public async Task NotificationFailure_DoesNotFailCommittedDeliveryOperation()
+    {
+        var sink = new RecordingDeliveryNotificationSink
+        {
+            Failure = new InvalidOperationException("Notification down.")
+        };
+        await using var app = await DeliveryDispatchTestApp.CreateAsync(
+            quantityPrepared: 2m,
+            stockQuantity: 5m,
+            markReadyForDispatch: false,
+            notificationSink: sink);
+
+        var response = await app.Service.MarkReadyForDispatchAsync(app.Delivery.Id);
+
+        Assert.Equal(DeliveryStatus.ReadyForDispatch, response.Status);
+        Assert.Equal(1, sink.AttemptCount);
+        Assert.Equal(
+            DeliveryStatus.ReadyForDispatch,
+            await app.GetDeliveryStatusAsync());
+    }
+
     private static async Task<(DeliveryDispatchTestApp App, Func<decimal, CreateDeliveryRequest> Request,
-        FakeDeliveryIssuanceLookup IssuanceLookup)> SetUpIssuedDeliveryAsync()
+        FakeDeliveryIssuanceLookup IssuanceLookup)> SetUpIssuedDeliveryAsync(
+            IDeliveryNotificationSink? notificationSink = null)
     {
         var requisitionId = Guid.NewGuid();
         var issuanceId = Guid.NewGuid();
@@ -936,7 +1121,8 @@ public class DeliveryDispatchTests
         };
         var lookup = new FakeDeliveryIssuanceLookup();
         var app = await DeliveryDispatchTestApp.CreateAsync(
-            quantityPrepared: 2m, stockQuantity: 5m, requisitionLookup: requisition, issuanceLookup: lookup);
+            quantityPrepared: 2m, stockQuantity: 5m, requisitionLookup: requisition,
+            issuanceLookup: lookup, notificationSink: notificationSink);
         requisition.InventoryItemId = app.InventoryItemId;
         lookup.Issuances.Add(issuanceId, new DeliveryIssuanceSource(issuanceId, "ISS-01", requisitionId,
             "Issued", [new DeliveryIssuanceLineSource(app.InventoryItemId, app.Location.Id, 5m)]));

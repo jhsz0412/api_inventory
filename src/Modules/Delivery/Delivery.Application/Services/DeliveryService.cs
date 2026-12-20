@@ -17,7 +17,8 @@ public sealed class DeliveryService(
     IDeliveryDispatchUnitOfWork dispatchUnitOfWork,
     IAccessContextProvider accessContextProvider,
     IDeliveryIssuanceLookup issuanceLookup,
-    IProcessingDepartmentDirectory processingDepartmentDirectory) : IDeliveryService
+    IProcessingDepartmentDirectory processingDepartmentDirectory,
+    IDeliveryNotificationSink? notificationSink = null) : IDeliveryService
 {
     private const string ReadPermission = "deliveries.read";
     private const string UpdatePermission = "deliveries.update";
@@ -41,7 +42,7 @@ public sealed class DeliveryService(
 
         var items = BuildItems(request);
 
-        return await dispatchUnitOfWork.ExecuteAsync(async token =>
+        var result = await dispatchUnitOfWork.ExecuteAsync(async token =>
         {
             await repository.LockRequisitionAllocationsAsync(request.RequisitionId, token);
             var deliveries = await repository.GetByRequisitionIdAsync(request.RequisitionId, token);
@@ -51,7 +52,7 @@ public sealed class DeliveryService(
                 if (existing.IssuanceId != request.IssuanceId)
                     throw new InvalidOperationException("This request ID was already used for a different issuance.");
 
-                return MapToResponse(existing);
+                return (Response: MapToResponse(existing), Created: false);
             }
 
             var requisition = await GetDeliverableRequisitionAsync(request.RequisitionId, token);
@@ -66,8 +67,22 @@ public sealed class DeliveryService(
 
             await repository.AddAsync(delivery, token);
             await repository.SaveChangesAsync(token);
-            return MapToResponse(delivery, requisition, issuance);
+            return (Response: MapToResponse(delivery, requisition, issuance), Created: true);
         }, cancellationToken);
+
+        // A replay of the same request returns the committed delivery without
+        // raising the notification again.
+        if (result.Created)
+        {
+            await NotifyAsync(
+                DeliveryNotificationKind.Created,
+                result.Response,
+                employeeId,
+                detail: null,
+                cancellationToken);
+        }
+
+        return result.Response;
     }
 
     public async Task<DeliveryResponse> UpdatePreparationAsync(
@@ -78,7 +93,7 @@ public sealed class DeliveryService(
         var employeeId = await RequireEmployeeAsync(UpdatePermission, cancellationToken);
         var items = BuildItems(request);
 
-        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        var response = await WithLockedDeliveryAsync(id, async (delivery, token) =>
         {
             if (delivery.Status != DeliveryStatus.Preparing || delivery.IssuanceId is not Guid issuanceId)
                 throw new InvalidOperationException("Only a Preparing delivery linked to an issuance can be edited.");
@@ -92,6 +107,14 @@ public sealed class DeliveryService(
             await repository.SaveChangesAsync(token);
             return MapToResponse(delivery, requisition, issuance);
         }, cancellationToken);
+
+        await NotifyAsync(
+            DeliveryNotificationKind.PreparationStarted,
+            response,
+            employeeId,
+            detail: request.Remarks,
+            cancellationToken);
+        return response;
     }
 
     public async Task<DeliveryResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
@@ -178,7 +201,7 @@ public sealed class DeliveryService(
         CancellationToken cancellationToken = default)
     {
         var employeeId = await RequireEmployeeAsync(UpdatePermission, cancellationToken);
-        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        var response = await WithLockedDeliveryAsync(id, async (delivery, token) =>
         {
             if (delivery.Status != DeliveryStatus.Preparing)
                 throw new InvalidOperationException("Only a delivery being prepared can be marked ready for dispatch.");
@@ -190,12 +213,20 @@ public sealed class DeliveryService(
             await repository.SaveChangesAsync(token);
             return MapToResponse(delivery);
         }, cancellationToken);
+
+        await NotifyAsync(
+            DeliveryNotificationKind.ReadyForDispatch,
+            response,
+            employeeId,
+            detail: null,
+            cancellationToken);
+        return response;
     }
 
     public async Task<DeliveryResponse> DispatchAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var employeeId = await RequireEmployeeAsync("deliveries.dispatch", cancellationToken);
-        return await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        var response = await WithLockedDeliveryAsync(id, async (delivery, token) =>
         {
             if (delivery.Status != DeliveryStatus.ReadyForDispatch)
                 throw new InvalidOperationException("Only deliveries ready for dispatch can be dispatched.");
@@ -219,17 +250,66 @@ public sealed class DeliveryService(
             await repository.SaveChangesAsync(token);
             return MapToResponse(delivery);
         }, cancellationToken);
+
+        await NotifyAsync(
+            DeliveryNotificationKind.Dispatched,
+            response,
+            employeeId,
+            detail: null,
+            cancellationToken);
+        return response;
     }
 
     public async Task CancelAsync(Guid id, string? remarks = null, CancellationToken cancellationToken = default)
     {
-        await RequireEmployeeAsync("deliver.cancel", cancellationToken);
-        await WithLockedDeliveryAsync(id, async (delivery, token) =>
+        var employeeId = await RequireEmployeeAsync("deliver.cancel", cancellationToken);
+        var response = await WithLockedDeliveryAsync(id, async (delivery, token) =>
         {
             delivery.Cancel(remarks);
             await repository.SaveChangesAsync(token);
-            return true;
+            return MapToResponse(delivery);
         }, cancellationToken);
+
+        await NotifyAsync(
+            DeliveryNotificationKind.Cancelled,
+            response,
+            employeeId,
+            detail: remarks,
+            cancellationToken);
+    }
+
+    private async Task NotifyAsync(
+        DeliveryNotificationKind kind,
+        DeliveryResponse delivery,
+        Guid actorEmployeeId,
+        string? detail,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            await notificationSink.NotifyAsync(
+                new DeliveryNotification(
+                    kind,
+                    delivery.Id,
+                    delivery.RequisitionId,
+                    delivery.DeliveryNumber,
+                    actorEmployeeId,
+                    detail),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // The delivery transition is already committed. Notification
+            // delivery must never turn a successful operation into an error.
+        }
     }
 
     private async Task<T> WithLockedDeliveryAsync<T>(

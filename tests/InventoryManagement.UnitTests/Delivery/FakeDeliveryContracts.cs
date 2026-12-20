@@ -34,3 +34,25 @@ internal sealed class FakeDeliveryProcessingDepartmentDirectory(
         return Task.FromResult(DepartmentId);
     }
 }
+
+internal sealed class RecordingDeliveryNotificationSink : IDeliveryNotificationSink
+{
+    public List<DeliveryNotification> Notifications { get; } = [];
+
+    public int AttemptCount { get; private set; }
+
+    public Exception? Failure { get; set; }
+
+    public Task NotifyAsync(
+        DeliveryNotification notification,
+        CancellationToken cancellationToken = default)
+    {
+        AttemptCount++;
+
+        if (Failure is not null)
+            throw Failure;
+
+        Notifications.Add(notification);
+        return Task.CompletedTask;
+    }
+}

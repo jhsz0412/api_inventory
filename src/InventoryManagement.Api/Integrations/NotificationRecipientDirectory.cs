@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Security;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Notifications.Application.Contracts;
@@ -72,6 +73,77 @@ public sealed class NotificationRecipientDirectory(
         return await identityDbContext.Users.AsNoTracking()
             .Where(user => user.IsActive && employees.Contains(user.EmployeeId) &&
                 readers.Contains(user.Id) && acceptors.Contains(user.Id))
+            .Select(user => user.EmployeeId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Mirrors the requisition read rules: the employee must be active, own an
+    /// active user with <c>requisitions.read</c>, and either belong to the
+    /// owning department or hold <c>data.global.read</c>.
+    /// </summary>
+    public async Task<bool> CanViewRequisitionAsync(
+        Guid employeeId,
+        Guid requisitionDepartmentId,
+        CancellationToken cancellationToken = default)
+    {
+        if (employeeId == Guid.Empty || requisitionDepartmentId == Guid.Empty)
+            return false;
+
+        var departmentId = await organizationDbContext.Employees.AsNoTracking()
+            .Where(employee => employee.Id == employeeId && employee.IsActive)
+            .Select(employee => (Guid?)employee.DepartmentId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (departmentId is null)
+            return false;
+
+        var userId = await identityDbContext.Users.AsNoTracking()
+            .Where(user => user.EmployeeId == employeeId && user.IsActive)
+            .Select(user => (Guid?)user.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (userId is null)
+            return false;
+
+        if (!await UsersWithPermission("requisitions.read")
+                .AnyAsync(id => id == userId.Value, cancellationToken))
+            return false;
+
+        if (departmentId.Value == requisitionDepartmentId)
+            return true;
+
+        return await UsersWithPermission(AccessPermissions.DataGlobalRead)
+            .AnyAsync(id => id == userId.Value, cancellationToken);
+    }
+
+    /// <summary>
+    /// Active employees of the processing department who own an active user
+    /// allowed to read deliveries. Other departments are never included.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> GetDeliveryViewersAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default)
+    {
+        if (departmentId == Guid.Empty)
+            return [];
+
+        var employees = await organizationDbContext.Employees.AsNoTracking()
+            .Where(employee => employee.DepartmentId == departmentId && employee.IsActive)
+            .Select(employee => employee.Id)
+            .ToArrayAsync(cancellationToken);
+
+        if (employees.Length == 0)
+            return [];
+
+        var readers = UsersWithPermission("deliveries.read");
+
+        return await identityDbContext.Users.AsNoTracking()
+            .Where(user => user.IsActive &&
+                user.EmployeeId != Guid.Empty &&
+                employees.Contains(user.EmployeeId) &&
+                readers.Contains(user.Id))
             .Select(user => user.EmployeeId)
             .Distinct()
             .ToListAsync(cancellationToken);
