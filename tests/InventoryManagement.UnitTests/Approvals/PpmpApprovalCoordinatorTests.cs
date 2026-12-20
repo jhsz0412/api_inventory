@@ -1,3 +1,4 @@
+using Approvals.Application.Contracts;
 using Approvals.Application.Services;
 using Approvals.Domain.Enums;
 using Approvals.Infrastructure.Persistence;
@@ -5,7 +6,14 @@ using Approvals.Infrastructure.Persistence.Repositories;
 using BuildingBlocks.Application.Security;
 using InventoryManagement.Api.Integrations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Notifications.Application.Contracts;
+using Notifications.Application.Services;
+using Notifications.Domain.Enums;
+using Notifications.Infrastructure.Persistence;
+using Notifications.Infrastructure.Persistence.Repositories;
 using Planning.Application.Contracts;
+using InventoryManagement.UnitTests.Notifications;
 using InventoryManagement.UnitTests.Planning;
 using Planning.Application.DTOs.Ppmps;
 using Planning.Application.Services.Ppmps;
@@ -51,6 +59,44 @@ public class PpmpApprovalCoordinatorTests
         await app.Coordinator.SubmitAsync(ppmp.Id, app.RequesterId);
 
         Assert.Equal(1, app.ApprovalsDb.PpmpApprovals.Count());
+    }
+
+    [Fact]
+    public async Task SubmitAsync_Twice_DoesNotCreateDuplicateNotification()
+    {
+        await using var app = await PpmpCoordinatorTestApp.CreateAsync();
+        var ppmp = await app.CreateDraftPpmpAsync();
+
+        await app.Coordinator.SubmitAsync(ppmp.Id, app.RequesterId);
+        await app.Coordinator.SubmitAsync(ppmp.Id, app.RequesterId);
+
+        Assert.Equal(1, await app.NotificationsDb.Notifications.CountAsync());
+        Assert.Single(app.Publisher.Published);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_ActiveWorkflowWithNoValidApprover_NotifiesSystemAdministrator()
+    {
+        await using var app = await PpmpCoordinatorTestApp.CreateAsync();
+        app.Directory.Employees[app.FirstApproverId] =
+            app.Directory.Employees[app.FirstApproverId] with { IsActive = false };
+        app.Directory.Employees[app.SecondApproverId] =
+            app.Directory.Employees[app.SecondApproverId] with { IsActive = false };
+        var ppmp = await app.CreateDraftPpmpAsync();
+
+        await app.Coordinator.SubmitAsync(ppmp.Id, app.RequesterId);
+
+        var adminNotifications = await app.NotificationsDb.Notifications
+            .Where(notification =>
+                notification.Type == NotificationType.ApprovalWorkflowNoValidApprover)
+            .ToListAsync();
+        var notification = Assert.Single(adminNotifications);
+
+        Assert.Equal(app.AdministratorUserId, notification.RecipientUserId);
+        Assert.Equal(app.AdministratorEmployeeId, notification.RecipientEmployeeId);
+        Assert.Equal(NotificationSeverity.Critical, notification.Severity);
+        Assert.Equal("/approvals/workflows", notification.Route);
+        Assert.Contains("PPMP", notification.Message);
     }
 
     [Fact]
@@ -164,26 +210,36 @@ public class PpmpApprovalCoordinatorTests
         private PpmpCoordinatorTestApp(
             PlanningDbContext planningDb,
             ApprovalsDbContext approvalsDb,
+            NotificationsDbContext notificationsDb,
+            NotificationServiceTests.RecordingPublisher publisher,
             PpmpService ppmpService,
             PpmpApprovalService approvalService,
             PpmpApprovalCoordinator coordinator,
+            FakeOrganizationDirectory directory,
             FiscalYear fiscalYear,
             Guid departmentId,
             Guid requesterId,
             Guid firstApproverId,
             Guid secondApproverId,
+            Guid administratorEmployeeId,
+            Guid administratorUserId,
             Guid inventoryItemId)
         {
             PlanningDb = planningDb;
             ApprovalsDb = approvalsDb;
+            NotificationsDb = notificationsDb;
+            Publisher = publisher;
             PpmpService = ppmpService;
             ApprovalService = approvalService;
             Coordinator = coordinator;
+            Directory = directory;
             FiscalYear = fiscalYear;
             DepartmentId = departmentId;
             RequesterId = requesterId;
             FirstApproverId = firstApproverId;
             SecondApproverId = secondApproverId;
+            AdministratorEmployeeId = administratorEmployeeId;
+            AdministratorUserId = administratorUserId;
             InventoryItemId = inventoryItemId;
         }
 
@@ -191,11 +247,17 @@ public class PpmpApprovalCoordinatorTests
 
         public ApprovalsDbContext ApprovalsDb { get; }
 
+        public NotificationsDbContext NotificationsDb { get; }
+
+        public NotificationServiceTests.RecordingPublisher Publisher { get; }
+
         public PpmpService PpmpService { get; }
 
         public PpmpApprovalService ApprovalService { get; }
 
         public PpmpApprovalCoordinator Coordinator { get; }
+
+        public FakeOrganizationDirectory Directory { get; }
 
         public FiscalYear FiscalYear { get; }
 
@@ -206,6 +268,10 @@ public class PpmpApprovalCoordinatorTests
         public Guid FirstApproverId { get; }
 
         public Guid SecondApproverId { get; }
+
+        public Guid AdministratorEmployeeId { get; }
+
+        public Guid AdministratorUserId { get; }
 
         public Guid InventoryItemId { get; }
 
@@ -238,6 +304,8 @@ public class PpmpApprovalCoordinatorTests
                 ? requesterId
                 : Guid.NewGuid();
             var secondApproverId = Guid.NewGuid();
+            var administratorEmployeeId = Guid.NewGuid();
+            var administratorUserId = Guid.NewGuid();
             var inventoryItemId = Guid.NewGuid();
 
             var ppmpService = new PpmpService(
@@ -258,7 +326,8 @@ public class PpmpApprovalCoordinatorTests
                 .AddDepartment(departmentId)
                 .AddEmployee(requesterId)
                 .AddEmployee(firstApproverId)
-                .AddEmployee(secondApproverId);
+                .AddEmployee(secondApproverId)
+                .AddEmployee(administratorEmployeeId);
 
             var workflowService = new ApprovalWorkflowService(
                 new ApprovalsRepository(approvalsDb),
@@ -281,20 +350,56 @@ public class PpmpApprovalCoordinatorTests
                     secondApproverId);
             }
 
+            var notificationsDb = new NotificationsDbContext(
+                new DbContextOptionsBuilder<NotificationsDbContext>()
+                    .UseInMemoryDatabase($"ppmp-coordinator-notifications-{Guid.NewGuid():N}")
+                    .Options);
+
+            var notificationDirectory = new FakeNotificationRecipientDirectory();
+            notificationDirectory.Map(requesterId, Guid.NewGuid());
+            notificationDirectory.Map(firstApproverId, Guid.NewGuid());
+            notificationDirectory.Map(secondApproverId, Guid.NewGuid());
+            notificationDirectory.Map(administratorEmployeeId, administratorUserId);
+
+            var roleDirectory = new FakeRoleRecipientDirectory();
+            roleDirectory.SetRole(
+                ApprovalNotificationDispatcher.SystemAdministratorRoleName,
+                [administratorEmployeeId]);
+
+            var publisher = new NotificationServiceTests.RecordingPublisher();
+            var notificationService = new NotificationService(
+                new NotificationRepository(notificationsDb),
+                notificationDirectory,
+                publisher);
+
+            var notificationDispatcher = new PpmpNotificationDispatcher(
+                notificationService,
+                NullLogger<PpmpNotificationDispatcher>.Instance,
+                roleDirectory,
+                directory);
+
             var coordinator = new PpmpApprovalCoordinator(
-                ppmpService, approvalService, workflowService);
+                ppmpService,
+                approvalService,
+                workflowService,
+                notificationDispatcher);
 
             return new PpmpCoordinatorTestApp(
                 planningDb,
                 approvalsDb,
+                notificationsDb,
+                publisher,
                 ppmpService,
                 approvalService,
                 coordinator,
+                directory,
                 fiscalYear,
                 departmentId,
                 requesterId,
                 firstApproverId,
                 secondApproverId,
+                administratorEmployeeId,
+                administratorUserId,
                 inventoryItemId);
         }
 
@@ -322,7 +427,42 @@ public class PpmpApprovalCoordinatorTests
         {
             await PlanningDb.DisposeAsync();
             await ApprovalsDb.DisposeAsync();
+            await NotificationsDb.DisposeAsync();
         }
+    }
+
+    private sealed class FakeNotificationRecipientDirectory
+        : INotificationRecipientDirectory
+    {
+        private readonly Dictionary<Guid, Guid> _employeeUsers = [];
+
+        public void Map(Guid employeeId, Guid userId) =>
+            _employeeUsers[employeeId] = userId;
+
+        public Task<Guid?> GetActiveUserIdByEmployeeIdAsync(
+            Guid employeeId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<Guid?>(
+                _employeeUsers.TryGetValue(employeeId, out var userId)
+                    ? userId
+                    : null);
+    }
+
+    private sealed class FakeRoleRecipientDirectory
+        : INotificationRoleRecipientDirectory
+    {
+        private readonly Dictionary<string, IReadOnlyList<Guid>> _roles = [];
+
+        public void SetRole(string roleName, IReadOnlyList<Guid> employeeIds) =>
+            _roles[roleName] = employeeIds;
+
+        public Task<IReadOnlyList<Guid>> GetActiveEmployeeIdsByRoleNameAsync(
+            string roleName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(
+                _roles.TryGetValue(roleName, out var employeeIds)
+                    ? employeeIds
+                    : []);
     }
 
     private sealed class FakeAccessContextProvider(AccessContext accessContext)

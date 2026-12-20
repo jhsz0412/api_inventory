@@ -11,5 +11,10 @@ public enum NotificationType
     PpmpRejected = 3,
     PpmpStepCompleted = 4,
     PpmpFullyApproved = 5,
-    PpmpCancelled = 6
+    PpmpCancelled = 6,
+    RequisitionSubmitted = 7,
+    RequisitionStepCompleted = 8,
+    RequisitionFullyApproved = 9,
+    RequisitionRejected = 10,
+    ApprovalWorkflowNoValidApprover = 11
 }

@@ -429,9 +429,46 @@ public sealed class PpmpApprovalCoordinator(
             ApprovalType.Ppmp,
             cancellationToken);
 
-        if (!workflows.Any(workflow => workflow.IsActive))
+        var activeWorkflow = workflows
+            .Where(workflow => workflow.IsActive)
+            .OrderBy(workflow => workflow.CreatedAtUtc)
+            .ThenBy(workflow => workflow.Id)
+            .FirstOrDefault();
+
+        if (activeWorkflow is null)
             throw new InvalidOperationException(
                 "No active PPMP approval workflow is configured for this department.");
+
+        if (notifications is null)
+            return;
+
+        var hasValidApprover = true;
+
+        try
+        {
+            hasValidApprover = await notifications.HasValidApproverAsync(
+                activeWorkflow, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning(
+                exception,
+                "Failed to validate PPMP approval workflow {WorkflowId}.",
+                activeWorkflow.Id);
+        }
+
+        if (!hasValidApprover)
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyNoValidApproverAsync(
+                    activeWorkflow, cancellationToken),
+                cancellationToken);
+        }
     }
 
     private async Task<PpmpApprovalResponse> GetRequiredApprovalAsync(

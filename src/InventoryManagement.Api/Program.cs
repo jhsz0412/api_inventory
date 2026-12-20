@@ -143,13 +143,26 @@ builder.Services.AddApprovalsInfrastructure(builder.Configuration);
 builder.Services.AddNavigationInfrastructure(builder.Configuration);
 builder.Services.AddFulfillmentInfrastructure(builder.Configuration);
 builder.Services.AddNotificationsInfrastructure(builder.Configuration);
-builder.Services.AddScoped<
-    INotificationRecipientDirectory,
-    NotificationRecipientDirectory>();
+builder.Services.AddScoped<NotificationRecipientDirectory>();
+builder.Services.AddScoped<INotificationRecipientDirectory>(provider =>
+    provider.GetRequiredService<NotificationRecipientDirectory>());
+builder.Services.AddScoped<INotificationRoleRecipientDirectory>(provider =>
+    provider.GetRequiredService<NotificationRecipientDirectory>());
 builder.Services.AddScoped<
     INotificationRealtimePublisher,
     SignalRNotificationRealtimePublisher>();
-builder.Services.AddScoped<PpmpNotificationDispatcher>();
+builder.Services.AddScoped<PpmpNotificationDispatcher>(provider =>
+    new PpmpNotificationDispatcher(
+        provider.GetRequiredService<INotificationService>(),
+        provider.GetRequiredService<ILogger<PpmpNotificationDispatcher>>(),
+        provider.GetRequiredService<INotificationRoleRecipientDirectory>(),
+        provider.GetRequiredService<IApprovalOrganizationDirectory>()));
+builder.Services.AddScoped<RequisitionNotificationDispatcher>(provider =>
+    new RequisitionNotificationDispatcher(
+        provider.GetRequiredService<INotificationService>(),
+        provider.GetRequiredService<ILogger<RequisitionNotificationDispatcher>>(),
+        provider.GetRequiredService<INotificationRoleRecipientDirectory>(),
+        provider.GetRequiredService<IApprovalOrganizationDirectory>()));
 builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddScoped<ReceivingDeliverySource>();
 builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(

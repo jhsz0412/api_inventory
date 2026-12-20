@@ -2,6 +2,7 @@
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
+using Microsoft.Extensions.Logging;
 using Requisitions.Application.DTOs;
 using Requisitions.Application.Interfaces;
 
@@ -20,7 +21,9 @@ namespace InventoryManagement.Api.Integrations;
 public sealed class RequisitionApprovalCoordinator(
     IRequisitionService requisitionService,
     IRequisitionApprovalService approvalService,
-    IApprovalWorkflowService workflowService)
+    IApprovalWorkflowService workflowService,
+    RequisitionNotificationDispatcher? notifications = null,
+    ILogger<RequisitionApprovalCoordinator>? logger = null)
 {
     private const string DraftStatus = "Draft";
     private const string SubmittedStatus = "Submitted";
@@ -106,6 +109,14 @@ public sealed class RequisitionApprovalCoordinator(
                 actorEmployeeId,
                 cancellationToken);
 
+        if (!approval.IsCompleted && !approval.IsRejected)
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifySubmittedAsync(
+                    requisition, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+        }
+
         return new { requisition, approval };
     }
 
@@ -144,6 +155,11 @@ public sealed class RequisitionApprovalCoordinator(
                 requisition,
                 cancellationToken);
 
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyFullyApprovedAsync(
+                    reconciled, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
             return new { approval, requisition = reconciled };
         }
 
@@ -158,12 +174,25 @@ public sealed class RequisitionApprovalCoordinator(
             request,
             cancellationToken);
 
-        // Intermediate steps must never approve the whole requisition.
+        // Intermediate steps must never approve the whole requisition. Only
+        // the next assigned approver is notified that the step is now theirs.
         if (!approval.IsCompleted)
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyStepCompletedAsync(
+                    requisition, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
             return new { approval };
+        }
 
         var updatedRequisition = await EnsureRequisitionApprovedAsync(
             requisition,
+            cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifyFullyApprovedAsync(
+                updatedRequisition, approval, actorEmployeeId, cancellationToken),
             cancellationToken);
 
         return new
@@ -207,6 +236,11 @@ public sealed class RequisitionApprovalCoordinator(
                 requisition,
                 cancellationToken);
 
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyRejectedAsync(
+                    reconciled, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
             return new { approval, requisition = reconciled };
         }
 
@@ -223,6 +257,11 @@ public sealed class RequisitionApprovalCoordinator(
 
         var updatedRequisition = await EnsureRequisitionRejectedAsync(
             requisition,
+            cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifyRejectedAsync(
+                updatedRequisition, approval, actorEmployeeId, cancellationToken),
             cancellationToken);
 
         return new
@@ -280,9 +319,46 @@ public sealed class RequisitionApprovalCoordinator(
             ApprovalType.Requisition,
             cancellationToken);
 
-        if (!workflows.Any(workflow => workflow.IsActive))
+        var activeWorkflow = workflows
+            .Where(workflow => workflow.IsActive)
+            .OrderBy(workflow => workflow.CreatedAtUtc)
+            .ThenBy(workflow => workflow.Id)
+            .FirstOrDefault();
+
+        if (activeWorkflow is null)
             throw new InvalidOperationException(
                 "No active approval workflow is configured for this department.");
+
+        if (notifications is null)
+            return;
+
+        var hasValidApprover = true;
+
+        try
+        {
+            hasValidApprover = await notifications.HasValidApproverAsync(
+                activeWorkflow, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning(
+                exception,
+                "Failed to validate requisition approval workflow {WorkflowId}.",
+                activeWorkflow.Id);
+        }
+
+        if (!hasValidApprover)
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyNoValidApproverAsync(
+                    activeWorkflow, cancellationToken),
+                cancellationToken);
+        }
     }
 
     private async Task<RequisitionApprovalResponse> GetRequiredApprovalAsync(
@@ -332,5 +408,32 @@ public sealed class RequisitionApprovalCoordinator(
             cancellationToken)
             ?? throw new KeyNotFoundException(
                 "Requisition was not found.");
+    }
+
+    private async Task NotifySafelyAsync(
+        Func<RequisitionNotificationDispatcher, Task> action,
+        CancellationToken cancellationToken)
+    {
+        if (notifications is null)
+            return;
+
+        try
+        {
+            await action(notifications);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // Notification delivery is downstream of the requisition
+            // transition and must never turn a saved decision into a failed
+            // request.
+            logger?.LogWarning(
+                exception,
+                "Failed to dispatch a requisition notification.");
+        }
     }
 }
