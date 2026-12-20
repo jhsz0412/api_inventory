@@ -31,11 +31,18 @@ using Approvals.Application.Contracts;
 using Approvals.Infrastructure;
 using Approvals.Presentation.Controllers;
 using BuildingBlocks.Application.Security;
+using InventoryManagement.Api.BackgroundServices;
+using Microsoft.AspNetCore.SignalR;
 using Navigation.Infrastructure;
 using Navigation.Presentation.Controllers;
+using Notifications.Application.Contracts;
+using Notifications.Infrastructure;
+using Notifications.Presentation.Controllers;
+using Notifications.Presentation.Hubs;
 using Search.Application.Interfaces;
 using Search.Application.Services;
 using Search.Presentation.Controllers;
+using System.Text.Json;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -84,7 +91,20 @@ builder.Services
     .AddApplicationPart(
         typeof(SearchController).Assembly)
     .AddApplicationPart(
-        typeof(FulfillmentController).Assembly);
+        typeof(FulfillmentController).Assembly)
+    .AddApplicationPart(
+        typeof(NotificationsController).Assembly);
+
+builder.Services
+    .AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy =
+            JsonNamingPolicy.CamelCase;
+    });
+
+// SignalR userId must match the GUID string used by targeted server pushes.
+builder.Services.AddSingleton<IUserIdProvider, SubClaimUserIdProvider>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -122,6 +142,15 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddApprovalsInfrastructure(builder.Configuration);
 builder.Services.AddNavigationInfrastructure(builder.Configuration);
 builder.Services.AddFulfillmentInfrastructure(builder.Configuration);
+builder.Services.AddNotificationsInfrastructure(builder.Configuration);
+builder.Services.AddScoped<
+    INotificationRecipientDirectory,
+    NotificationRecipientDirectory>();
+builder.Services.AddScoped<
+    INotificationRealtimePublisher,
+    SignalRNotificationRealtimePublisher>();
+builder.Services.AddScoped<PpmpNotificationDispatcher>();
+builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddScoped<ReceivingDeliverySource>();
 builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(
     provider => provider.GetRequiredService<ReceivingDeliverySource>());
@@ -177,6 +206,22 @@ builder.Services
 
         options.Events = new JwtBearerEvents
         {
+            // Browsers cannot attach an Authorization header to a WebSocket
+            // handshake, so SignalR reads the access token from the query
+            // string for the notifications hub only.
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+
+                if (!string.IsNullOrEmpty(accessToken) &&
+                    context.HttpContext.Request.Path.StartsWithSegments(
+                        "/hubs/notifications"))
+                {
+                    context.Token = accessToken;
+                }
+
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async context =>
             {
                 var subject =
@@ -430,5 +475,7 @@ app.MapGet("/health", () => Results.Ok(new
 .AllowAnonymous();
 
 app.MapControllers();
+
+app.MapHub<NotificationsHub>("/hubs/notifications");
 
 app.Run();

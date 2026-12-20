@@ -1,0 +1,15 @@
+namespace Notifications.Domain.Enums;
+
+/// <summary>
+/// Explicit notification types. Clients use these values to decide which copy
+/// and route to show instead of parsing the message text.
+/// </summary>
+public enum NotificationType
+{
+    PpmpSubmitted = 1,
+    PpmpReturned = 2,
+    PpmpRejected = 3,
+    PpmpStepCompleted = 4,
+    PpmpFullyApproved = 5,
+    PpmpCancelled = 6
+}

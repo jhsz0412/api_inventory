@@ -3,6 +3,7 @@ using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
+using Microsoft.Extensions.Logging;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.Ppmps;
 
@@ -21,7 +22,9 @@ namespace InventoryManagement.Api.Integrations;
 public sealed class PpmpApprovalCoordinator(
     IPpmpService ppmpService,
     IPpmpApprovalService approvalService,
-    IApprovalWorkflowService workflowService) : IPpmpApprovalCoordinator
+    IApprovalWorkflowService workflowService,
+    PpmpNotificationDispatcher? notifications = null,
+    ILogger<PpmpApprovalCoordinator>? logger = null) : IPpmpApprovalCoordinator
 {
     private const string DraftStatus = "Draft";
     private const string SubmittedStatus = "Submitted";
@@ -90,15 +93,29 @@ public sealed class PpmpApprovalCoordinator(
             {
                 // The approval was saved but the PPMP update failed on a
                 // previous attempt. The recovery only repairs the PPMP status.
-                return await EnsurePpmpApprovedAsync(
+                var repaired = await EnsurePpmpApprovedAsync(
                     ppmp, actorEmployeeId, comments, cancellationToken);
+
+                await NotifySafelyAsync(
+                    dispatcher => dispatcher.NotifyFullyApprovedAsync(
+                        repaired, existing, actorEmployeeId, cancellationToken),
+                    cancellationToken);
+
+                return repaired;
             }
 
             if (existing.IsRejected)
                 throw new InvalidOperationException(
                     "This PPMP has already been rejected.");
 
-            // An open process already covers this submission.
+            // An open process already covers this submission. Re-dispatching
+            // the submission notification is safe because the deduplication
+            // key returns the existing row on a retry.
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifySubmittedAsync(
+                    ppmp, existing, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
             return ppmp;
         }
 
@@ -143,10 +160,15 @@ public sealed class PpmpApprovalCoordinator(
             ppmp = submitted;
         }
 
-        await approvalService.StartAsync(
+        var started = await approvalService.StartAsync(
             ppmp.Id,
             ppmp.DepartmentId,
             actorEmployeeId,
+            cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifySubmittedAsync(
+                ppmp, started, actorEmployeeId, cancellationToken),
             cancellationToken);
 
         return ppmp;
@@ -185,8 +207,15 @@ public sealed class PpmpApprovalCoordinator(
             // finish that recovery.
             EnsureRecordedDecisionByActor(approval, actorEmployeeId);
 
-            return await EnsurePpmpApprovedAsync(
+            var repaired = await EnsurePpmpApprovedAsync(
                 ppmp, actorEmployeeId, comments, cancellationToken);
+
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyFullyApprovedAsync(
+                    repaired, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
+            return repaired;
         }
 
         if (ppmp.Status != SubmittedStatus)
@@ -200,12 +229,27 @@ public sealed class PpmpApprovalCoordinator(
             new ApprovalActionRequest { Comments = comments },
             cancellationToken);
 
-        // Intermediate steps must never approve the whole PPMP.
+        // Intermediate steps must never approve the whole PPMP. The next
+        // assigned approver is notified that the step is now theirs.
         if (!decision.IsCompleted)
-            return ppmp;
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyStepCompletedAsync(
+                    ppmp, decision, actorEmployeeId, cancellationToken),
+                cancellationToken);
 
-        return await EnsurePpmpApprovedAsync(
+            return ppmp;
+        }
+
+        var fullyApproved = await EnsurePpmpApprovedAsync(
             ppmp, actorEmployeeId, comments, cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifyFullyApprovedAsync(
+                fullyApproved, decision, actorEmployeeId, cancellationToken),
+            cancellationToken);
+
+        return fullyApproved;
     }
 
     private async Task<PpmpResponse?> RejectCoreAsync(
@@ -238,8 +282,15 @@ public sealed class PpmpApprovalCoordinator(
         {
             EnsureRecordedDecisionByActor(approval, actorEmployeeId);
 
-            return await EnsurePpmpRejectedAsync(
+            var repaired = await EnsurePpmpRejectedAsync(
                 ppmp, actorEmployeeId, comments, cancellationToken);
+
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyRejectedAsync(
+                    repaired, approval, actorEmployeeId, cancellationToken),
+                cancellationToken);
+
+            return repaired;
         }
 
         if (ppmp.Status != SubmittedStatus)
@@ -253,8 +304,15 @@ public sealed class PpmpApprovalCoordinator(
             new ApprovalActionRequest { Comments = comments },
             cancellationToken);
 
-        return await EnsurePpmpRejectedAsync(
+        var rejected = await EnsurePpmpRejectedAsync(
             ppmp, actorEmployeeId, comments, cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifyRejectedAsync(
+                rejected, approval, actorEmployeeId, cancellationToken),
+            cancellationToken);
+
+        return rejected;
     }
 
     private async Task<PpmpResponse?> ReturnForRevisionCoreAsync(
@@ -291,8 +349,35 @@ public sealed class PpmpApprovalCoordinator(
 
         // Close any open process so a later decision cannot land on a PPMP
         // that is no longer in approval.
-        await approvalService.CancelActiveAsync(
+        var approvalBeforeCancel =
+            await approvalService.GetByPpmpIdForIntegrationAsync(
+                ppmpId, cancellationToken);
+
+        var cancelled = await approvalService.CancelActiveAsync(
             ppmpId, actorEmployeeId, comments, cancellationToken);
+
+        await NotifySafelyAsync(
+            dispatcher => dispatcher.NotifyReturnedForRevisionAsync(
+                ppmp,
+                cancelled ?? approvalBeforeCancel,
+                actorEmployeeId,
+                cancellationToken),
+            cancellationToken);
+
+        // Only approvers whose step was still pending are told that the
+        // approval chain was cancelled, and only when the process was actually
+        // open (a retry of the same return must not create new notifications).
+        if (approvalBeforeCancel is
+            { IsCompleted: false, IsRejected: false, IsCancelled: false })
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyApprovalCancelledAsync(
+                    ppmp,
+                    approvalBeforeCancel,
+                    actorEmployeeId,
+                    cancellationToken),
+                cancellationToken);
+        }
 
         return ppmp;
     }
@@ -401,6 +486,32 @@ public sealed class PpmpApprovalCoordinator(
             comments,
             cancellationToken)
             ?? throw new KeyNotFoundException("PPMP was not found.");
+    }
+
+    private async Task NotifySafelyAsync(
+        Func<PpmpNotificationDispatcher, Task> action,
+        CancellationToken cancellationToken)
+    {
+        if (notifications is null)
+            return;
+
+        try
+        {
+            await action(notifications);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // Notification delivery is downstream of the PPMP transition and
+            // must never turn a saved decision into a failed request.
+            logger?.LogWarning(
+                exception,
+                "Failed to dispatch a PPMP notification.");
+        }
     }
 
     /// <summary>

@@ -42,6 +42,8 @@
     <ProjectReference Include="..\Modules\Search\Search.Presentation\Search.Presentation.csproj" />
     <ProjectReference Include="..\Modules\Fulfillment\Fulfillment.Infrastructure\Fulfillment.Infrastructure.csproj" />
     <ProjectReference Include="..\Modules\Fulfillment\Fulfillment.Presentation\Fulfillment.Presentation.csproj" />
+    <ProjectReference Include="..\Modules\Notifications\Notifications.Infrastructure\Notifications.Infrastructure.csproj" />
+    <ProjectReference Include="..\Modules\Notifications\Notifications.Presentation\Notifications.Presentation.csproj" />
   </ItemGroup>
 
 </Project>
