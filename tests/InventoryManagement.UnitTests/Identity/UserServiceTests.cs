@@ -3,6 +3,9 @@ using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
 using Identity.Application.Services;
 using Identity.Domain.Entities;
+using Identity.Infrastructure.Persistence;
+using Identity.Infrastructure.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 
 namespace InventoryManagement.UnitTests.Identity;
 
@@ -644,7 +647,7 @@ public class UserServiceTests
             Password = "BrandNewPass456!"
         });
 
-        Assert.Equal("test-token", response.AccessToken);
+        Assert.Equal("test-token", response.Response.AccessToken);
     }
 
     [Fact]
@@ -692,8 +695,8 @@ public class UserServiceTests
         var response = await service.LoginAsync(request);
 
         // Assert
-        Assert.Equal("test-token", response.AccessToken);
-        Assert.Equal("Bearer", response.TokenType);
+        Assert.Equal("test-token", response.Response.AccessToken);
+        Assert.Equal("Bearer", response.Response.TokenType);
     }
 
     [Fact]
@@ -895,6 +898,113 @@ public class UserServiceTests
             jwtTokenService.LastPermissions);
     }
 
+    [Fact]
+    public async Task RefreshSession_RotatesTheCookieCredentialWithoutExtendingIdleTime()
+    {
+        await using var db = CreateSessionDb();
+        var (sessions, user, clock) = CreateSessionService(db);
+        var initial = await sessions.CreateAsync(user, default);
+        var sessionId = initial.Response.SessionId;
+        var stored = await db.UserSessions.AsNoTracking().SingleAsync();
+        Assert.Equal(32, stored.RefreshTokenHash.Length);
+
+        clock.Advance(TimeSpan.FromMinutes(14));
+        var (renewed, retry) = await sessions.RefreshAsync(initial.RefreshToken, sessionId, default);
+        Assert.False(retry);
+        Assert.NotNull(renewed);
+        Assert.NotEqual(initial.RefreshToken, renewed.RefreshToken);
+        Assert.Equal(initial.Response.IdleExpiresAtUtc, renewed.Response.IdleExpiresAtUtc);
+        Assert.Equal(initial.Response.SessionExpiresAtUtc, renewed.Response.SessionExpiresAtUtc);
+        Assert.Equal((null, true), await sessions.RefreshAsync(initial.RefreshToken, sessionId, default));
+        Assert.Equal((null, false), await sessions.RefreshAsync(renewed.RefreshToken, Guid.NewGuid(), default));
+
+        clock.Advance(TimeSpan.FromMinutes(16));
+        Assert.False(await sessions.IsActiveAsync(sessionId, user.Id, user.SecurityStamp, default));
+        Assert.Equal((null, false), await sessions.RefreshAsync(renewed.RefreshToken, sessionId, default));
+    }
+
+    [Fact]
+    public async Task RecordSessionActivity_ExtendsIdleTimeOnlyUntilTheAbsoluteDeadline()
+    {
+        await using var db = CreateSessionDb();
+        var (sessions, user, clock) = CreateSessionService(db);
+        var login = await sessions.CreateAsync(user, default);
+        var sessionId = login.Response.SessionId;
+
+        DateTimeOffset? deadline = null;
+        for (var interval = 0; interval < 23; interval++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(20));
+            deadline = await sessions.RecordActivityAsync(sessionId, user.Id, user.SecurityStamp, default);
+            Assert.NotNull(deadline);
+        }
+        Assert.Equal(login.Response.SessionExpiresAtUtc, deadline);
+
+        clock.Advance(TimeSpan.FromMinutes(20));
+        Assert.Null(await sessions.RecordActivityAsync(sessionId, user.Id, user.SecurityStamp, default));
+        Assert.Equal((null, false), await sessions.RefreshAsync(login.RefreshToken, sessionId, default));
+    }
+
+    [Fact]
+    public async Task RefreshSession_RejectsRevocationAndChangedSecurityStamp()
+    {
+        await using var db = CreateSessionDb();
+        var (sessions, user, _) = CreateSessionService(db);
+        var signedOut = await sessions.CreateAsync(user, default);
+        var invalidated = await sessions.CreateAsync(user, default);
+
+        Assert.True(await sessions.RevokeByRefreshTokenAsync(
+            signedOut.RefreshToken, signedOut.Response.SessionId, default));
+        Assert.False(await sessions.IsActiveAsync(
+            signedOut.Response.SessionId, user.Id, user.SecurityStamp, default));
+        Assert.Equal((null, false), await sessions.RefreshAsync(signedOut.RefreshToken, null, default));
+
+        user.InvalidateSessions();
+        Assert.Equal((null, false), await sessions.RefreshAsync(invalidated.RefreshToken, null, default));
+    }
+
+    [Fact]
+    public async Task UpdateSession_RejectsAStaleVersion()
+    {
+        await using var db = CreateSessionDb();
+        var (sessions, user, clock) = CreateSessionService(db);
+        var login = await sessions.CreateAsync(user, default);
+        var repository = new UserSessionRepository(db);
+        var id = login.Response.SessionId;
+        var first = (await repository.FindAsync(id, default))!;
+        var second = (await repository.FindAsync(id, default))!;
+        var originalVersion = first.Version;
+
+        first.RotateRefreshToken(new byte[32], clock.GetUtcNow());
+        second.Revoke(clock.GetUtcNow());
+        Assert.True(await repository.TryUpdateAsync(first, originalVersion, default));
+        Assert.False(await repository.TryUpdateAsync(second, originalVersion, default));
+        Assert.Null((await repository.FindAsync(id, default))!.RevokedAtUtc);
+    }
+
+    private static IdentityDbContext CreateSessionDb() => new(
+        new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options);
+
+    private static (UserSessionService Service, User User, SessionTestClock Clock) CreateSessionService(
+        IdentityDbContext db)
+    {
+        var users = new FakeUserRepository();
+        var user = SeedUser(users, "session.user", "session.user@example.com");
+        var clock = new SessionTestClock();
+        return (new UserSessionService(new UserSessionRepository(db), users,
+            new FakeEmployeeAccountLookup(ActiveEmployeeId), new FakeEffectivePermissionResolver(),
+            new FakeJwtTokenService(), clock), user, clock);
+    }
+
+    private sealed class SessionTestClock : TimeProvider
+    {
+        private DateTimeOffset now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan duration) => now = now.Add(duration);
+    }
+
     private static UserService CreateService(
         out FakeUserRepository userRepository,
         out FakePasswordHashingService passwordHashingService,
@@ -926,8 +1036,8 @@ public class UserServiceTests
             userRepository,
             employeeAccountLookup,
             passwordHashingService,
-            jwtTokenService,
-            permissionResolver);
+            new UserSessionService(new LoginSessionRepository(), userRepository,
+                employeeAccountLookup, permissionResolver, jwtTokenService, TimeProvider.System));
     }
 
     private static User SeedUser(
@@ -1119,7 +1229,9 @@ public class UserServiceTests
         public JwtAccessToken GenerateAccessToken(
             User user,
             IReadOnlyCollection<string> roles,
-            IReadOnlyCollection<string> permissions)
+            IReadOnlyCollection<string> permissions,
+            Guid? sessionId = null,
+            DateTimeOffset? maximumExpiresAtUtc = null)
         {
             LastRoles = roles.ToArray();
             LastPermissions = permissions.ToArray();
@@ -1130,6 +1242,21 @@ public class UserServiceTests
                 ExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(15)
             };
         }
+    }
+
+    private sealed class LoginSessionRepository : IUserSessionRepository
+    {
+        public Task AddAsync(UserSession session, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<UserSession?> FindAsync(Guid id, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> IsActiveAsync(
+            Guid id, Guid userId, string? securityStamp, DateTimeOffset now, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> TryUpdateAsync(UserSession session, Guid originalVersion, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeEffectivePermissionResolver

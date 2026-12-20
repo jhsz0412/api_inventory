@@ -9,4 +9,7 @@ public sealed class LoginResponse
     public string AccessToken { get; init; } = string.Empty;
     public string TokenType { get; init; } = "Bearer";
     public DateTimeOffset ExpiresAtUtc { get; init; }
+    public Guid SessionId { get; init; }
+    public DateTimeOffset IdleExpiresAtUtc { get; init; }
+    public DateTimeOffset SessionExpiresAtUtc { get; init; }
 }

@@ -30,7 +30,7 @@ public interface IUserService
         ChangePasswordRequest request,
         CancellationToken cancellationToken = default);
 
-    Task<LoginResponse> LoginAsync(
+    Task<SessionTokens> LoginAsync(
         LoginRequest request,
         CancellationToken cancellationToken = default);
 }

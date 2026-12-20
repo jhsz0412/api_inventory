@@ -1,8 +1,11 @@
 ﻿using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
+using Identity.Application.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 
 namespace Identity.Presentation.Controllers;
@@ -11,8 +14,15 @@ namespace Identity.Presentation.Controllers;
 [Route("api/identity/users")]
 public sealed class UsersController(
     IUserService userService,
-    IRevokedTokenRepository revokedTokenRepository) : ControllerBase
+    IRevokedTokenRepository revokedTokenRepository,
+    UserSessionService sessions,
+    IConfiguration configuration) : ControllerBase
 {
+    public const string SessionCorsPolicy = "FrontendSession";
+    private const string RefreshCookie = "__Secure-InventoryRefresh";
+    private const string BrowserSessionHeader = "X-Inventory-Session";
+    private const string SessionIdHeader = "X-Inventory-Session-Id";
+
     [Authorize(Policy = "permission:identity.users.manage")]
     [HttpGet]
     [ProducesResponseType(
@@ -141,7 +151,9 @@ public sealed class UsersController(
     }
 
     [AllowAnonymous]
+    [EnableCors(SessionCorsPolicy)]
     [HttpPost("/api/identity/login")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<LoginResponse>> Login(
@@ -150,11 +162,18 @@ public sealed class UsersController(
     {
         try
         {
-            var response = await userService.LoginAsync(
+            var tokens = await userService.LoginAsync(
                 request,
                 cancellationToken);
 
-            return Ok(response);
+            if (IsBrowserSessionRequest)
+            {
+                await sessions.RevokeByRefreshTokenAsync(
+                    Request.Cookies[RefreshCookie], null, cancellationToken);
+                WriteRefreshCookie(tokens);
+            }
+
+            return Ok(tokens.Response);
         }
         catch (UnauthorizedAccessException)
         {
@@ -163,6 +182,41 @@ public sealed class UsersController(
                 message = "Invalid username/email or password."
             });
         }
+    }
+
+    [AllowAnonymous]
+    [EnableCors(SessionCorsPolicy)]
+    [HttpPost("/api/identity/refresh")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<LoginResponse>> Refresh(CancellationToken cancellationToken)
+    {
+        if (!IsBrowserSessionRequest) return Unauthorized();
+
+        var (tokens, retry) = await sessions.RefreshAsync(
+            Request.Cookies[RefreshCookie], GetExpectedSessionId(), cancellationToken);
+        if (retry) return Conflict(new { message = "Session renewal is already in progress." });
+        if (tokens is null) return Unauthorized(new { message = "Your session has ended. Please sign in again." });
+
+        WriteRefreshCookie(tokens);
+        return Ok(tokens.Response);
+    }
+
+    [Authorize]
+    [HttpPost("/api/identity/session/activity")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> RecordActivity(CancellationToken cancellationToken)
+    {
+        if (!TryGetAccessSession(out var sessionId, out var userId))
+            return Unauthorized();
+
+        var idleExpiresAtUtc = await sessions.RecordActivityAsync(
+            sessionId, userId, User.FindFirstValue("sstamp"), cancellationToken);
+        return idleExpiresAtUtc is null ? Unauthorized() : Ok(new { idleExpiresAtUtc });
     }
 
     [Authorize]
@@ -181,65 +235,79 @@ public sealed class UsersController(
 
 
 
-    [Authorize]
+    [AllowAnonymous]
+    [EnableCors(SessionCorsPolicy)]
     [HttpPost("/api/identity/logout")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Logout(
         CancellationToken cancellationToken)
     {
-        var tokenId = User.FindFirstValue("jti");
+        var expected = GetExpectedSessionId();
+        var hasAccessSession = TryGetAccessSession(out var sessionId, out var userId);
+        var cookie = Request.Cookies[RefreshCookie];
+        var clearCookie = false;
 
-        var authorizationHeader =
-            Request.Headers.Authorization.ToString();
-
-        const string bearerPrefix = "Bearer ";
-
-        if (string.IsNullOrWhiteSpace(tokenId) ||
-            !authorizationHeader.StartsWith(
-                bearerPrefix,
-                StringComparison.OrdinalIgnoreCase))
+        if (hasAccessSession && (!expected.HasValue || expected == sessionId))
         {
-            return BadRequest(new
-            {
-                message = "Unable to identify the current access token."
-            });
+            await sessions.RevokeByAccessTokenAsync(sessionId, userId, cancellationToken);
+            clearCookie = IsBrowserSessionRequest &&
+                cookie?.StartsWith($"{sessionId:N}.", StringComparison.Ordinal) == true;
+        }
+        else if (IsBrowserSessionRequest)
+        {
+            clearCookie = await sessions.RevokeByRefreshTokenAsync(cookie, expected, cancellationToken);
+        }
+        else if (User.Identity?.IsAuthenticated != true)
+        {
+            return Unauthorized();
         }
 
-        var accessToken = authorizationHeader[bearerPrefix.Length..].Trim();
-
-        if (string.IsNullOrWhiteSpace(accessToken))
+        // Bearer tokens issued before session renewal was deployed still use jti revocation.
+        if (!hasAccessSession && User.Identity?.IsAuthenticated == true &&
+            User.FindFirstValue("jti") is { } tokenId &&
+            long.TryParse(User.FindFirstValue("exp"), out var expiry))
         {
-            return BadRequest(new
-            {
-                message = "The access token is missing."
-            });
+            await revokedTokenRepository.RevokeAsync(
+                tokenId, DateTimeOffset.FromUnixTimeSeconds(expiry), cancellationToken);
         }
 
-        var expirationClaim = User.FindFirstValue("exp");
+        if (clearCookie) Response.Cookies.Delete(RefreshCookie, CreateCookieOptions());
 
-        if (!long.TryParse(expirationClaim, out var expirationUnixSeconds))
-        {
-            return BadRequest(new
-            {
-                message = "The access token expiration claim is missing."
-            });
-        }
-
-        var expiresAtUtc =
-            DateTimeOffset.FromUnixTimeSeconds(expirationUnixSeconds);
-
-        await revokedTokenRepository.RevokeAsync(
-            tokenId,
-            expiresAtUtc,
-            cancellationToken);
-
-        return Ok(new
-        {
-            message = "Logged out successfully. The access token has been revoked."
-        });
+        return Ok(new { message = "Logged out successfully." });
     }
 
+    private bool IsBrowserSessionRequest => Request.Headers[BrowserSessionHeader] == "1";
 
+    private Guid? GetExpectedSessionId()
+    {
+        if (!Request.Headers.TryGetValue(SessionIdHeader, out var value)) return null;
+        return Guid.TryParse(value, out var id) ? id : Guid.Empty;
+    }
 
+    private bool TryGetAccessSession(out Guid sessionId, out Guid userId)
+    {
+        sessionId = default;
+        userId = default;
+        return User.Identity?.IsAuthenticated == true &&
+            Guid.TryParse(User.FindFirstValue(UserSessionService.SessionClaim), out sessionId) &&
+            Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out userId);
+    }
+
+    private void WriteRefreshCookie(SessionTokens tokens)
+    {
+        var options = CreateCookieOptions();
+        options.Expires = tokens.Response.SessionExpiresAtUtc;
+        Response.Cookies.Append(RefreshCookie, tokens.RefreshToken, options);
+    }
+
+    private CookieOptions CreateCookieOptions() => new()
+    {
+        HttpOnly = true,
+        Secure = true,
+        SameSite = configuration.GetValue<bool>("Identity:AllowCrossSiteRefreshCookie")
+            ? SameSiteMode.None
+            : SameSiteMode.Lax,
+        Path = "/api/identity"
+    };
 }

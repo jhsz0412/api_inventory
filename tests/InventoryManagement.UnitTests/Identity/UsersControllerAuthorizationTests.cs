@@ -35,10 +35,13 @@ public class UsersControllerAuthorizationTests
         Assert.Null(action.GetCustomAttribute<AllowAnonymousAttribute>());
     }
 
-    [Fact]
-    public void Login_RemainsAnonymous()
+    [Theory]
+    [InlineData(nameof(UsersController.Login))]
+    [InlineData(nameof(UsersController.Refresh))]
+    [InlineData(nameof(UsersController.Logout))]
+    public void CookieSessionEndpoints_AreReachableWithoutABearerToken(string actionName)
     {
-        var action = GetAction(nameof(UsersController.Login));
+        var action = GetAction(actionName);
 
         Assert.NotNull(
             action.GetCustomAttribute<AllowAnonymousAttribute>());
@@ -48,8 +51,8 @@ public class UsersControllerAuthorizationTests
 
     [Theory]
     [InlineData(nameof(UsersController.GetCurrentUser))]
-    [InlineData(nameof(UsersController.Logout))]
-    public void ExistingAuthenticatedEndpoints_StillRequireAuthentication(
+    [InlineData(nameof(UsersController.RecordActivity))]
+    public void AccountAndActivityEndpoints_RequireAuthentication(
         string actionName)
     {
         var action = GetAction(actionName);

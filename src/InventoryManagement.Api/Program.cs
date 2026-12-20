@@ -6,6 +6,7 @@ using Fulfillment.Application.Interfaces;
 using Fulfillment.Infrastructure;
 using Fulfillment.Presentation.Controllers;
 using Identity.Application.Interfaces;
+using Identity.Application.Services;
 using Identity.Infrastructure;
 using Identity.Presentation.Controllers;
 using Inventory.Infrastructure;
@@ -49,18 +50,29 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddCors(options =>
 {
+    var allowedOrigins = builder.Configuration
+        .GetSection("Cors:AllowedOrigins")
+        .Get<string[]>() ?? [];
+
     options.AddPolicy("Frontend", policy =>
     {
-        var allowedOrigins = builder.Configuration
-            .GetSection("Cors:AllowedOrigins")
-            .Get<string[]>() ?? [];
-
         if (allowedOrigins.Length > 0)
         {
             policy
                 .WithOrigins(allowedOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod();
+        }
+    });
+
+    options.AddPolicy(UsersController.SessionCorsPolicy, policy =>
+    {
+        if (allowedOrigins.Length > 0)
+        {
+            policy.WithOrigins(allowedOrigins)
+                .AllowAnyHeader()
+                .WithMethods("POST")
+                .AllowCredentials();
         }
     });
 });
@@ -299,6 +311,17 @@ builder.Services
                 if (failure is not null)
                 {
                     context.Fail(failure);
+                    return;
+                }
+
+                var sessionClaim = context.Principal?.FindFirst(UserSessionService.SessionClaim);
+                if (sessionClaim is not null &&
+                    (!Guid.TryParse(sessionClaim.Value, out var sessionId) ||
+                     !await context.HttpContext.RequestServices.GetRequiredService<UserSessionService>()
+                         .IsActiveAsync(sessionId, userId, context.Principal?.FindFirst("sstamp")?.Value,
+                             context.HttpContext.RequestAborted)))
+                {
+                    context.Fail("The session has expired or has been revoked.");
                 }
             }
         };
@@ -526,6 +549,7 @@ app.MapGet("/health", () => Results.Ok(new
 
 app.MapControllers();
 
-app.MapHub<NotificationsHub>("/hubs/notifications");
+app.MapHub<NotificationsHub>("/hubs/notifications", options =>
+    options.CloseOnAuthenticationExpiration = true);
 
 app.Run();

@@ -1,5 +1,4 @@
-﻿using Identity.Application.Authorization;
-using Identity.Application.DTOs.Users;
+﻿using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -9,8 +8,7 @@ public sealed class UserService(
     IUserRepository userRepository,
     IEmployeeAccountLookup employeeAccountLookup,
     IPasswordHashingService passwordHashingService,
-    IJwtTokenService jwtTokenService,
-    IEffectivePermissionResolver effectivePermissionResolver)
+    UserSessionService sessionService)
     : IUserService
 {
     public async Task<IReadOnlyCollection<UserResponse>> GetAllAsync(
@@ -220,7 +218,7 @@ public sealed class UserService(
         await userRepository.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<LoginResponse> LoginAsync(
+    public async Task<SessionTokens> LoginAsync(
     LoginRequest request,
     CancellationToken cancellationToken = default)
     {
@@ -250,26 +248,7 @@ public sealed class UserService(
                 "Invalid username/email or password.");
         }
 
-        var effectivePermissions =
-            await effectivePermissionResolver.ResolveForUserAsync(
-                user.Id,
-                cancellationToken);
-
-        var accessToken = jwtTokenService.GenerateAccessToken(
-            user,
-            effectivePermissions.Roles,
-            effectivePermissions.PermissionCodes);
-
-        return new LoginResponse
-        {
-            Id = user.Id,
-            EmployeeId = user.EmployeeId,
-            UserName = user.UserName,
-            Email = user.Email,
-            AccessToken = accessToken.AccessToken,
-            TokenType = "Bearer",
-            ExpiresAtUtc = accessToken.ExpiresAtUtc
-        };
+        return await sessionService.CreateAsync(user, cancellationToken);
     }
 
     private static void ValidateIdentityFields(

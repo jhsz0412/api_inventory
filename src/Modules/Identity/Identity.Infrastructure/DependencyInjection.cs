@@ -10,6 +10,7 @@ using Identity.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Identity.Infrastructure;
 
@@ -29,6 +30,9 @@ public static class DependencyInjection
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IUserSessionRepository, UserSessionRepository>();
+        services.AddScoped<UserSessionService>();
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IPasswordHashingService, PasswordHashingService>();
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddScoped<IRoleRepository, RoleRepository>();

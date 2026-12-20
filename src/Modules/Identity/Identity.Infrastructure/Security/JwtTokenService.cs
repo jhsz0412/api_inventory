@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
+using Identity.Application.Services;
 using Identity.Domain.Entities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
@@ -15,7 +16,9 @@ public sealed class JwtTokenService(
     public JwtAccessToken GenerateAccessToken(
         User user,
         IReadOnlyCollection<string> roles,
-        IReadOnlyCollection<string> permissions)
+        IReadOnlyCollection<string> permissions,
+        Guid? sessionId = null,
+        DateTimeOffset? maximumExpiresAtUtc = null)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(roles);
@@ -86,6 +89,8 @@ public sealed class JwtTokenService(
 
         var now = DateTimeOffset.UtcNow;
         var expiresAtUtc = now.AddMinutes(tokenMinutes);
+        if (maximumExpiresAtUtc is { } maximum && maximum < expiresAtUtc)
+            expiresAtUtc = maximum;
 
         var claims = new List<Claim>
         {
@@ -96,6 +101,9 @@ public sealed class JwtTokenService(
             new(ClaimTypes.Name, user.UserName),
             new(ClaimTypes.Email, user.Email)
         };
+
+        if (sessionId is { } id)
+            claims.Add(new Claim(UserSessionService.SessionClaim, id.ToString()));
 
         claims.AddRange(
             roles.Where(role => !string.IsNullOrWhiteSpace(role))

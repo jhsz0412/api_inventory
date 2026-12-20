@@ -8,5 +8,7 @@ public interface IJwtTokenService
     JwtAccessToken GenerateAccessToken(
         User user,
         IReadOnlyCollection<string> roles,
-        IReadOnlyCollection<string> permissions);
+        IReadOnlyCollection<string> permissions,
+        Guid? sessionId = null,
+        DateTimeOffset? maximumExpiresAtUtc = null);
 }
