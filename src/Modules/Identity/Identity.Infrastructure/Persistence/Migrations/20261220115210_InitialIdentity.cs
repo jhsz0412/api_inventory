@@ -204,11 +204,24 @@ namespace Identity.Infrastructure.Persistence.Migrations
                 name: "IX_UserSessions_UserId",
                 table: "UserSessions",
                 column: "UserId");
+
+            migrationBuilder.Sql(
+                "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_Users_Employees_EmployeeId') " +
+                "ALTER TABLE [Users] ADD CONSTRAINT " +
+                "[FK_Users_Employees_EmployeeId] FOREIGN KEY ([EmployeeId]) " +
+                "REFERENCES [Employees] ([Id]) ON DELETE NO ACTION;");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(
+                "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_Users_Employees_EmployeeId') " +
+                "ALTER TABLE [Users] DROP CONSTRAINT " +
+                "[FK_Users_Employees_EmployeeId];");
+
             migrationBuilder.DropTable(
                 name: "RevokedTokens");
 

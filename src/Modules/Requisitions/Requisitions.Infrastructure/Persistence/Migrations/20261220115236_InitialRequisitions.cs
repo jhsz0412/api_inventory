@@ -406,11 +406,67 @@ namespace Requisitions.Infrastructure.Persistence.Migrations
                 table: "Requisitions",
                 column: "RequisitionNumber",
                 unique: true);
+
+            migrationBuilder.Sql(
+                "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_Requisitions_Employees_ReceivedByEmployeeId') " +
+                "ALTER TABLE [Requisitions] ADD CONSTRAINT " +
+                "[FK_Requisitions_Employees_ReceivedByEmployeeId] FOREIGN KEY " +
+                "([ReceivedByEmployeeId]) REFERENCES [Employees] ([Id]) " +
+                "ON DELETE NO ACTION;");
+
+            migrationBuilder.Sql(
+                "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuances_Employees_IssuedByEmployeeId') " +
+                "ALTER TABLE [RequisitionIssuances] ADD CONSTRAINT " +
+                "[FK_RequisitionIssuances_Employees_IssuedByEmployeeId] FOREIGN KEY " +
+                "([IssuedByEmployeeId]) REFERENCES [Employees] ([Id]) " +
+                "ON DELETE NO ACTION;");
+
+            migrationBuilder.Sql(
+                "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuanceItems_InventoryItems_InventoryItemId') " +
+                "ALTER TABLE [RequisitionIssuanceItems] ADD CONSTRAINT " +
+                "[FK_RequisitionIssuanceItems_InventoryItems_InventoryItemId] FOREIGN KEY " +
+                "([InventoryItemId]) REFERENCES [InventoryItems] ([Id]) " +
+                "ON DELETE NO ACTION;");
+
+            migrationBuilder.Sql(
+                "IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId') " +
+                "ALTER TABLE [RequisitionIssuanceItems] ADD CONSTRAINT " +
+                "[FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId] FOREIGN KEY " +
+                "([StorageLocationId]) REFERENCES [StorageLocations] ([Id]) " +
+                "ON DELETE NO ACTION;");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(
+                "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId') " +
+                "ALTER TABLE [RequisitionIssuanceItems] DROP CONSTRAINT " +
+                "[FK_RequisitionIssuanceItems_StorageLocations_StorageLocationId];");
+
+            migrationBuilder.Sql(
+                "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuanceItems_InventoryItems_InventoryItemId') " +
+                "ALTER TABLE [RequisitionIssuanceItems] DROP CONSTRAINT " +
+                "[FK_RequisitionIssuanceItems_InventoryItems_InventoryItemId];");
+
+            migrationBuilder.Sql(
+                "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_RequisitionIssuances_Employees_IssuedByEmployeeId') " +
+                "ALTER TABLE [RequisitionIssuances] DROP CONSTRAINT " +
+                "[FK_RequisitionIssuances_Employees_IssuedByEmployeeId];");
+
+            migrationBuilder.Sql(
+                "IF EXISTS (SELECT 1 FROM sys.foreign_keys " +
+                "WHERE name = N'FK_Requisitions_Employees_ReceivedByEmployeeId') " +
+                "ALTER TABLE [Requisitions] DROP CONSTRAINT " +
+                "[FK_Requisitions_Employees_ReceivedByEmployeeId];");
+
             migrationBuilder.DropTable(
                 name: "RequisitionCorrectionNumberSequences");
 
