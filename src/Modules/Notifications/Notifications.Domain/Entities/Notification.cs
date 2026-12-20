@@ -63,8 +63,7 @@ public sealed class Notification
     public DateTime? ReadAtUtc { get; private set; }
 
     /// <summary>
-    /// Audit entries are persisted in the feed but never increase the unread
-    /// badge or trigger a toast.
+    /// Audit entries are excluded from the unread badge.
     /// </summary>
     public bool CountsTowardUnreadBadge =>
         Severity != NotificationSeverity.Audit;

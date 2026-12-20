@@ -143,7 +143,7 @@ public sealed class NotificationService(
             return true;
 
         notification.MarkAsRead();
-        await repository.SaveChangesAsync(cancellationToken);
+        await SaveReadStateAsync(recipientUserId, cancellationToken);
         return true;
     }
 
@@ -168,7 +168,7 @@ public sealed class NotificationService(
         }
 
         if (updated > 0)
-            await repository.SaveChangesAsync(cancellationToken);
+            await SaveReadStateAsync(recipientUserId, cancellationToken);
 
         return updated;
     }
@@ -206,9 +206,25 @@ public sealed class NotificationService(
         }
 
         if (updated > 0)
-            await repository.SaveChangesAsync(cancellationToken);
+            await SaveReadStateAsync(recipientUserId, cancellationToken);
 
         return updated;
+    }
+
+    private async Task SaveReadStateAsync(
+        Guid recipientUserId, CancellationToken cancellationToken)
+    {
+        await repository.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await realtimePublisher.PublishReadStateChangedAsync(
+                recipientUserId, cancellationToken);
+        }
+        catch
+        {
+            // The read state is already saved and can be recovered over REST.
+        }
     }
 
     private static void EnsureRecipient(Guid recipientUserId)

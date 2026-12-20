@@ -112,6 +112,24 @@ public class NotificationServiceTests
         var stored = await app.Db.Notifications.SingleAsync();
         Assert.False(stored.IsRead);
         Assert.Null(stored.ReadAtUtc);
+        Assert.Empty(app.Publisher.ReadStateChanges);
+    }
+
+    [Fact]
+    public async Task MarkAsReadAsync_PublishesOnlyWhenReadStateChanges()
+    {
+        await using var app = await NotificationTestApp.CreateAsync();
+        var employeeId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        app.Directory.Map(employeeId, userId);
+        var created = await app.Service.CreateAsync(Message(employeeId));
+
+        Assert.True(await app.Service.MarkAsReadAsync(created!.Id, userId));
+        Assert.True(await app.Service.MarkAsReadAsync(created.Id, userId));
+
+        Assert.Equal(userId, Assert.Single(app.Publisher.ReadStateChanges));
+        app.Db.ChangeTracker.Clear();
+        Assert.True((await app.Db.Notifications.SingleAsync()).IsRead);
     }
 
     [Fact]
@@ -133,6 +151,7 @@ public class NotificationServiceTests
         Assert.Equal(1, updated);
         Assert.Equal(0, await app.Service.GetUnreadCountAsync(userA));
         Assert.Equal(1, await app.Service.GetUnreadCountAsync(userB));
+        Assert.Equal(userA, Assert.Single(app.Publisher.ReadStateChanges));
     }
 
     [Fact]
@@ -156,6 +175,7 @@ public class NotificationServiceTests
 
         Assert.Equal(1, updated);
         Assert.Equal(1, await app.Service.GetUnreadCountAsync(userId));
+        Assert.Equal(userId, Assert.Single(app.Publisher.ReadStateChanges));
     }
 
     private static NotificationMessage Message(
@@ -243,12 +263,21 @@ public class NotificationServiceTests
     internal sealed class RecordingPublisher : INotificationRealtimePublisher
     {
         public List<global::Notifications.Domain.Entities.Notification> Published { get; } = [];
+        public List<Guid> ReadStateChanges { get; } = [];
 
         public Task PublishAsync(
             global::Notifications.Domain.Entities.Notification notification,
             CancellationToken cancellationToken = default)
         {
             Published.Add(notification);
+            return Task.CompletedTask;
+        }
+
+        public Task PublishReadStateChangedAsync(
+            Guid recipientUserId,
+            CancellationToken cancellationToken = default)
+        {
+            ReadStateChanges.Add(recipientUserId);
             return Task.CompletedTask;
         }
     }

@@ -16,6 +16,7 @@ public sealed class SignalRNotificationRealtimePublisher(
     : INotificationRealtimePublisher
 {
     public const string ReceiveNotificationMethod = "ReceiveNotification";
+    public const string NotificationReadStateChangedMethod = "NotificationReadStateChanged";
 
     public async Task PublishAsync(
         Notification notification,
@@ -41,6 +42,25 @@ public sealed class SignalRNotificationRealtimePublisher(
                 "Failed to push notification {NotificationId} to user {UserId}.",
                 notification.Id,
                 notification.RecipientUserId);
+        }
+    }
+
+    public async Task PublishReadStateChangedAsync(
+        Guid recipientUserId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await hubContext.Clients
+                .User(recipientUserId.ToString())
+                .SendAsync(NotificationReadStateChangedMethod, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Failed to push a notification read-state change to user {UserId}.",
+                recipientUserId);
         }
     }
 }

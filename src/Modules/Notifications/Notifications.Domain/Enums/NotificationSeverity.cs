@@ -6,18 +6,17 @@ namespace Notifications.Domain.Enums;
 public enum NotificationSeverity
 {
     /// <summary>
-    /// Actionable notification: toast alert, unread bell badge and feed entry.
+    /// Actionable notification with optional sound.
     /// </summary>
     Critical = 1,
 
     /// <summary>
-    /// Informational notification: unread bell badge and feed entry only.
+    /// Informational notification included in the unread badge.
     /// </summary>
     Standard = 2,
 
     /// <summary>
-    /// Silent audit entry: stored in the history feed without a toast or badge
-    /// pop. Audit entries never contribute to the unread badge count.
+    /// Audit entry excluded from the unread badge.
     /// </summary>
     Audit = 3
 }

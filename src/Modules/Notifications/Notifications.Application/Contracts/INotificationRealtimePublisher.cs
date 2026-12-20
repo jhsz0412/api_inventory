@@ -11,4 +11,8 @@ public interface INotificationRealtimePublisher
     Task PublishAsync(
         Notification notification,
         CancellationToken cancellationToken = default);
+
+    Task PublishReadStateChangedAsync(
+        Guid recipientUserId,
+        CancellationToken cancellationToken = default);
 }
