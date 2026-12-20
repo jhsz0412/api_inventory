@@ -9,5 +9,6 @@ public enum RequisitionStatus
     Rejected = 4,
     Cancelled = 5,
     Fulfilled = 6,
-    FulfillmentInProgress = 7
+    FulfillmentInProgress = 7,
+    Returned = 8
 }

@@ -1,7 +1,10 @@
 using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.DTOs.Workflows;
+using Approvals.Domain.Enums;
 using Notifications.Application.Contracts;
+using Notifications.Domain.Enums;
+using Requisitions.Application.Contracts;
 using Requisitions.Application.DTOs;
 
 namespace InventoryManagement.Api.Integrations;
@@ -13,18 +16,44 @@ namespace InventoryManagement.Api.Integrations;
 public sealed class RequisitionNotificationDispatcher
 {
     private readonly ApprovalNotificationDispatcher _dispatcher;
+    private readonly IApprovalOrganizationDirectory? _organizationDirectory;
+    private readonly IProcessingDepartmentDirectory? _processingDepartments;
+    private readonly NotificationRecipientDirectory? _recipientDirectory;
 
     public RequisitionNotificationDispatcher(
         INotificationService notificationService,
         ILogger<RequisitionNotificationDispatcher>? logger = null,
         INotificationRoleRecipientDirectory? roleRecipientDirectory = null,
-        IApprovalOrganizationDirectory? organizationDirectory = null)
+        IApprovalOrganizationDirectory? organizationDirectory = null,
+        IProcessingDepartmentDirectory? processingDepartments = null,
+        NotificationRecipientDirectory? recipientDirectory = null)
     {
+        _organizationDirectory = organizationDirectory;
+        _processingDepartments = processingDepartments;
+        _recipientDirectory = recipientDirectory;
         _dispatcher = new ApprovalNotificationDispatcher(
             notificationService,
             roleRecipientDirectory,
             organizationDirectory,
             logger);
+    }
+
+    public async Task NotifyPendingApproverAsync(
+        RequisitionResponse requisition, RequisitionApprovalResponse approval,
+        Guid actorEmployeeId, CancellationToken cancellationToken)
+    {
+        var step = approval.Steps.OrderBy(step => step.SequenceOrder)
+            .FirstOrDefault(step => step.Status == ApprovalStepStatus.Pending);
+        if (!await IsValidApproverAsync(requisition, step?.ApproverEmployeeId, cancellationToken))
+        {
+            await NotifyBlockedStepAsync(requisition, approval, step?.Id, cancellationToken);
+            return;
+        }
+
+        if (approval.Steps.Any(step => step.Status == ApprovalStepStatus.Approved))
+            await NotifyStepCompletedAsync(requisition, approval, actorEmployeeId, cancellationToken);
+        else
+            await NotifySubmittedAsync(requisition, approval, Guid.Empty, cancellationToken);
     }
 
     public Task NotifySubmittedAsync(
@@ -55,17 +84,31 @@ public sealed class RequisitionNotificationDispatcher
             cancellationToken);
     }
 
-    public Task NotifyFullyApprovedAsync(
+    public async Task NotifyFullyApprovedAsync(
         RequisitionResponse requisition,
         RequisitionApprovalResponse approval,
         Guid actorEmployeeId,
         CancellationToken cancellationToken = default)
     {
-        return _dispatcher.NotifyFullyApprovedAsync(
-            CreateSubject(requisition),
-            approval.Id,
-            actorEmployeeId,
-            cancellationToken);
+        await _dispatcher.NotifyFullyApprovedAsync(
+            CreateSubject(requisition), approval.Id, actorEmployeeId, cancellationToken);
+
+        if (_processingDepartments is null || _recipientDirectory is null ||
+            await _processingDepartments.GetProcessingDepartmentIdAsync(cancellationToken) is not Guid department)
+            return;
+
+        var processors = await _recipientDirectory.GetFulfillmentAcceptorsAsync(
+            department, cancellationToken);
+        foreach (var employeeId in processors.Where(id => id != requisition.RequestedByEmployeeId))
+        {
+            await _dispatcher.NotifyCoreAsync(
+                department, employeeId, Guid.Empty, NotificationType.RequisitionReadyForProcessing,
+                NotificationSeverity.Standard, "Requisition ready for processing",
+                $"Requisition {requisition.RequisitionNumber} is ready to accept for fulfillment.",
+                $"/requisitions/{requisition.Id}/fulfillment",
+                $"requisition:{requisition.Id:N}:approval:{approval.Id:N}:ready-for-processing",
+                cancellationToken);
+        }
     }
 
     public Task NotifyRejectedAsync(
@@ -81,12 +124,64 @@ public sealed class RequisitionNotificationDispatcher
             cancellationToken);
     }
 
-    public Task<bool> HasValidApproverAsync(
-        ApprovalWorkflowResponse workflow,
-        CancellationToken cancellationToken = default)
+    public async Task<bool> IsValidApproverAsync(
+        RequisitionResponse requisition, Guid? approverId, CancellationToken cancellationToken)
     {
-        return _dispatcher.HasValidApproverAsync(workflow, cancellationToken);
+        if (approverId is not Guid employeeId || employeeId == Guid.Empty ||
+            employeeId == requisition.RequestedByEmployeeId)
+            return false;
+
+        if (_organizationDirectory is not null &&
+            await _organizationDirectory.GetEmployeeAsync(employeeId, cancellationToken) is not { IsActive: true })
+            return false;
+
+        return _recipientDirectory is null ||
+            await _recipientDirectory.CanApproveRequisitionAsync(employeeId, cancellationToken);
     }
+
+    public Task NotifyReturnedAsync(
+        RequisitionResponse requisition, RequisitionApprovalResponse approval,
+        Guid actorEmployeeId, CancellationToken cancellationToken) =>
+        _dispatcher.NotifyReturnedAsync(CreateSubject(requisition), approval.Id,
+            actorEmployeeId, cancellationToken);
+
+    public async Task NotifyCancelledAsync(
+        RequisitionResponse requisition, RequisitionApprovalResponse? approval,
+        Guid actorEmployeeId, CancellationToken cancellationToken)
+    {
+        if (requisition.RequestedByEmployeeId is Guid creator)
+        {
+            await _dispatcher.NotifyCoreAsync(
+                requisition.DepartmentId, creator, Guid.Empty, NotificationType.RequisitionCancelled,
+                NotificationSeverity.Standard, "Requisition cancelled",
+                $"Requisition {requisition.RequisitionNumber} was cancelled.",
+                $"/requisitions/{requisition.Id}", $"requisition:{requisition.Id:N}:cancelled",
+                cancellationToken);
+        }
+
+        // A returned process was already closed before the requisition was cancelled.
+        if (approval is { IsCancelled: true } &&
+            !approval.Steps.Any(step => step.Status == ApprovalStepStatus.Returned))
+        {
+            await _dispatcher.NotifyApprovalCancelledAsync(CreateSubject(requisition), approval.Id,
+                MapSteps(approval).Where(step => step.ApproverEmployeeId != requisition.RequestedByEmployeeId).ToArray(),
+                actorEmployeeId, cancellationToken);
+        }
+    }
+
+    public Task NotifyMissingWorkflowAsync(Guid departmentId, CancellationToken cancellationToken) =>
+        _dispatcher.NotifyAdministratorsAsync(departmentId, NotificationType.RequisitionApprovalWorkflowMissing,
+            "Requisition approval workflow is missing",
+            $"Department {departmentId} has no active requisition approval workflow.",
+            $"requisition:department:{departmentId:N}:workflow-missing", cancellationToken);
+
+    private Task NotifyBlockedStepAsync(
+        RequisitionResponse requisition, RequisitionApprovalResponse approval,
+        Guid? stepId, CancellationToken cancellationToken) =>
+        _dispatcher.NotifyAdministratorsAsync(requisition.DepartmentId,
+            NotificationType.ApprovalWorkflowNoValidApprover, "Requisition approval has no valid approver",
+            $"The current approval step for requisition {requisition.RequisitionNumber} has no valid assigned approver.",
+            $"requisition:{requisition.Id:N}:approval:{approval.Id:N}:blocked:{stepId:N}", cancellationToken);
 
     public Task NotifyNoValidApproverAsync(
         ApprovalWorkflowResponse workflow,

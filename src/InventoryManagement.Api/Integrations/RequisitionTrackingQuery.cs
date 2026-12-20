@@ -101,7 +101,8 @@ public sealed class RequisitionTrackingQuery(
         }).ToArrayAsync(token);
         if (seeds.Length == 0) return [];
         var ids = seeds.Select(row => row.Id).ToArray();
-        var approvalRows = await approvals.RequisitionApprovals.AsNoTracking().Where(row => ids.Contains(row.RequisitionId))
+        var approvalRows = await approvals.RequisitionApprovals.AsNoTracking()
+            .Where(row => ids.Contains(row.RequisitionId) && !row.IsCancelled)
             .Select(row => new
             {
                 row.RequisitionId, row.IsCompleted, row.IsRejected, row.StartedAtUtc, row.CompletedAtUtc,
@@ -206,7 +207,8 @@ public sealed class RequisitionTrackingQuery(
         foreach (var item in audit)
         {
             var type = item.Action switch { ApprovalAuditAction.StepApproved => "ApprovalDecisionApproved", ApprovalAuditAction.StepRejected => "ApprovalDecisionRejected",
-                ApprovalAuditAction.ApprovalCompleted => "Approved", ApprovalAuditAction.ApprovalRejected => "Rejected", _ => null };
+                ApprovalAuditAction.ApprovalCompleted => "Approved", ApprovalAuditAction.ApprovalRejected => "Rejected",
+                ApprovalAuditAction.ApprovalReturned => "Returned", ApprovalAuditAction.ApprovalCancelled => "Cancelled", _ => null };
             if (type is not null) events.Add(new($"approval:{item.Id}", type, item.OccurredAtUtc, "Approvals"));
         }
         // Persisted step timestamps cover older approvals without audit rows.
@@ -215,12 +217,25 @@ public sealed class RequisitionTrackingQuery(
             .Select(item => new { item.Id, item.SequenceOrder, item.Status, item.ActedAtUtc }).ToArrayAsync(token);
         foreach (var step in steps)
         {
-            var action = step.Status == ApprovalStepStatus.Approved ? ApprovalAuditAction.StepApproved : ApprovalAuditAction.StepRejected;
+            var action = step.Status switch
+            {
+                ApprovalStepStatus.Approved => ApprovalAuditAction.StepApproved,
+                ApprovalStepStatus.Returned => ApprovalAuditAction.ApprovalReturned,
+                _ => ApprovalAuditAction.StepRejected
+            };
             if (!audit.Any(item => item.Action == action && item.SequenceOrder == step.SequenceOrder))
-                events.Add(new($"step:{step.Id}", step.Status == ApprovalStepStatus.Approved ? "ApprovalDecisionApproved" : "ApprovalDecisionRejected", step.ActedAtUtc!.Value, "Approvals"));
+                {
+                var type = action switch
+                {
+                    ApprovalAuditAction.StepApproved => "ApprovalDecisionApproved",
+                    ApprovalAuditAction.ApprovalReturned => "Returned",
+                    _ => "ApprovalDecisionRejected"
+                };
+                events.Add(new($"step:{step.Id}", type, step.ActedAtUtc!.Value, "Approvals"));
+            }
         }
         if (row.FinalApprovedAtUtc is DateTime approved && !events.Any(item => item.EventType == "Approved")) events.Add(new($"approved:{id}", "Approved", approved, "Approvals"));
-        var approvalRecord = await approvals.RequisitionApprovals.AsNoTracking().Where(item => item.RequisitionId == id)
+        var approvalRecord = await approvals.RequisitionApprovals.AsNoTracking().Where(item => item.RequisitionId == id && !item.IsCancelled)
             .Select(item => new { item.IsRejected, item.CompletedAtUtc }).SingleOrDefaultAsync(token);
         if (approvalRecord is { IsRejected: true, CompletedAtUtc: not null } && !events.Any(item => item.EventType == "Rejected"))
             events.Add(new($"rejected:{id}", "Rejected", approvalRecord.CompletedAtUtc.Value, "Approvals"));

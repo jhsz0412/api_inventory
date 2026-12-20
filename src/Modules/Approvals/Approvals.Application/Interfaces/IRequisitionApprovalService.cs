@@ -55,6 +55,14 @@ public interface IRequisitionApprovalService
         ApprovalActionRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<RequisitionApprovalResponse> ReturnAsync(
+        Guid requisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<RequisitionApprovalResponse> CancelAsync(
+        Guid requisitionId, Guid actorEmployeeId,
+        CancellationToken cancellationToken = default);
+
     Task<RequisitionApprovalResponse> RejectAsync(
         Guid requisitionId,
         Guid actorEmployeeId,

@@ -180,7 +180,6 @@ public sealed class ApprovalNotificationDispatcher
         if (metadata.ReturnedType is not NotificationType returnedType ||
             metadata.ReturnedTitle is null)
         {
-            // Returning for revision is only supported by the PPMP workflow.
             return Task.CompletedTask;
         }
 
@@ -266,76 +265,38 @@ public sealed class ApprovalNotificationDispatcher
             employee.IsActive);
     }
 
-    public async Task NotifyNoValidApproverAsync(
+    public Task NotifyNoValidApproverAsync(
         ApprovalWorkflowResponse workflow,
         ApprovalNotificationEntityKind kind,
         string? reason = null,
         CancellationToken cancellationToken = default)
     {
-        if (_roleRecipientDirectory is null)
-        {
-            _logger?.LogWarning(
-                "Cannot notify System Administrators about approval workflow {WorkflowId}: no role recipient directory is configured.",
-                workflow.Id);
-            return;
-        }
-
-        IReadOnlyList<Guid> administratorEmployeeIds;
-
-        try
-        {
-            administratorEmployeeIds = await _roleRecipientDirectory
-                .GetActiveEmployeeIdsByRoleNameAsync(
-                    SystemAdministratorRoleName,
-                    cancellationToken);
-        }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            _logger?.LogWarning(
-                exception,
-                "Failed to resolve System Administrator recipients for approval workflow {WorkflowId}.",
-                workflow.Id);
-            return;
-        }
-
-        if (administratorEmployeeIds.Count == 0)
-        {
-            _logger?.LogWarning(
-                "No active System Administrator employee was found to notify about approval workflow {WorkflowId}.",
-                workflow.Id);
-            return;
-        }
-
-        var label = kind == ApprovalNotificationEntityKind.Ppmp
-            ? "PPMP"
-            : "Requisition";
-        var detail = string.IsNullOrWhiteSpace(reason)
-            ? string.Empty
-            : $" {reason.Trim()}";
-        var message =
+        var label = kind == ApprovalNotificationEntityKind.Ppmp ? "PPMP" : "Requisition";
+        var detail = string.IsNullOrWhiteSpace(reason) ? string.Empty : $" {reason.Trim()}";
+        return NotifyAdministratorsAsync(
+            workflow.DepartmentId,
+            NotificationType.ApprovalWorkflowNoValidApprover,
+            "Approval workflow has no valid approver",
             $"The active {label} approval workflow '{workflow.Name}' for " +
-            $"department {workflow.DepartmentId} has no valid assigned approver.{detail}";
-        var deduplicationKey =
-            $"approval-workflow:{workflow.Id:N}:no-valid-approver";
+            $"department {workflow.DepartmentId} has no valid assigned approver.{detail}",
+            $"approval-workflow:{workflow.Id:N}:no-valid-approver",
+            cancellationToken);
+    }
 
-        foreach (var administratorEmployeeId in administratorEmployeeIds)
+    public async Task NotifyAdministratorsAsync(
+        Guid departmentId, NotificationType type, string title, string message,
+        string deduplicationKey, CancellationToken cancellationToken)
+    {
+        if (_roleRecipientDirectory is null)
+            return;
+
+        var administratorEmployeeIds = await _roleRecipientDirectory
+            .GetActiveEmployeeIdsByRoleNameAsync(SystemAdministratorRoleName, cancellationToken);
+        foreach (var employeeId in administratorEmployeeIds)
         {
-            await NotifyCoreAsync(
-                workflow.DepartmentId,
-                administratorEmployeeId,
-                Guid.Empty,
-                NotificationType.ApprovalWorkflowNoValidApprover,
-                NotificationSeverity.Critical,
-                "Approval workflow has no valid approver",
-                message,
-                ApprovalWorkflowsRoute,
-                deduplicationKey,
-                cancellationToken);
+            await NotifyCoreAsync(departmentId, employeeId, Guid.Empty, type,
+                NotificationSeverity.Critical, title, message, ApprovalWorkflowsRoute,
+                deduplicationKey, cancellationToken);
         }
     }
 
@@ -400,7 +361,7 @@ public sealed class ApprovalNotificationDispatcher
             cancellationToken);
     }
 
-    private async Task NotifyCoreAsync(
+    internal async Task NotifyCoreAsync(
         Guid departmentId,
         Guid recipientEmployeeId,
         Guid actorEmployeeId,
@@ -512,14 +473,14 @@ public sealed class ApprovalNotificationDispatcher
             StepCompletedType: NotificationType.RequisitionStepCompleted,
             FullyApprovedType: NotificationType.RequisitionFullyApproved,
             RejectedType: NotificationType.RequisitionRejected,
-            ReturnedType: null,
-            CancelledType: null,
+            ReturnedType: NotificationType.RequisitionReturned,
+            CancelledType: NotificationType.RequisitionCancelled,
             SubmittedTitle: "Requisition submitted for approval",
             StepCompletedTitle: "Requisition approval step completed",
             FullyApprovedTitle: "Requisition fully approved",
             RejectedTitle: "Requisition rejected",
-            ReturnedTitle: null,
-            CancelledTitle: null),
+            ReturnedTitle: "Requisition returned for revision",
+            CancelledTitle: "Requisition approval cancelled"),
         _ => throw new ArgumentOutOfRangeException(
             nameof(kind), kind, "Unknown approval notification entity type.")
     };

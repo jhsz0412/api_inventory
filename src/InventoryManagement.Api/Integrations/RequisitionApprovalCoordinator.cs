@@ -1,4 +1,5 @@
 ﻿using Approvals.Application.DTOs.Approvals;
+using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Enums;
 using Approvals.Domain.Exceptions;
@@ -10,30 +11,40 @@ namespace InventoryManagement.Api.Integrations;
 
 /// <summary>
 /// Coordinates the Requisitions and Approvals modules. This is the single
-/// entry point for submitting, approving, and rejecting a requisition, so the
+/// entry point for requisition approval and cancellation, so the
 /// requisition lifecycle status and the approval process always move together.
 ///
-/// The two modules have separate DbContexts, so the operations cannot share one
-/// database transaction. Instead, every operation is idempotent and can be
-/// retried safely: if one side is saved and the other fails, a retry completes
-/// the missing side instead of leaving a dead end.
+/// The API shares one transaction across the two modules and publishes
+/// lifecycle notifications after the transition commits.
 /// </summary>
 public sealed class RequisitionApprovalCoordinator(
     IRequisitionService requisitionService,
     IRequisitionApprovalService approvalService,
     IApprovalWorkflowService workflowService,
     RequisitionNotificationDispatcher? notifications = null,
-    ILogger<RequisitionApprovalCoordinator>? logger = null)
+    ILogger<RequisitionApprovalCoordinator>? logger = null,
+    RequisitionApprovalUnitOfWork? unitOfWork = null)
 {
     private const string DraftStatus = "Draft";
     private const string SubmittedStatus = "Submitted";
     private const string ApprovedStatus = "Approved";
     private const string RejectedStatus = "Rejected";
+    private const string ReturnedStatus = "Returned";
+    private const string CancelledStatus = "Cancelled";
 
-    public async Task<object?> SubmitAsync(
+    public Task<object?> SubmitAsync(
         Guid requisitionId,
         Guid actorEmployeeId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(requisitionId,
+            pending => SubmitCoreAsync(requisitionId, actorEmployeeId, pending, cancellationToken),
+            cancellationToken);
+
+    private async Task<object?> SubmitCoreAsync(
+        Guid requisitionId,
+        Guid actorEmployeeId,
+        List<Func<RequisitionNotificationDispatcher, Task>> pending,
+        CancellationToken cancellationToken)
     {
         // Submission retries return requisition and approval details, so the
         // initial lookup must use the caller-facing, department-scoped read.
@@ -46,9 +57,9 @@ public sealed class RequisitionApprovalCoordinator(
         if (requisition is null)
             return null;
 
-        if (requisition.Status is not (DraftStatus or SubmittedStatus))
+        if (requisition.Status is not (DraftStatus or ReturnedStatus or SubmittedStatus))
             throw new InvalidOperationException(
-                $"Only draft or submitted requisitions can be submitted. " +
+                $"Only draft, returned or submitted requisitions can be submitted. " +
                 $"Current status: '{requisition.Status}'.");
 
         var existingApproval =
@@ -56,7 +67,7 @@ public sealed class RequisitionApprovalCoordinator(
                 requisitionId,
                 cancellationToken);
 
-        if (requisition.Status == DraftStatus)
+        if (requisition.Status is DraftStatus or ReturnedStatus)
         {
             // Submitting is a department-scoped authoring write. Read
             // visibility from data.global.read or an approval assignment
@@ -71,8 +82,7 @@ public sealed class RequisitionApprovalCoordinator(
             // Verify the workflow before changing any state, so a missing
             // workflow does not leave the requisition stuck in Submitted.
             await EnsureActiveWorkflowAsync(
-                requisition.DepartmentId,
-                cancellationToken);
+                requisition, cancellationToken);
 
             var submitted = await requisitionService.SubmitAsync(
                 requisitionId,
@@ -83,7 +93,7 @@ public sealed class RequisitionApprovalCoordinator(
 
             requisition = submitted;
         }
-        else if (existingApproval is null)
+        else if (existingApproval is null or { IsCancelled: true })
         {
             // A previous submit saved the requisition but failed to start the
             // approval. Retrying initializes the approval instead of failing
@@ -98,33 +108,41 @@ public sealed class RequisitionApprovalCoordinator(
             }
 
             await EnsureActiveWorkflowAsync(
-                requisition.DepartmentId,
-                cancellationToken);
+                requisition, cancellationToken);
         }
 
-        var approval = existingApproval
-            ?? await approvalService.StartAsync(
+        var approval = existingApproval is { IsCancelled: false }
+            ? existingApproval
+            : await approvalService.StartAsync(
                 requisition.Id,
                 requisition.DepartmentId,
                 actorEmployeeId,
                 cancellationToken);
 
-        if (!approval.IsCompleted && !approval.IsRejected)
+        if (!approval.IsCompleted && !approval.IsRejected && !approval.IsCancelled)
         {
-            await NotifySafelyAsync(
-                dispatcher => dispatcher.NotifySubmittedAsync(
-                    requisition, approval, actorEmployeeId, cancellationToken),
-                cancellationToken);
+            pending.Add(dispatcher => dispatcher.NotifyPendingApproverAsync(
+                requisition, approval, actorEmployeeId, cancellationToken));
         }
 
         return new { requisition, approval };
     }
 
-    public async Task<object?> ApproveAsync(
+    public Task<object?> ApproveAsync(
         Guid requisitionId,
         Guid actorEmployeeId,
         ApprovalActionRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(requisitionId,
+            pending => ApproveCoreAsync(requisitionId, actorEmployeeId, request, pending, cancellationToken),
+            cancellationToken);
+
+    private async Task<object?> ApproveCoreAsync(
+        Guid requisitionId,
+        Guid actorEmployeeId,
+        ApprovalActionRequest request,
+        List<Func<RequisitionNotificationDispatcher, Task>> pending,
+        CancellationToken cancellationToken)
     {
         var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
@@ -138,6 +156,10 @@ public sealed class RequisitionApprovalCoordinator(
         var approval = await GetRequiredApprovalAsync(
             requisitionId,
             cancellationToken);
+        EnsureApprovalRound(approval, request);
+
+        if (approval.IsCancelled)
+            throw new InvalidOperationException("This approval process is closed.");
 
         if (approval.IsRejected)
             throw new InvalidOperationException(
@@ -155,10 +177,9 @@ public sealed class RequisitionApprovalCoordinator(
                 requisition,
                 cancellationToken);
 
-            await NotifySafelyAsync(
+            pending.Add(
                 dispatcher => dispatcher.NotifyFullyApprovedAsync(
-                    reconciled, approval, actorEmployeeId, cancellationToken),
-                cancellationToken);
+                    reconciled, approval, actorEmployeeId, cancellationToken));
 
             return new { approval, requisition = reconciled };
         }
@@ -168,20 +189,20 @@ public sealed class RequisitionApprovalCoordinator(
                 $"Only submitted requisitions can be approved. " +
                 $"Current status: '{requisition.Status}'.");
 
-        approval = await approvalService.ApproveAsync(
-            requisitionId,
-            actorEmployeeId,
-            request,
-            cancellationToken);
+        var lastApproved = approval.Steps.Where(step => step.Status == ApprovalStepStatus.Approved)
+            .MaxBy(step => step.SequenceOrder);
+        if (lastApproved?.ApproverEmployeeId != actorEmployeeId)
+        {
+            approval = await approvalService.ApproveAsync(
+                requisitionId, actorEmployeeId, request, cancellationToken);
+        }
 
         // Intermediate steps must never approve the whole requisition. Only
         // the next assigned approver is notified that the step is now theirs.
         if (!approval.IsCompleted)
         {
-            await NotifySafelyAsync(
-                dispatcher => dispatcher.NotifyStepCompletedAsync(
-                    requisition, approval, actorEmployeeId, cancellationToken),
-                cancellationToken);
+            pending.Add(dispatcher => dispatcher.NotifyPendingApproverAsync(
+                requisition, approval, actorEmployeeId, cancellationToken));
 
             return new { approval };
         }
@@ -190,10 +211,9 @@ public sealed class RequisitionApprovalCoordinator(
             requisition,
             cancellationToken);
 
-        await NotifySafelyAsync(
+        pending.Add(
             dispatcher => dispatcher.NotifyFullyApprovedAsync(
-                updatedRequisition, approval, actorEmployeeId, cancellationToken),
-            cancellationToken);
+                updatedRequisition, approval, actorEmployeeId, cancellationToken));
 
         return new
         {
@@ -202,11 +222,21 @@ public sealed class RequisitionApprovalCoordinator(
         };
     }
 
-    public async Task<object?> RejectAsync(
+    public Task<object?> RejectAsync(
         Guid requisitionId,
         Guid actorEmployeeId,
         ApprovalActionRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync(requisitionId,
+            pending => RejectCoreAsync(requisitionId, actorEmployeeId, request, pending, cancellationToken),
+            cancellationToken);
+
+    private async Task<object?> RejectCoreAsync(
+        Guid requisitionId,
+        Guid actorEmployeeId,
+        ApprovalActionRequest request,
+        List<Func<RequisitionNotificationDispatcher, Task>> pending,
+        CancellationToken cancellationToken)
     {
         var requisition = await requisitionService.GetByIdForIntegrationAsync(
             requisitionId,
@@ -220,6 +250,10 @@ public sealed class RequisitionApprovalCoordinator(
         var approval = await GetRequiredApprovalAsync(
             requisitionId,
             cancellationToken);
+        EnsureApprovalRound(approval, request);
+
+        if (approval.IsCancelled)
+            throw new InvalidOperationException("This approval process is closed.");
 
         if (approval.IsCompleted)
             throw new InvalidOperationException(
@@ -236,10 +270,9 @@ public sealed class RequisitionApprovalCoordinator(
                 requisition,
                 cancellationToken);
 
-            await NotifySafelyAsync(
+            pending.Add(
                 dispatcher => dispatcher.NotifyRejectedAsync(
-                    reconciled, approval, actorEmployeeId, cancellationToken),
-                cancellationToken);
+                    reconciled, approval, actorEmployeeId, cancellationToken));
 
             return new { approval, requisition = reconciled };
         }
@@ -259,10 +292,9 @@ public sealed class RequisitionApprovalCoordinator(
             requisition,
             cancellationToken);
 
-        await NotifySafelyAsync(
+        pending.Add(
             dispatcher => dispatcher.NotifyRejectedAsync(
-                updatedRequisition, approval, actorEmployeeId, cancellationToken),
-            cancellationToken);
+                updatedRequisition, approval, actorEmployeeId, cancellationToken));
 
         return new
         {
@@ -281,7 +313,7 @@ public sealed class RequisitionApprovalCoordinator(
     {
         if (requisition.RequestedByEmployeeId == actorEmployeeId)
             throw new ApprovalAuthorizationException(
-                "An employee cannot approve or reject their own requisition.");
+                "An employee cannot decide the approval of their own requisition.");
     }
 
     /// <summary>
@@ -311,54 +343,127 @@ public sealed class RequisitionApprovalCoordinator(
     }
 
     private async Task EnsureActiveWorkflowAsync(
-        Guid departmentId,
+        RequisitionResponse requisition,
         CancellationToken cancellationToken)
     {
         var workflows = await workflowService.GetByDepartmentForIntegrationAsync(
-            departmentId,
-            ApprovalType.Requisition,
-            cancellationToken);
-
-        var activeWorkflow = workflows
-            .Where(workflow => workflow.IsActive)
-            .OrderBy(workflow => workflow.CreatedAtUtc)
-            .ThenBy(workflow => workflow.Id)
+            requisition.DepartmentId, ApprovalType.Requisition, cancellationToken);
+        var workflow = workflows.Where(candidate => candidate.IsActive)
+            .OrderBy(candidate => candidate.CreatedAtUtc)
+            .ThenBy(candidate => candidate.Id)
             .FirstOrDefault();
 
-        if (activeWorkflow is null)
+        if (workflow is null)
+        {
+            await NotifySafelyAsync(dispatcher => dispatcher.NotifyMissingWorkflowAsync(
+                requisition.DepartmentId, cancellationToken), cancellationToken);
             throw new InvalidOperationException(
                 "No active approval workflow is configured for this department.");
+        }
 
-        if (notifications is null)
+        var first = workflow.Steps.OrderBy(step => step.SequenceOrder).FirstOrDefault();
+        if (notifications is null || await notifications.IsValidApproverAsync(
+                requisition, first?.ApproverEmployeeId, cancellationToken))
             return;
 
-        var hasValidApprover = true;
+        await NotifySafelyAsync(dispatcher => dispatcher.NotifyNoValidApproverAsync(
+            workflow, cancellationToken), cancellationToken);
+        throw new InvalidOperationException(
+            "The current workflow step has no valid approver.");
+    }
 
-        try
-        {
-            hasValidApprover = await notifications.HasValidApproverAsync(
-                activeWorkflow, cancellationToken);
-        }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            logger?.LogWarning(
-                exception,
-                "Failed to validate requisition approval workflow {WorkflowId}.",
-                activeWorkflow.Id);
-        }
+    private static void EnsureApprovalRound(
+        RequisitionApprovalResponse approval, ApprovalActionRequest request)
+    {
+        if (request.ApprovalId is Guid expectedId && approval.Id != expectedId)
+            throw new ApprovalConflictException("The approval changed. Reload the requisition and try again.");
+    }
 
-        if (!hasValidApprover)
+    public Task<object?> ReturnAsync(
+        Guid requisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+        CancellationToken cancellationToken = default) =>
+        ExecuteAsync<object?>(requisitionId, async pending =>
         {
-            await NotifySafelyAsync(
-                dispatcher => dispatcher.NotifyNoValidApproverAsync(
-                    activeWorkflow, cancellationToken),
-                cancellationToken);
-        }
+            var requisition = await requisitionService.GetByIdForIntegrationAsync(
+                requisitionId, cancellationToken);
+            if (requisition is null)
+                return null;
+
+            EnsureNotRequester(requisition, actorEmployeeId);
+            var approval = await GetRequiredApprovalAsync(requisitionId, cancellationToken);
+            EnsureApprovalRound(approval, request);
+
+            if (requisition.Status == ReturnedStatus)
+            {
+                if (!approval.Steps.Any(step => step.Status == ApprovalStepStatus.Returned &&
+                        step.ApproverEmployeeId == actorEmployeeId))
+                    throw new ApprovalAuthorizationException("Only the approver who returned this requisition can retry the decision.");
+            }
+            else
+            {
+                if (requisition.Status != SubmittedStatus)
+                    throw new InvalidOperationException("Only submitted requisitions can be returned.");
+
+                approval = await approvalService.ReturnAsync(
+                    requisitionId, actorEmployeeId, request, cancellationToken);
+                requisition = await requisitionService.ReturnForRevisionAsync(requisitionId, cancellationToken)
+                    ?? throw new KeyNotFoundException("Requisition was not found.");
+            }
+
+            pending.Add(dispatcher => dispatcher.NotifyReturnedAsync(
+                requisition, approval, actorEmployeeId, cancellationToken));
+            return (object)new { requisition, approval };
+        }, cancellationToken);
+
+    public Task<RequisitionResponse?> CancelAsync(
+        Guid requisitionId, Guid actorEmployeeId, CancellationToken cancellationToken = default) =>
+        ExecuteAsync<RequisitionResponse?>(requisitionId, async pending =>
+        {
+            if (!await requisitionService.IsWritableByCurrentUserAsync(requisitionId, cancellationToken))
+                return null;
+
+            var requisition = await requisitionService.GetByIdForIntegrationAsync(
+                requisitionId, cancellationToken);
+            if (requisition is null)
+                return null;
+
+            var approval = await approvalService.GetByRequisitionIdForIntegrationAsync(
+                requisitionId, cancellationToken);
+
+            if ((requisition.Status is SubmittedStatus or CancelledStatus) &&
+                approval is { IsCancelled: false, IsCompleted: false, IsRejected: false })
+            {
+                approval = await approvalService.CancelAsync(
+                    requisitionId, actorEmployeeId, cancellationToken);
+            }
+
+            if (requisition.Status == SubmittedStatus &&
+                approval is ({ IsCompleted: true } or { IsRejected: true }))
+                throw new InvalidOperationException("A recorded approval decision must be completed before cancellation.");
+
+            var cancelled = await requisitionService.CancelAsync(requisitionId, cancellationToken);
+            if (cancelled is null)
+                throw new KeyNotFoundException("Requisition was not found.");
+
+            pending.Add(dispatcher => dispatcher.NotifyCancelledAsync(
+                cancelled, approval, actorEmployeeId, cancellationToken));
+            return cancelled;
+        }, cancellationToken);
+
+    private async Task<T> ExecuteAsync<T>(
+        Guid requisitionId,
+        Func<List<Func<RequisitionNotificationDispatcher, Task>>, Task<T>> operation,
+        CancellationToken cancellationToken)
+    {
+        var pending = new List<Func<RequisitionNotificationDispatcher, Task>>();
+        var result = unitOfWork is null
+            ? await operation(pending)
+            : await unitOfWork.ExecuteAsync(requisitionId, () => operation(pending), cancellationToken);
+
+        foreach (var notify in pending)
+            await NotifySafelyAsync(notify, cancellationToken);
+
+        return result;
     }
 
     private async Task<RequisitionApprovalResponse> GetRequiredApprovalAsync(

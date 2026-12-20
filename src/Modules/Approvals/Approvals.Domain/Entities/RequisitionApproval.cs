@@ -10,13 +10,14 @@ public sealed class RequisitionApproval
     public Guid DepartmentId { get; private set; }
     public bool IsCompleted { get; private set; }
     public bool IsRejected { get; private set; }
+    public bool IsCancelled { get; private set; }
     public DateTime StartedAtUtc { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
 
     /// <summary>
     /// True while the approval still has a pending step that can be decided.
     /// </summary>
-    public bool IsActive => !IsCompleted && !IsRejected;
+    public bool IsActive => !IsCompleted && !IsRejected && !IsCancelled;
 
     private readonly List<RequisitionApprovalStep> _steps = [];
 
@@ -89,7 +90,7 @@ public sealed class RequisitionApproval
 
     public RequisitionApprovalStep GetCurrentStep()
     {
-        if (IsCompleted || IsRejected)
+        if (!IsActive)
             throw new InvalidOperationException(
                 "This approval process is no longer active.");
 
@@ -115,6 +116,29 @@ public sealed class RequisitionApproval
             IsCompleted = true;
             CompletedAtUtc = DateTime.UtcNow;
         }
+    }
+
+    public void ReturnCurrentStep(Guid employeeId, string comments)
+    {
+        var step = GetCurrentStep();
+        if (step.ApproverEmployeeId != employeeId)
+            throw new ApprovalAuthorizationException(
+                "Only the currently assigned approver can return this requisition.");
+
+        if (string.IsNullOrWhiteSpace(comments))
+            throw new InvalidOperationException("A return reason is required.");
+
+        step.Return(comments);
+        Cancel();
+    }
+
+    public void Cancel()
+    {
+        if (!IsActive)
+            throw new InvalidOperationException("This approval process is no longer active.");
+
+        IsCancelled = true;
+        CompletedAtUtc = DateTime.UtcNow;
     }
 
     public void RejectCurrentStep(

@@ -83,6 +83,10 @@ public interface IRequisitionService
         Guid requisitionId,
         CancellationToken cancellationToken = default);
 
+    Task<RequisitionResponse?> ReturnForRevisionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default);
+
     Task<RequisitionResponse?> CancelAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default);

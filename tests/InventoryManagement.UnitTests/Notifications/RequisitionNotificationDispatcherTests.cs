@@ -3,6 +3,11 @@ using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.DTOs.Workflows;
 using Approvals.Domain.Enums;
 using InventoryManagement.Api.Integrations;
+using Identity.Domain.Entities;
+using Identity.Infrastructure.Persistence;
+using Organization.Domain.Entities;
+using Organization.Infrastructure.Persistence;
+using Requisitions.Application.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Notifications.Application.Contracts;
@@ -172,7 +177,8 @@ public class RequisitionNotificationDispatcherTests
         await using var app = await RequisitionNotificationTestApp.CreateAsync();
         var workflow = app.Workflow(activeApprover: false);
 
-        Assert.False(await app.Dispatcher.HasValidApproverAsync(workflow));
+        Assert.False(await app.Dispatcher.IsValidApproverAsync(
+            app.Requisition, app.FirstApproverEmployeeId, default));
 
         await app.Dispatcher.NotifyNoValidApproverAsync(workflow);
         await app.Dispatcher.NotifyNoValidApproverAsync(workflow);
@@ -205,8 +211,80 @@ public class RequisitionNotificationDispatcherTests
         await using var app = await RequisitionNotificationTestApp.CreateAsync();
 
         Assert.True(
-            await app.Dispatcher.HasValidApproverAsync(
-                app.Workflow(activeApprover: true)));
+            await app.Dispatcher.IsValidApproverAsync(
+                app.Requisition, app.FirstApproverEmployeeId, default));
+    }
+
+    [Fact]
+    public async Task FullyApproved_NotifiesCreatorAndOnlyEligibleProcessingEmployees()
+    {
+        await using var app = await RequisitionNotificationTestApp.CreateAsync();
+        await using var identity = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await using var organization = new OrganizationDbContext(new DbContextOptionsBuilder<OrganizationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+
+        var processingDepartment = Guid.NewGuid();
+        var reader = new Permission { Code = "fulfillment.read" };
+        var acceptor = new Permission { Code = "fulfillment.accept" };
+        var fullRole = new Role { Name = "Processor" };
+        var readRole = new Role { Name = "Viewer" };
+        var acceptOnlyRole = new Role { Name = "Accept only" };
+        identity.Permissions.AddRange(reader, acceptor);
+        identity.Roles.AddRange(fullRole, readRole, acceptOnlyRole);
+        identity.RolePermissions.AddRange(
+            new RolePermission { RoleId = fullRole.Id, PermissionId = reader.Id },
+            new RolePermission { RoleId = fullRole.Id, PermissionId = acceptor.Id },
+            new RolePermission { RoleId = readRole.Id, PermissionId = reader.Id },
+            new RolePermission { RoleId = acceptOnlyRole.Id, PermissionId = acceptor.Id });
+
+        var processor = AddEmployee(processingDepartment, fullRole);
+        AddEmployee(app.OtherDepartmentId, fullRole);
+        AddEmployee(processingDepartment, readRole);
+        AddEmployee(processingDepartment, acceptOnlyRole);
+        AddEmployee(processingDepartment, fullRole, activeEmployee: false);
+        AddEmployee(processingDepartment, fullRole, activeUser: false);
+        var creator = AddEmployee(processingDepartment, fullRole);
+        await identity.SaveChangesAsync();
+        await organization.SaveChangesAsync();
+
+        var dispatcher = new RequisitionNotificationDispatcher(app.Service,
+            processingDepartments: new FixedProcessingDepartment(processingDepartment),
+            recipientDirectory: new NotificationRecipientDirectory(identity, organization));
+        var requisition = app.Requisition with { RequestedByEmployeeId = creator.EmployeeId };
+        var approval = app.Approval(ApprovalStepStatus.Approved, ApprovalStepStatus.Approved, isCompleted: true);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            await dispatcher.NotifyFullyApprovedAsync(requisition, approval, app.SecondApproverEmployeeId);
+
+        var sent = app.Publisher.Published;
+        Assert.Equal(2, sent.Count);
+        Assert.Equal(creator.Id, Assert.Single(sent, item => item.Type == NotificationType.RequisitionFullyApproved).RecipientUserId);
+        var processing = Assert.Single(sent, item => item.Type == NotificationType.RequisitionReadyForProcessing);
+        Assert.Equal(processor.Id, processing.RecipientUserId);
+        Assert.Equal(processingDepartment, processing.DepartmentId);
+        Assert.Equal($"/requisitions/{requisition.Id}/fulfillment", processing.Route);
+
+        User AddEmployee(Guid department, Role role, bool activeEmployee = true, bool activeUser = true)
+        {
+            var number = Guid.NewGuid().ToString("N")[..12];
+            var employee = new Employee(number, "Test", "Employee", department);
+            if (!activeEmployee)
+                employee.Deactivate();
+            organization.Employees.Add(employee);
+
+            var user = new User { EmployeeId = employee.Id, UserName = number, IsActive = activeUser };
+            identity.Users.Add(user);
+            identity.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = role.Id });
+            app.MapRecipient(employee.Id, user.Id);
+            return user;
+        }
+    }
+
+    private sealed class FixedProcessingDepartment(Guid departmentId) : IProcessingDepartmentDirectory
+    {
+        public Task<Guid?> GetProcessingDepartmentIdAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<Guid?>(departmentId);
     }
 
     private sealed class RequisitionNotificationTestApp : IAsyncDisposable
@@ -233,6 +311,8 @@ public class RequisitionNotificationDispatcherTests
         public NotificationServiceTests.RecordingPublisher Publisher { get; }
 
         public NotificationService Service { get; }
+
+        public void MapRecipient(Guid employeeId, Guid userId) => Directory.Map(employeeId, userId);
 
         public RequisitionNotificationDispatcher Dispatcher { get; }
 

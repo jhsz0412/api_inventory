@@ -23,7 +23,7 @@ public sealed class RequisitionSlipQuery(IRequisitionService requisitions, Appro
         if (request is null) return null;
 
         var steps = await approvals.RequisitionApprovals.AsNoTracking()
-            .Where(a => a.RequisitionId == requisitionId)
+            .Where(a => a.RequisitionId == requisitionId && !a.IsCancelled)
             .SelectMany(a => a.Steps).Where(s => s.Status == ApprovalStepStatus.Approved)
             .OrderBy(s => s.SequenceOrder).Take(2)
             .Select(s => new { s.ApproverEmployeeId, s.ActedAtUtc }).ToListAsync(cancellationToken);

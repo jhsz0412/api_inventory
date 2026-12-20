@@ -1,6 +1,7 @@
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Notifications.Application.Contracts;
+using Organization.Infrastructure.Persistence;
 
 namespace InventoryManagement.Api.Integrations;
 
@@ -11,7 +12,8 @@ namespace InventoryManagement.Api.Integrations;
 /// two.
 /// </summary>
 public sealed class NotificationRecipientDirectory(
-    IdentityDbContext identityDbContext)
+    IdentityDbContext identityDbContext,
+    OrganizationDbContext organizationDbContext)
     : INotificationRecipientDirectory, INotificationRoleRecipientDirectory
 {
     public async Task<Guid?> GetActiveUserIdByEmployeeIdAsync(
@@ -52,4 +54,33 @@ public sealed class NotificationRecipientDirectory(
             .Distinct()
             .ToListAsync(cancellationToken);
     }
+    public Task<bool> CanApproveRequisitionAsync(Guid employeeId, CancellationToken cancellationToken) =>
+        identityDbContext.Users.AsNoTracking().AnyAsync(user =>
+            user.EmployeeId == employeeId && user.IsActive &&
+            UsersWithPermission("requisitions.approve").Contains(user.Id), cancellationToken);
+
+    public async Task<IReadOnlyList<Guid>> GetFulfillmentAcceptorsAsync(
+        Guid departmentId, CancellationToken cancellationToken)
+    {
+        var employees = await organizationDbContext.Employees.AsNoTracking()
+            .Where(employee => employee.DepartmentId == departmentId && employee.IsActive)
+            .Select(employee => employee.Id)
+            .ToArrayAsync(cancellationToken);
+
+        var readers = UsersWithPermission("fulfillment.read");
+        var acceptors = UsersWithPermission("fulfillment.accept");
+        return await identityDbContext.Users.AsNoTracking()
+            .Where(user => user.IsActive && employees.Contains(user.EmployeeId) &&
+                readers.Contains(user.Id) && acceptors.Contains(user.Id))
+            .Select(user => user.EmployeeId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
+
+    private IQueryable<Guid> UsersWithPermission(string code) =>
+        from assignment in identityDbContext.UserRoles
+        join grant in identityDbContext.RolePermissions on assignment.RoleId equals grant.RoleId
+        join permission in identityDbContext.Permissions on grant.PermissionId equals permission.Id
+        where permission.Code == code
+        select assignment.UserId;
 }

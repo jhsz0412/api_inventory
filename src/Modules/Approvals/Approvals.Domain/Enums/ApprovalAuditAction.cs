@@ -11,5 +11,6 @@ public enum ApprovalAuditAction
     ApprovalCancelled = 7,
     WorkflowActivated = 8,
     WorkflowDeactivated = 9,
-    ApprovalRejected = 10
+    ApprovalRejected = 10,
+    ApprovalReturned = 11
 }

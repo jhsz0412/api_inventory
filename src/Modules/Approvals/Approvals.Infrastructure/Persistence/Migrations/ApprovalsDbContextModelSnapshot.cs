@@ -241,6 +241,9 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("DepartmentId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("IsCancelled")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("IsCompleted")
                         .HasColumnType("bit");
 
@@ -256,7 +259,10 @@ namespace Approvals.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("RequisitionId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[IsCancelled] = 0");
+
+                    b.HasIndex("RequisitionId", "StartedAtUtc");
 
                     b.ToTable("RequisitionApprovals", (string)null);
                 });

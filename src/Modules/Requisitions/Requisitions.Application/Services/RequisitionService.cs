@@ -270,7 +270,7 @@ public sealed class RequisitionService : IRequisitionService
                 if (requisition is null)
                     return null;
 
-                if (requisition.Status != RequisitionStatus.Draft)
+                if (requisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
                     throw new InvalidOperationException(
                         "Items can only be added to draft requisitions.");
 
@@ -354,7 +354,7 @@ public sealed class RequisitionService : IRequisitionService
                 if (requisition is null)
                     return null;
 
-                if (requisition.Status != RequisitionStatus.Draft)
+                if (requisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
                     throw new InvalidOperationException(
                         "Items can only be added to draft requisitions.");
 
@@ -408,7 +408,7 @@ public sealed class RequisitionService : IRequisitionService
         if (requisition is null)
             return null;
 
-        if (requisition.Status != RequisitionStatus.Draft)
+        if (requisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
             throw new InvalidOperationException(
                 "Items can only be updated in draft requisitions.");
 
@@ -430,7 +430,7 @@ public sealed class RequisitionService : IRequisitionService
                 if (trackedRequisition is null)
                     return null;
 
-                if (trackedRequisition.Status != RequisitionStatus.Draft)
+                if (trackedRequisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
                     throw new InvalidOperationException(
                         "Items can only be updated in draft requisitions.");
 
@@ -478,7 +478,7 @@ public sealed class RequisitionService : IRequisitionService
         if (requisition is null)
             return null;
 
-        if (requisition.Status != RequisitionStatus.Draft)
+        if (requisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
             throw new InvalidOperationException(
                 "Items can only be removed from draft requisitions.");
 
@@ -500,9 +500,9 @@ public sealed class RequisitionService : IRequisitionService
         if (requisition is null)
             return null;
 
-        if (requisition.Status != RequisitionStatus.Draft)
+        if (requisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
             throw new InvalidOperationException(
-                "Only draft requisitions can be submitted.");
+                "Only draft or returned requisitions can be submitted.");
 
         var ppmpItemIds = requisition.Items
             .Select(item => item.PPMPItemId)
@@ -521,9 +521,9 @@ public sealed class RequisitionService : IRequisitionService
                 if (trackedRequisition is null)
                     return null;
 
-                if (trackedRequisition.Status != RequisitionStatus.Draft)
+                if (trackedRequisition.Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
                     throw new InvalidOperationException(
-                        "Only draft requisitions can be submitted.");
+                        "Only draft or returned requisitions can be submitted.");
 
                 foreach (var item in trackedRequisition.Items)
                 {
@@ -593,6 +593,19 @@ public sealed class RequisitionService : IRequisitionService
         return await MapToResponseAsync(requisition, cancellationToken);
     }
 
+    public async Task<RequisitionResponse?> ReturnForRevisionAsync(
+        Guid requisitionId,
+        CancellationToken cancellationToken = default)
+    {
+        var requisition = await _repository.GetByIdAsync(requisitionId, cancellationToken);
+        if (requisition is null)
+            return null;
+
+        requisition.ReturnForRevision();
+        await _repository.SaveChangesAsync(cancellationToken);
+        return await MapToResponseAsync(requisition, cancellationToken);
+    }
+
     public async Task<RequisitionResponse?> CancelAsync(
         Guid requisitionId,
         CancellationToken cancellationToken = default)
@@ -604,7 +617,8 @@ public sealed class RequisitionService : IRequisitionService
         if (requisition is null)
             return null;
 
-        requisition.Cancel();
+        if (requisition.Status != RequisitionStatus.Cancelled)
+            requisition.Cancel();
 
         await _repository.SaveChangesAsync(cancellationToken);
 

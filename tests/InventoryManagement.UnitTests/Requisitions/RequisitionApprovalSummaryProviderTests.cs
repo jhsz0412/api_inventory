@@ -132,6 +132,14 @@ public class RequisitionApprovalSummaryProviderTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionApprovalResponse> ReturnAsync(
+            Guid requisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<RequisitionApprovalResponse> CancelAsync(
+            Guid requisitionId, Guid actorEmployeeId,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
         public Task<RequisitionApprovalResponse> RejectAsync(
             Guid requisitionId,
             Guid actorEmployeeId,

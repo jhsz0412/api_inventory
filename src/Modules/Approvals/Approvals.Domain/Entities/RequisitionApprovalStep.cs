@@ -62,6 +62,14 @@ public sealed class RequisitionApprovalStep
         Comments = NormalizeComments(comments);
     }
 
+    internal void Return(string comments)
+    {
+        EnsurePending();
+        Comments = NormalizeComments(comments);
+        Status = ApprovalStepStatus.Returned;
+        ActedAtUtc = DateTime.UtcNow;
+    }
+
     private void EnsurePending()
     {
         if (Status != ApprovalStepStatus.Pending)

@@ -39,7 +39,7 @@ public sealed class RequisitionApprovalService
         // Starting is idempotent: a retry after a partial failure (for example,
         // the requisition was saved as Submitted but the approval insert failed)
         // must return the existing process instead of creating a second one.
-        if (existing is not null)
+        if (existing is { IsCancelled: false })
             return await MapAsync(existing, cancellationToken);
 
         var workflow = await _repository.GetActiveWorkflowByDepartmentAsync(
@@ -263,6 +263,42 @@ public sealed class RequisitionApprovalService
         return await MapAsync(approval, cancellationToken);
     }
 
+    public async Task<RequisitionApprovalResponse> ReturnAsync(
+        Guid requisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var approval = await GetRequiredApprovalAsync(requisitionId, cancellationToken);
+        var sequenceOrder = approval.GetCurrentStep().SequenceOrder;
+        approval.ReturnCurrentStep(actorEmployeeId, request.Comments ?? string.Empty);
+
+        _repository.AddAuditLog(new ApprovalAuditLog(
+            actorEmployeeId, ApprovalAuditAction.ApprovalReturned,
+            requisitionApprovalId: approval.Id, requisitionId: requisitionId,
+            departmentId: approval.DepartmentId, sequenceOrder: sequenceOrder,
+            previousStatus: "PendingApproval", newStatus: "Returned",
+            comments: request.Comments));
+
+        await _repository.SaveChangesAsync(cancellationToken);
+        return await MapAsync(approval, cancellationToken);
+    }
+
+    public async Task<RequisitionApprovalResponse> CancelAsync(
+        Guid requisitionId, Guid actorEmployeeId,
+        CancellationToken cancellationToken = default)
+    {
+        var approval = await GetRequiredApprovalAsync(requisitionId, cancellationToken);
+        approval.Cancel();
+
+        _repository.AddAuditLog(new ApprovalAuditLog(
+            actorEmployeeId, ApprovalAuditAction.ApprovalCancelled,
+            requisitionApprovalId: approval.Id, requisitionId: requisitionId,
+            departmentId: approval.DepartmentId,
+            previousStatus: "PendingApproval", newStatus: "Cancelled"));
+
+        await _repository.SaveChangesAsync(cancellationToken);
+        return await MapAsync(approval, cancellationToken);
+    }
+
     private async Task<RequisitionApproval> GetRequiredApprovalAsync(
         Guid requisitionId,
         CancellationToken cancellationToken)
@@ -308,7 +344,7 @@ public sealed class RequisitionApprovalService
         RequisitionApproval approval,
         IReadOnlyDictionary<Guid, string> approverNames)
     {
-        var currentApprover = !approval.IsCompleted && !approval.IsRejected
+        var currentApprover = approval.IsActive
             ? approval.Steps
                 .Where(x => x.Status == ApprovalStepStatus.Pending)
                 .OrderBy(x => x.SequenceOrder)
@@ -323,6 +359,7 @@ public sealed class RequisitionApprovalService
             DepartmentId = approval.DepartmentId,
             IsCompleted = approval.IsCompleted,
             IsRejected = approval.IsRejected,
+            IsCancelled = approval.IsCancelled,
             StartedAtUtc = approval.StartedAtUtc,
             CompletedAtUtc = approval.CompletedAtUtc,
             CurrentApproverEmployeeId = currentApprover,

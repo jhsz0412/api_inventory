@@ -783,6 +783,10 @@ public class ApprovalDepartmentVisibilityTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionResponse?> ReturnForRevisionAsync(
+            Guid requisitionId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<RequisitionResponse?> CancelAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default) =>

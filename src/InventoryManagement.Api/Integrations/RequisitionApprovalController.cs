@@ -127,6 +127,87 @@ public sealed class RequisitionApprovalController(
         }
     }
 
+    [HttpPost("{id:guid}/return")]
+    [Authorize(Policy = "permission:requisitions.reject")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReturnForRevision(
+        Guid id,
+        [FromBody] ApprovalActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetEmployeeId();
+
+        if (actorId is null)
+            return Unauthorized();
+
+        try
+        {
+            var result = await coordinator.ReturnAsync(
+                id, actorId.Value, request, cancellationToken);
+
+            return result is null ? NotFound() : Ok(result);
+        }
+        catch (ApprovalAuthorizationException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Policy = "permission:requisitions.cancel")]
+    [ProducesResponseType(typeof(Requisitions.Application.DTOs.RequisitionResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
+    {
+        var actorId = GetEmployeeId();
+        if (actorId is null)
+            return Unauthorized();
+
+        try
+        {
+            var result = await coordinator.CancelAsync(id, actorId.Value, cancellationToken);
+            return result is null ? NotFound(new { message = "Requisition was not found." }) : Ok(result);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ApprovalConflictException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
     private Guid? GetEmployeeId()
     {
         var value = User.FindFirst("employeeId")?.Value;

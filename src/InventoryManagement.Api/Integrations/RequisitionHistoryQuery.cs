@@ -138,7 +138,12 @@ public sealed class RequisitionHistoryQuery(
         }
         foreach (var step in steps.Where(row => row.ActedAtUtc.HasValue))
         {
-            var action = step.Status == ApprovalStepStatus.Approved ? ApprovalAuditAction.StepApproved : ApprovalAuditAction.StepRejected;
+            var action = step.Status switch
+            {
+                ApprovalStepStatus.Approved => ApprovalAuditAction.StepApproved,
+                ApprovalStepStatus.Returned => ApprovalAuditAction.ApprovalReturned,
+                _ => ApprovalAuditAction.StepRejected
+            };
             if (!audit.Any(row => row.RequisitionId == step.RequisitionId && row.Action == action && row.SequenceOrder == step.SequenceOrder))
                 result.Add(new($"step:{step.Id}", step.RequisitionId, "", action.ToString(), "Approvals", step.ActedAtUtc!.Value,
                     step.ApproverEmployeeId, NewStatus: step.Status.ToString(), Remarks: step.Comments));

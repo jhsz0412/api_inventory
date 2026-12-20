@@ -300,10 +300,10 @@ public sealed class RequisitionRepository : IRequisitionRepository
         if (ids.Length == 0)
             return await operation(cancellationToken);
 
-        await using var transaction = await _context.Database
-            .BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken);
+        var existingTransaction = _context.Database.CurrentTransaction;
+        await using var transaction = existingTransaction is null
+            ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+            : null;
 
         try
         {
@@ -316,13 +316,15 @@ public sealed class RequisitionRepository : IRequisitionRepository
 
             var result = await operation(cancellationToken);
 
-            await transaction.CommitAsync(cancellationToken);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
 
             return result;
         }
         catch
         {
-            await transaction.RollbackAsync(cancellationToken);
+            if (transaction is not null)
+                await transaction.RollbackAsync(cancellationToken);
             throw;
         }
     }

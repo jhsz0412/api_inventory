@@ -14,6 +14,8 @@ public sealed class RequisitionApprovalResponse
 
     public bool IsRejected { get; init; }
 
+    public bool IsCancelled { get; init; }
+
     public DateTime StartedAtUtc { get; init; }
 
     public DateTime? CompletedAtUtc { get; init; }

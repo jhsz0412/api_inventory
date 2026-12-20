@@ -19,7 +19,8 @@ public sealed class RequisitionApprovalConfiguration
         builder.Property(x => x.IsRejected).IsRequired();
         builder.Property(x => x.StartedAtUtc).IsRequired();
 
-        builder.HasIndex(x => x.RequisitionId).IsUnique();
+        builder.HasIndex(x => x.RequisitionId).IsUnique().HasFilter("[IsCancelled] = 0");
+        builder.HasIndex(x => new { x.RequisitionId, x.StartedAtUtc });
 
         builder.HasMany(x => x.Steps)
             .WithOne()

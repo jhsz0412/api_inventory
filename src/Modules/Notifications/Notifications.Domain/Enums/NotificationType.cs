@@ -16,5 +16,9 @@ public enum NotificationType
     RequisitionStepCompleted = 8,
     RequisitionFullyApproved = 9,
     RequisitionRejected = 10,
-    ApprovalWorkflowNoValidApprover = 11
+    ApprovalWorkflowNoValidApprover = 11,
+    RequisitionReturned = 12,
+    RequisitionCancelled = 13,
+    RequisitionReadyForProcessing = 14,
+    RequisitionApprovalWorkflowMissing = 15
 }

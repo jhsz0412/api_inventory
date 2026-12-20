@@ -67,9 +67,10 @@ public sealed class ApprovalsRepository : IApprovalsRepository
     {
         return await _context.RequisitionApprovals
             .Include(x => x.Steps)
-            .FirstOrDefaultAsync(
-                x => x.RequisitionId == requisitionId,
-                cancellationToken);
+            .Where(x => x.RequisitionId == requisitionId)
+            .OrderByDescending(x => x.StartedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<RequisitionApproval>>
@@ -85,6 +86,12 @@ public sealed class ApprovalsRepository : IApprovalsRepository
         return await _context.RequisitionApprovals
             .Include(x => x.Steps)
             .Where(x => ids.Contains(x.RequisitionId))
+            .Where(x => x.Id == _context.RequisitionApprovals
+                .Where(candidate => candidate.RequisitionId == x.RequisitionId)
+                .OrderByDescending(candidate => candidate.StartedAtUtc)
+                .ThenByDescending(candidate => candidate.Id)
+                .Select(candidate => candidate.Id)
+                .First())
             .ToListAsync(cancellationToken);
     }
 
@@ -147,6 +154,7 @@ public sealed class ApprovalsRepository : IApprovalsRepository
                   && step.Status == ApprovalStepStatus.Pending
                   && !approval.IsCompleted
                   && !approval.IsRejected
+                  && !approval.IsCancelled
                   && (!departmentId.HasValue
                       || approval.DepartmentId == departmentId.Value)
                   && !_context.RequisitionApprovalSteps.Any(earlier =>
@@ -176,6 +184,7 @@ public sealed class ApprovalsRepository : IApprovalsRepository
                   && step.Status == ApprovalStepStatus.Pending
                   && !approval.IsCompleted
                   && !approval.IsRejected
+                  && !approval.IsCancelled
                   && !approval.IsCancelled
                   && (!departmentId.HasValue
                       || approval.DepartmentId == departmentId.Value)

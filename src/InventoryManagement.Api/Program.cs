@@ -162,7 +162,9 @@ builder.Services.AddScoped<RequisitionNotificationDispatcher>(provider =>
         provider.GetRequiredService<INotificationService>(),
         provider.GetRequiredService<ILogger<RequisitionNotificationDispatcher>>(),
         provider.GetRequiredService<INotificationRoleRecipientDirectory>(),
-        provider.GetRequiredService<IApprovalOrganizationDirectory>()));
+        provider.GetRequiredService<IApprovalOrganizationDirectory>(),
+        provider.GetRequiredService<Requisitions.Application.Contracts.IProcessingDepartmentDirectory>(),
+        provider.GetRequiredService<NotificationRecipientDirectory>()));
 builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddScoped<ReceivingDeliverySource>();
 builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(
@@ -386,6 +388,7 @@ builder.Services.AddScoped<
 
 builder.Services.AddScoped<
     RequisitionApprovalCoordinator>();
+builder.Services.AddScoped<RequisitionApprovalUnitOfWork>();
 
 builder.Services.AddScoped<
     Planning.Application.Contracts.IPpmpApprovalCoordinator,

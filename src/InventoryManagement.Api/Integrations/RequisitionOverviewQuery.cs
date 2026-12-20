@@ -67,7 +67,7 @@ public sealed class RequisitionOverviewQuery(
                 cancellationToken);
         var deliveryRows = ids.Length == 0 ? [] : await deliveries.GetSummariesAsync(ids, cancellationToken);
         var activeApprovalIds = ids.Length == 0 ? [] : await approvals.RequisitionApprovals.AsNoTracking()
-            .Where(approval => ids.Contains(approval.RequisitionId) && !approval.IsCompleted && !approval.IsRejected)
+            .Where(approval => ids.Contains(approval.RequisitionId) && !approval.IsCompleted && !approval.IsRejected && !approval.IsCancelled)
             .Select(approval => approval.RequisitionId).ToArrayAsync(cancellationToken);
 
         var activeApprovals = activeApprovalIds.ToHashSet();

@@ -200,6 +200,10 @@ public class RequisitionApprovalCoordinatorTests
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<RequisitionResponse?> ReturnForRevisionAsync(
+            Guid requisitionId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task<RequisitionResponse?> CancelAsync(
             Guid requisitionId,
             CancellationToken cancellationToken = default) =>
@@ -257,6 +261,14 @@ public class RequisitionApprovalCoordinatorTests
             ApproveCalls++;
             return Task.FromResult(approval);
         }
+
+        public Task<RequisitionApprovalResponse> ReturnAsync(
+            Guid requisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<RequisitionApprovalResponse> CancelAsync(
+            Guid requisitionId, Guid actorEmployeeId,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<RequisitionApprovalResponse> RejectAsync(
             Guid requisitionId,

@@ -342,39 +342,6 @@ public sealed class RequisitionsController : ControllerBase
     }
 
 
-    [HttpPost("{id:guid}/cancel")]
-    [Authorize(Policy = "permission:requisitions.cancel")]
-    [ProducesResponseType(typeof(RequisitionResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<RequisitionResponse>> Cancel(
-        Guid id,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var requisition = await _service.CancelAsync(
-                id,
-                cancellationToken);
-
-            if (requisition is null)
-                return NotFound(new
-                {
-                    message = "Requisition was not found."
-                });
-
-            return Ok(requisition);
-        }
-        catch (InvalidOperationException exception)
-        {
-            return BadRequest(new
-            {
-                message = exception.Message
-            });
-        }
-    }
-
-
     [HttpPost("{id:guid}/fulfill")]
     [Authorize(Policy = "permission:requisitions.fulfill")]
     [Authorize(Policy = "warehouse-operations")]

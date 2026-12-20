@@ -127,8 +127,7 @@ public sealed class Requisition
     /// </summary>
     public void ChangeReceivedBy(Guid? receivedByEmployeeId)
     {
-        if (Status != RequisitionStatus.Draft &&
-            Status != RequisitionStatus.Submitted)
+        if (Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned or RequisitionStatus.Submitted))
             throw new InvalidOperationException(
                 "The designated receiving employee can only be changed while " +
                 "the requisition is draft or submitted.");
@@ -177,9 +176,9 @@ public sealed class Requisition
 
     public void Submit()
     {
-        if (Status != RequisitionStatus.Draft)
+        if (Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned))
             throw new InvalidOperationException(
-                "Only draft requisitions can be submitted.");
+                "Only draft or returned requisitions can be submitted.");
 
         if (_items.Count == 0)
             throw new InvalidOperationException(
@@ -206,12 +205,19 @@ public sealed class Requisition
         Status = RequisitionStatus.Rejected;
     }
 
+    public void ReturnForRevision()
+    {
+        if (Status != RequisitionStatus.Submitted)
+            throw new InvalidOperationException("Only submitted requisitions can be returned.");
+
+        Status = RequisitionStatus.Returned;
+    }
+
     public void Cancel()
     {
-        if (Status != RequisitionStatus.Draft &&
-            Status != RequisitionStatus.Submitted)
+        if (Status is not (RequisitionStatus.Draft or RequisitionStatus.Returned or RequisitionStatus.Submitted))
             throw new InvalidOperationException(
-                "Only draft or submitted requisitions can be cancelled.");
+                "Only draft, returned or submitted requisitions can be cancelled.");
 
         Status = RequisitionStatus.Cancelled;
     }

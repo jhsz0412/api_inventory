@@ -84,7 +84,7 @@ public sealed class RequisitionListQuery(
         {
             var candidateIds = await query.Select(row => row.Id).ToArrayAsync(cancellationToken);
             var approvalQuery = approvals.RequisitionApprovals.AsNoTracking()
-                .Where(row => candidateIds.Contains(row.RequisitionId));
+                .Where(row => candidateIds.Contains(row.RequisitionId) && !row.IsCancelled);
             approvalQuery = request.ApprovalStatus switch
             {
                 "InProgress" => approvalQuery.Where(row => !row.IsCompleted && !row.IsRejected),
@@ -123,7 +123,7 @@ public sealed class RequisitionListQuery(
         var departmentIds = rows.Select(row => row.DepartmentId).Distinct().ToArray();
         var departments = await organization.Departments.AsNoTracking().Where(row => departmentIds.Contains(row.Id))
             .Select(row => new { row.Id, row.Name }).ToDictionaryAsync(row => row.Id, row => row.Name, cancellationToken);
-        var approvalRows = await approvals.RequisitionApprovals.AsNoTracking().Where(row => ids.Contains(row.RequisitionId))
+        var approvalRows = await approvals.RequisitionApprovals.AsNoTracking().Where(row => ids.Contains(row.RequisitionId) && !row.IsCancelled)
             .Select(row => new { row.RequisitionId, row.IsCompleted, row.IsRejected }).ToArrayAsync(cancellationToken);
         var approvalById = approvalRows.ToDictionary(row => row.RequisitionId,
             row => row.IsRejected ? "Rejected" : row.IsCompleted ? "Approved" : "InProgress");

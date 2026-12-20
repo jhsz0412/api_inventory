@@ -1,6 +1,7 @@
 using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.DTOs.Workflows;
+using Approvals.Application.Exceptions;
 using Approvals.Application.Interfaces;
 using Approvals.Domain.Enums;
 using InventoryManagement.Api.Integrations;
@@ -132,9 +133,10 @@ public class ApprovalCoordinatorNotificationTests
     {
         await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync(
             firstApproverActive: false,
-            secondApproverActive: false);
+            secondApproverActive: true);
 
-        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId));
 
         var notification = Assert.Single(
             await app.NotificationsDb.Notifications
@@ -150,6 +152,103 @@ public class ApprovalCoordinatorNotificationTests
         Assert.Equal(
             ApprovalNotificationDispatcher.SystemAdministratorRoleName,
             app.LastRequestedRole);
+    }
+
+    [Fact]
+    public async Task IntermediateApprovalAndSubmissionRetries_NotifyNextApproverOnce()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync();
+        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await app.Coordinator.ApproveAsync(app.RequisitionId, app.FirstApproverEmployeeId,
+                new ApprovalActionRequest());
+            await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+        }
+
+        var sent = Assert.Single(app.Publisher.Published, item => item.RecipientUserId == app.SecondApproverUserId);
+        Assert.Equal(NotificationType.RequisitionStepCompleted, sent.Type);
+    }
+
+    [Fact]
+    public async Task ADecisionForAnOlderApprovalRound_CannotAffectTheCurrentRound()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync();
+        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+        var oldDecision = new ApprovalActionRequest
+        {
+            ApprovalId = Guid.NewGuid(),
+            Comments = "Please update the quantities."
+        };
+
+        await Assert.ThrowsAsync<ApprovalConflictException>(() =>
+            app.Coordinator.ApproveAsync(app.RequisitionId, app.FirstApproverEmployeeId, oldDecision));
+        await Assert.ThrowsAsync<ApprovalConflictException>(() =>
+            app.Coordinator.RejectAsync(app.RequisitionId, app.FirstApproverEmployeeId, oldDecision));
+        await Assert.ThrowsAsync<ApprovalConflictException>(() =>
+            app.Coordinator.ReturnAsync(app.RequisitionId, app.FirstApproverEmployeeId, oldDecision));
+
+        Assert.Equal(NotificationType.RequisitionSubmitted, Assert.Single(app.Publisher.Published).Type);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_OnlyNotifiesCreator_AndDeduplicatesRetry()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync();
+        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            await app.Coordinator.ReturnAsync(app.RequisitionId, app.FirstApproverEmployeeId,
+                new ApprovalActionRequest { Comments = "Please update the quantities." });
+
+        var sent = Assert.Single(app.Publisher.Published, item => item.Type == NotificationType.RequisitionReturned);
+        Assert.Equal(app.RequesterUserId, sent.RecipientUserId);
+    }
+
+    [Fact]
+    public async Task CancelAsync_NotifiesCreatorAndPendingApprover_AndDeduplicatesRetry()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync();
+        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+        await app.Coordinator.ApproveAsync(app.RequisitionId, app.FirstApproverEmployeeId, new ApprovalActionRequest());
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var cancelled = await app.Coordinator.CancelAsync(app.RequisitionId, app.RequesterEmployeeId);
+            Assert.Equal("Cancelled", cancelled?.Status);
+        }
+
+        var sent = app.Publisher.Published.Where(item => item.Type == NotificationType.RequisitionCancelled).ToList();
+        Assert.Equal(2, sent.Count);
+        Assert.Contains(sent, item => item.RecipientUserId == app.RequesterUserId && item.Severity == NotificationSeverity.Standard);
+        Assert.Contains(sent, item => item.RecipientUserId == app.SecondApproverUserId && item.Severity == NotificationSeverity.Audit);
+    }
+
+    [Fact]
+    public async Task MissingWorkflow_NotifiesOnlyAdministratorOnce()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync(workflowExists: false);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId));
+
+        var sent = Assert.Single(app.Publisher.Published);
+        Assert.Equal(app.AdministratorUserId, sent.RecipientUserId);
+        Assert.Equal(NotificationType.RequisitionApprovalWorkflowMissing, sent.Type);
+    }
+
+    [Fact]
+    public async Task InactiveNextApprover_NotifiesOnlyAdministratorAboutBlockedStep()
+    {
+        await using var app = await RequisitionCoordinatorNotificationApp.CreateAsync(secondApproverActive: false);
+        await app.Coordinator.SubmitAsync(app.RequisitionId, app.RequesterEmployeeId);
+        await app.Coordinator.ApproveAsync(app.RequisitionId, app.FirstApproverEmployeeId, new ApprovalActionRequest());
+
+        Assert.DoesNotContain(app.Publisher.Published, item => item.RecipientUserId == app.SecondApproverUserId);
+        var alert = Assert.Single(app.Publisher.Published, item => item.Type == NotificationType.ApprovalWorkflowNoValidApprover);
+        Assert.Equal(app.AdministratorUserId, alert.RecipientUserId);
     }
 
     private sealed class RequisitionCoordinatorNotificationApp : IAsyncDisposable
@@ -220,7 +319,8 @@ public class ApprovalCoordinatorNotificationTests
 
         public static async Task<RequisitionCoordinatorNotificationApp> CreateAsync(
             bool firstApproverActive = true,
-            bool secondApproverActive = true)
+            bool secondApproverActive = true,
+            bool workflowExists = true)
         {
             var notificationsDb = new NotificationsDbContext(
                 new DbContextOptionsBuilder<NotificationsDbContext>()
@@ -287,9 +387,7 @@ public class ApprovalCoordinatorNotificationTests
                 firstApproverId,
                 secondApproverId);
             var workflowService = new FakeWorkflowService(
-                departmentId,
-                firstApproverId,
-                secondApproverId);
+                departmentId, firstApproverId, secondApproverId, workflowExists);
 
             var coordinator = new RequisitionApprovalCoordinator(
                 requisitionService,
@@ -517,10 +615,19 @@ public class ApprovalCoordinatorNotificationTests
                 CancellationToken cancellationToken = default) =>
                 throw new NotSupportedException();
 
+            public Task<RequisitionResponse?> ReturnForRevisionAsync(
+                Guid requisitionId, CancellationToken cancellationToken = default)
+            {
+                _requisition = _requisition with { Status = "Returned" };
+                return Task.FromResult<RequisitionResponse?>(_requisition);
+            }
+
             public Task<RequisitionResponse?> CancelAsync(
-                Guid requisitionId,
-                CancellationToken cancellationToken = default) =>
-                throw new NotSupportedException();
+                Guid requisitionId, CancellationToken cancellationToken = default)
+            {
+                _requisition = _requisition with { Status = "Cancelled" };
+                return Task.FromResult<RequisitionResponse?>(_requisition);
+            }
 
             public Task<RequisitionResponse?> FulfillAsync(
                 Guid requisitionId,
@@ -545,6 +652,7 @@ public class ApprovalCoordinatorNotificationTests
             private ApprovalStepStatus _secondStep = ApprovalStepStatus.Pending;
             private bool _isCompleted;
             private bool _isRejected;
+            private bool _isCancelled;
 
             public Task<RequisitionApprovalResponse> StartAsync(
                 Guid requestedRequisitionId,
@@ -624,6 +732,24 @@ public class ApprovalCoordinatorNotificationTests
                 return Task.FromResult(Build());
             }
 
+            public Task<RequisitionApprovalResponse> ReturnAsync(
+                Guid requestedRequisitionId, Guid actorEmployeeId, ApprovalActionRequest request,
+                CancellationToken cancellationToken = default)
+            {
+                Assert.Equal(firstApproverId, actorEmployeeId);
+                _firstStep = ApprovalStepStatus.Returned;
+                _isCancelled = true;
+                return Task.FromResult(Build());
+            }
+
+            public Task<RequisitionApprovalResponse> CancelAsync(
+                Guid requestedRequisitionId, Guid actorEmployeeId,
+                CancellationToken cancellationToken = default)
+            {
+                _isCancelled = true;
+                return Task.FromResult(Build());
+            }
+
             public Task<RequisitionApprovalResponse> RejectAsync(
                 Guid requestedRequisitionId,
                 Guid actorEmployeeId,
@@ -660,6 +786,7 @@ public class ApprovalCoordinatorNotificationTests
                     DepartmentId = departmentId,
                     IsCompleted = _isCompleted,
                     IsRejected = _isRejected,
+                    IsCancelled = _isCancelled,
                     StartedAtUtc = _startedAtUtc,
                     CompletedAtUtc = _isCompleted || _isRejected
                         ? DateTime.UtcNow
@@ -695,7 +822,7 @@ public class ApprovalCoordinatorNotificationTests
         private sealed class FakeWorkflowService(
             Guid departmentId,
             Guid firstApproverId,
-            Guid secondApproverId) : IApprovalWorkflowService
+            Guid secondApproverId, bool workflowExists) : IApprovalWorkflowService
         {
             private readonly Guid _workflowId = Guid.NewGuid();
 
@@ -737,7 +864,7 @@ public class ApprovalCoordinatorNotificationTests
                     ApprovalType approvalType = ApprovalType.Requisition,
                     CancellationToken cancellationToken = default)
             {
-                if (requestedDepartmentId != departmentId ||
+                if (!workflowExists || requestedDepartmentId != departmentId ||
                     approvalType != ApprovalType.Requisition)
                     return [];
 

@@ -14,6 +14,40 @@ namespace InventoryManagement.UnitTests.Approvals;
 public class RequisitionApprovalServiceTests
 {
     [Fact]
+    public async Task ReturnAndResubmit_ClosesOldApprovalAndStartsFreshSequence()
+    {
+        await using var context = ApprovalsTestContexts.CreateDbContext();
+        var departmentId = Guid.NewGuid();
+        var firstApprover = Guid.NewGuid();
+        var secondApprover = Guid.NewGuid();
+        var requester = Guid.NewGuid();
+        var requisitionId = Guid.NewGuid();
+        await SeedActiveWorkflowAsync(context, departmentId, firstApprover, secondApprover);
+        var repository = new ApprovalsRepository(context);
+        var service = CreateService(repository);
+
+        var first = await service.StartAsync(requisitionId, departmentId, requester);
+        var request = new ApprovalActionRequest { Comments = "Revise the item quantities." };
+        await Assert.ThrowsAsync<ApprovalAuthorizationException>(() =>
+            service.ReturnAsync(requisitionId, secondApprover, request));
+        var returned = await service.ReturnAsync(requisitionId, firstApprover, request);
+
+        Assert.True(returned.IsCancelled);
+        Assert.Null(returned.CurrentApproverEmployeeId);
+        Assert.Equal(ApprovalStepStatus.Returned, returned.Steps[0].Status);
+        Assert.Equal(request.Comments, returned.Steps[0].Comments);
+        var inbox = await repository.GetPendingApprovalItemsByApproverAsync(firstApprover, null, 0, 10);
+        Assert.Empty(inbox.Items);
+
+        var resubmitted = await service.StartAsync(requisitionId, departmentId, requester);
+        Assert.NotEqual(first.Id, resubmitted.Id);
+        Assert.Equal(firstApprover, resubmitted.CurrentApproverEmployeeId);
+        var current = await service.GetByRequisitionIdsAsync([requisitionId]);
+        Assert.Equal(resubmitted.Id, current[requisitionId].Id);
+        Assert.Equal(2, await context.RequisitionApprovals.CountAsync());
+    }
+
+    [Fact]
     public async Task StartAsync_CopiesActiveWorkflowSteps()
     {
         await using var context = ApprovalsTestContexts.CreateDbContext();
