@@ -436,8 +436,14 @@ public sealed class PpmpApprovalCoordinator(
             .FirstOrDefault();
 
         if (activeWorkflow is null)
+        {
+            await NotifySafelyAsync(
+                dispatcher => dispatcher.NotifyMissingWorkflowAsync(
+                    departmentId, cancellationToken),
+                cancellationToken);
             throw new InvalidOperationException(
                 "No active PPMP approval workflow is configured for this department.");
+        }
 
         if (notifications is null)
             return;

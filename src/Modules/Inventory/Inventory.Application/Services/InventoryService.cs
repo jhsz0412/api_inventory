@@ -1,5 +1,6 @@
 ﻿
 using BuildingBlocks.Application.Security;
+using Inventory.Application.Contracts;
 using Inventory.Application.DTOs;
 using Inventory.Application.Interfaces;
 using Inventory.Domain.Entities;
@@ -13,15 +14,18 @@ public sealed class InventoryService : IInventoryService
     private readonly IInventoryRepository _repository;
     private readonly IInventoryItemUsageLookup _itemUsageLookup;
     private readonly IAccessContextProvider _accessContextProvider;
+    private readonly IInventoryNotificationSink? _notificationSink;
 
     public InventoryService(
         IInventoryRepository repository,
         IInventoryItemUsageLookup itemUsageLookup,
-        IAccessContextProvider accessContextProvider)
+        IAccessContextProvider accessContextProvider,
+        IInventoryNotificationSink? notificationSink = null)
     {
         _repository = repository;
         _itemUsageLookup = itemUsageLookup;
         _accessContextProvider = accessContextProvider;
+        _notificationSink = notificationSink;
     }
 
     /// <summary>
@@ -36,7 +40,7 @@ public sealed class InventoryService : IInventoryService
     /// access context, even when a caller reaches the service without a
     /// controller policy.
     /// </remarks>
-    private async Task EnsureAccessContextAsync(
+    private async Task<AccessContext> EnsureAccessContextAsync(
         CancellationToken cancellationToken = default)
     {
         var access = await _accessContextProvider.GetAsync(cancellationToken);
@@ -46,6 +50,8 @@ public sealed class InventoryService : IInventoryService
             throw new UnauthorizedAccessException(
                 "Inventory operations require an authenticated access context.");
         }
+
+        return access;
     }
 
     public async Task<InventoryCategory> CreateCategoryAsync(
@@ -1570,7 +1576,7 @@ public sealed class InventoryService : IInventoryService
         IssueStockAtLocationRequest request,
         CancellationToken cancellationToken = default)
         {
-            await EnsureAccessContextAsync(cancellationToken);
+            var access = await EnsureAccessContextAsync(cancellationToken);
 
             ArgumentNullException.ThrowIfNull(request);
 
@@ -1649,6 +1655,7 @@ public sealed class InventoryService : IInventoryService
             }
 
             var quantityBefore = balance.QuantityOnHand;
+            var aggregateQuantityBefore = aggregateBalance.QuantityOnHand;
 
             balance.DecreaseStock(request.Quantity);
             aggregateBalance.DecreaseStock(request.Quantity);
@@ -1670,6 +1677,14 @@ public sealed class InventoryService : IInventoryService
 
             await _repository.SaveChangesAsync(cancellationToken);
 
+            await NotifyStockWarningTransitionAsync(
+                item,
+                transaction.Id,
+                access.EmployeeId,
+                aggregateQuantityBefore,
+                aggregateBalance.QuantityOnHand,
+                cancellationToken);
+
             return balance;
     }
 
@@ -1677,7 +1692,7 @@ public sealed class InventoryService : IInventoryService
         TransferStockRequest request,
         CancellationToken cancellationToken = default)
         {
-            await EnsureAccessContextAsync(cancellationToken);
+            var access = await EnsureAccessContextAsync(cancellationToken);
 
             ArgumentNullException.ThrowIfNull(request);
 
@@ -1811,6 +1826,20 @@ public sealed class InventoryService : IInventoryService
                 cancellationToken);
 
             await _repository.SaveChangesAsync(cancellationToken);
+
+            await NotifyAsync(
+                new InventoryNotification(
+                    InventoryNotificationKind.StockTransferCompleted,
+                    sourceTransaction.Id,
+                    item.Id,
+                    item.ItemCode,
+                    item.Name,
+                    access.EmployeeId,
+                    QuantityChanged: request.Quantity,
+                    SourceLocation: FormatLocation(sourceLocation),
+                    DestinationLocation: FormatLocation(destinationLocation),
+                    ReferenceNumber: request.ReferenceNumber),
+                cancellationToken);
     }
 
     public async Task<IReadOnlyCollection<InventoryStockTransaction>>
@@ -1890,7 +1919,7 @@ public sealed class InventoryService : IInventoryService
             AdjustStockAtLocationRequest request,
             CancellationToken cancellationToken = default)
         {
-            await EnsureAccessContextAsync(cancellationToken);
+            var access = await EnsureAccessContextAsync(cancellationToken);
 
             ArgumentNullException.ThrowIfNull(request);
 
@@ -1969,6 +1998,9 @@ public sealed class InventoryService : IInventoryService
                 "Adjusting stock",
                 cancellationToken);
 
+            var aggregateQuantityBefore =
+                aggregateBalance?.QuantityOnHand ?? 0m;
+
             if (adjustmentDelta > 0m)
             {
                 if (aggregateBalance is null)
@@ -2020,6 +2052,40 @@ public sealed class InventoryService : IInventoryService
 
             await _repository.SaveChangesAsync(cancellationToken);
 
+            var aggregateQuantityAfter =
+                aggregateBalance?.QuantityOnHand ?? 0m;
+            var adjustmentReducedStock = request.NewQuantity < quantityBefore;
+            var isImportantAdjustment =
+                adjustmentReducedStock ||
+                aggregateQuantityAfter <= 0m ||
+                (item.ReorderLevel > 0m &&
+                 aggregateQuantityAfter <= item.ReorderLevel);
+
+            if (isImportantAdjustment)
+            {
+                await NotifyAsync(
+                    new InventoryNotification(
+                        InventoryNotificationKind.StockAdjustmentCompleted,
+                        transaction.Id,
+                        item.Id,
+                        item.ItemCode,
+                        item.Name,
+                        access.EmployeeId,
+                        PreviousQuantity: quantityBefore,
+                        NewQuantity: request.NewQuantity,
+                        StorageLocation: FormatLocation(location),
+                        Detail: request.Remarks.Trim()),
+                    cancellationToken);
+            }
+
+            await NotifyStockWarningTransitionAsync(
+                item,
+                transaction.Id,
+                access.EmployeeId,
+                aggregateQuantityBefore,
+                aggregateQuantityAfter,
+                cancellationToken);
+
             return balance;
         }
 
@@ -2027,7 +2093,7 @@ public sealed class InventoryService : IInventoryService
     IssueStockAtLocationBatchRequest request,
     CancellationToken cancellationToken = default)
     {
-        await EnsureAccessContextAsync(cancellationToken);
+        var access = await EnsureAccessContextAsync(cancellationToken);
 
         ArgumentNullException.ThrowIfNull(request);
 
@@ -2119,6 +2185,7 @@ public sealed class InventoryService : IInventoryService
         var balances =
             new Dictionary<(Guid InventoryItemId, Guid StorageLocationId),
                 InventoryLocationStockBalance>();
+        var inventoryItems = new Dictionary<Guid, InventoryItem>();
 
         foreach (var item in groupedRequests)
         {
@@ -2129,6 +2196,8 @@ public sealed class InventoryService : IInventoryService
             if (inventoryItem is null)
                 throw new KeyNotFoundException(
                     $"Inventory item '{item.InventoryItemId}' was not found.");
+
+            inventoryItems[item.InventoryItemId] = inventoryItem;
 
             if (!inventoryItem.IsActive)
                 throw new InvalidOperationException(
@@ -2175,6 +2244,7 @@ public sealed class InventoryService : IInventoryService
 
         var aggregateBalances =
             new Dictionary<Guid, InventoryStockBalance>();
+        var aggregateQuantitiesBefore = new Dictionary<Guid, decimal>();
 
         foreach (var aggregateRequest in aggregateQuantities)
         {
@@ -2193,6 +2263,9 @@ public sealed class InventoryService : IInventoryService
                     $"{aggregateBalance?.QuantityOnHand ?? 0m}.");
             }
 
+            aggregateQuantitiesBefore.Add(
+                aggregateRequest.Key,
+                aggregateBalance.QuantityOnHand);
             aggregateBalances.Add(
                 aggregateRequest.Key,
                 aggregateBalance);
@@ -2204,6 +2277,8 @@ public sealed class InventoryService : IInventoryService
             aggregateBalances[aggregateRequest.Key]
                 .DecreaseStock(aggregateRequest.Value);
         }
+
+        var transactionIdsByItem = new Dictionary<Guid, Guid>();
 
         // Apply the deductions and create the corresponding stock transactions.
         foreach (var item in groupedRequests)
@@ -2226,6 +2301,8 @@ public sealed class InventoryService : IInventoryService
 
             transaction.AssignStorageLocation(item.StorageLocationId);
 
+            transactionIdsByItem.TryAdd(item.InventoryItemId, transaction.Id);
+
             await _repository.AddStockTransactionAsync(
                 transaction,
                 cancellationToken);
@@ -2233,6 +2310,19 @@ public sealed class InventoryService : IInventoryService
 
         // Persist all balance changes and transactions together.
         await _repository.SaveChangesAsync(cancellationToken);
+
+        foreach (var itemId in groupedRequests
+                     .Select(requestItem => requestItem.InventoryItemId)
+                     .Distinct())
+        {
+            await NotifyStockWarningTransitionAsync(
+                inventoryItems[itemId],
+                transactionIdsByItem[itemId],
+                access.EmployeeId,
+                aggregateQuantitiesBefore[itemId],
+                aggregateBalances[itemId].QuantityOnHand,
+                cancellationToken);
+        }
     }
 
 
@@ -2546,6 +2636,70 @@ public sealed class InventoryService : IInventoryService
 
         return true;
     }
+
+    private async Task NotifyStockWarningTransitionAsync(
+        InventoryItem item,
+        Guid eventId,
+        Guid actorEmployeeId,
+        decimal aggregateQuantityBefore,
+        decimal aggregateQuantityAfter,
+        CancellationToken cancellationToken)
+    {
+        InventoryNotificationKind? kind = null;
+
+        if (aggregateQuantityAfter <= 0m && aggregateQuantityBefore > 0m)
+        {
+            kind = InventoryNotificationKind.OutOfStock;
+        }
+        else if (item.ReorderLevel > 0m &&
+                 aggregateQuantityAfter > 0m &&
+                 aggregateQuantityBefore > item.ReorderLevel &&
+                 aggregateQuantityAfter <= item.ReorderLevel)
+        {
+            kind = InventoryNotificationKind.LowStock;
+        }
+
+        if (kind is null)
+            return;
+
+        await NotifyAsync(
+            new InventoryNotification(
+                kind.Value,
+                eventId,
+                item.Id,
+                item.ItemCode,
+                item.Name,
+                actorEmployeeId,
+                QuantityOnHand: aggregateQuantityAfter,
+                ReorderLevel: item.ReorderLevel),
+            cancellationToken);
+    }
+
+    private async Task NotifyAsync(
+        InventoryNotification notification,
+        CancellationToken cancellationToken)
+    {
+        if (_notificationSink is null)
+            return;
+
+        try
+        {
+            await _notificationSink.NotifyAsync(notification, cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // The stock change already committed. Notification delivery is
+            // best effort and must never fail the inventory operation.
+        }
+    }
+
+    private static string FormatLocation(StorageLocation location) =>
+        $"{location.Code} - {location.Name}";
 
     private async Task EnsureAggregateMatchesLocationTotalAsync(
         Guid inventoryItemId,

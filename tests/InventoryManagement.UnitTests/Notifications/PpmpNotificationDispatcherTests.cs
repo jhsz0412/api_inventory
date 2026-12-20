@@ -187,19 +187,43 @@ public class PpmpNotificationDispatcherTests
         Assert.Equal(1, await app.Service.GetUnreadCountAsync(app.FirstApproverUserId));
     }
 
+    [Fact]
+    public async Task MissingWorkflow_NotifiesAdministratorsOnce()
+    {
+        await using var app = await PpmpNotificationTestApp.CreateAsync();
+
+        await app.Dispatcher.NotifyMissingWorkflowAsync(app.DepartmentId);
+        await app.Dispatcher.NotifyMissingWorkflowAsync(app.DepartmentId);
+
+        var notification = await app.Db.Notifications.SingleAsync();
+        Assert.Equal(app.AdministratorUserId, notification.RecipientUserId);
+        Assert.Equal(app.AdministratorEmployeeId, notification.RecipientEmployeeId);
+        Assert.Equal(
+            NotificationType.PpmpApprovalWorkflowMissing,
+            notification.Type);
+        Assert.Equal(NotificationSeverity.Critical, notification.Severity);
+        Assert.Equal("PPMP approval workflow is missing", notification.Title);
+        Assert.Equal("/approvals/workflows", notification.Route);
+        Assert.Equal(
+            ApprovalNotificationDispatcher.SystemAdministratorRoleName,
+            app.LastRequestedRole);
+    }
+
     private sealed class PpmpNotificationTestApp : IAsyncDisposable
     {
         private PpmpNotificationTestApp(
             NotificationsDbContext db,
             NotificationAndPublisherHolder holder,
             PpmpNotificationDispatcher dispatcher,
-            FakeDirectory directory)
+            FakeDirectory directory,
+            FakeRoleDirectory roleDirectory)
         {
             Db = db;
             Publisher = holder.Publisher;
             Service = holder.Service;
             Dispatcher = dispatcher;
             Directory = directory;
+            RoleDirectory = roleDirectory;
         }
 
         public NotificationsDbContext Db { get; }
@@ -211,6 +235,14 @@ public class PpmpNotificationDispatcherTests
         public PpmpNotificationDispatcher Dispatcher { get; }
 
         public FakeDirectory Directory { get; }
+
+        private FakeRoleDirectory RoleDirectory { get; }
+
+        public string? LastRequestedRole => RoleDirectory.LastRequestedRole;
+
+        public Guid AdministratorEmployeeId { get; } = Guid.NewGuid();
+
+        public Guid AdministratorUserId { get; } = Guid.NewGuid();
 
         public Guid DepartmentId { get; } = Guid.NewGuid();
 
@@ -244,23 +276,32 @@ public class PpmpNotificationDispatcherTests
                     .Options);
 
             var directory = new FakeDirectory();
+            var roleDirectory = new FakeRoleDirectory();
             var publisher = new NotificationServiceTests.RecordingPublisher();
             var service = new NotificationService(
                 new NotificationRepository(db), directory, publisher);
             var dispatcher = new PpmpNotificationDispatcher(
-                service, NullLogger<PpmpNotificationDispatcher>.Instance);
+                service,
+                NullLogger<PpmpNotificationDispatcher>.Instance,
+                roleDirectory);
 
             var app = new PpmpNotificationTestApp(
                 db,
                 new NotificationAndPublisherHolder(service, publisher),
                 dispatcher,
-                directory);
+                directory,
+                roleDirectory);
 
             app.Directory.Map(app.RequesterEmployeeId, app.RequesterUserId);
             app.Directory.Map(app.FirstApproverEmployeeId, app.FirstApproverUserId);
             app.Directory.Map(app.SecondApproverEmployeeId, app.SecondApproverUserId);
             app.Directory.Map(app.OtherDepartmentEmployeeId, app.OtherDepartmentUserId);
+            app.Directory.Map(app.AdministratorEmployeeId, app.AdministratorUserId);
             app.Directory.Map(app.UnrelatedEmployeeId, Guid.NewGuid());
+
+            app.RoleDirectory.SetRole(
+                ApprovalNotificationDispatcher.SystemAdministratorRoleName,
+                [app.AdministratorEmployeeId]);
 
             app.Ppmp = new global::Planning.Application.DTOs.Ppmps.PpmpResponse(
                 Guid.NewGuid(),
@@ -337,6 +378,29 @@ public class PpmpNotificationDispatcherTests
         private sealed record NotificationAndPublisherHolder(
             NotificationService Service,
             NotificationServiceTests.RecordingPublisher Publisher);
+    }
+
+    private sealed class FakeRoleDirectory
+        : global::Notifications.Application.Contracts.INotificationRoleRecipientDirectory
+    {
+        private readonly Dictionary<string, IReadOnlyList<Guid>> _roles = [];
+
+        public string? LastRequestedRole { get; private set; }
+
+        public void SetRole(string roleName, IReadOnlyList<Guid> employeeIds) =>
+            _roles[roleName] = employeeIds;
+
+        public Task<IReadOnlyList<Guid>> GetActiveEmployeeIdsByRoleNameAsync(
+            string roleName,
+            CancellationToken cancellationToken = default)
+        {
+            LastRequestedRole = roleName;
+
+            return Task.FromResult(
+                _roles.TryGetValue(roleName, out var employeeIds)
+                    ? employeeIds
+                    : []);
+        }
     }
 
     private sealed class FakeDirectory

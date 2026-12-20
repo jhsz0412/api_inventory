@@ -1,4 +1,5 @@
-﻿using Identity.Application.DTOs.Permissions;
+﻿using BuildingBlocks.Application.Notifications;
+using Identity.Application.DTOs.Permissions;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -6,7 +7,8 @@ namespace Identity.Application.Services;
 
 public sealed class PermissionService(
     IPermissionRepository permissionRepository,
-    ISessionInvalidator sessionInvalidator) : IPermissionService
+    ISessionInvalidator sessionInvalidator,
+    ISystemNotificationSink? notificationSink = null) : IPermissionService
 {
     public async Task<PermissionResponse> CreateAsync(
         CreatePermissionRequest request,
@@ -119,6 +121,9 @@ public sealed class PermissionService(
             },
             cancellationToken);
 
+        await NotifyPermissionChangedAsync(
+            $"Permission '{permission.Code}' was updated.", cancellationToken);
+
         return MapToResponse(permission);
     }
 
@@ -148,7 +153,38 @@ public sealed class PermissionService(
 
         await permissionRepository.SaveChangesAsync(cancellationToken);
 
+        await NotifyPermissionChangedAsync(
+            $"Permission '{permission.Code}' was deleted.", cancellationToken);
+
         return true;
+    }
+
+    private async Task NotifyPermissionChangedAsync(
+        string summary,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            await notificationSink.NotifyAsync(
+                new SystemNotification(
+                    SystemNotificationKind.RolePermissionChanged,
+                    Guid.NewGuid(),
+                    summary,
+                    "/organization/permissions"),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Notification delivery is best effort after the change commits.
+        }
     }
 
     private static string ValidateCode(string code)

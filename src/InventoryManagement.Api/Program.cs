@@ -189,6 +189,16 @@ builder.Services.AddScoped<DeliveryNotificationDispatcher>(provider =>
         provider.GetRequiredService<ILogger<DeliveryNotificationDispatcher>>()));
 builder.Services.AddScoped<Delivery.Application.Contracts.IDeliveryNotificationSink>(provider =>
     provider.GetRequiredService<DeliveryNotificationDispatcher>());
+builder.Services.AddScoped<InventoryNotificationDispatcher>(provider =>
+    new InventoryNotificationDispatcher(
+        provider.GetRequiredService<INotificationService>(),
+        provider.GetRequiredService<NotificationRecipientDirectory>(),
+        provider.GetRequiredService<ILogger<InventoryNotificationDispatcher>>()));
+builder.Services.AddScoped<Inventory.Application.Contracts.IInventoryNotificationSink>(provider =>
+    provider.GetRequiredService<InventoryNotificationDispatcher>());
+builder.Services.AddScoped<SystemNotificationDispatcher>();
+builder.Services.AddScoped<BuildingBlocks.Application.Notifications.ISystemNotificationSink>(provider =>
+    provider.GetRequiredService<SystemNotificationDispatcher>());
 builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddScoped<ReceivingDeliverySource>();
 builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(

@@ -2,6 +2,7 @@ using Approvals.Application.Contracts;
 using Approvals.Application.DTOs.Approvals;
 using Approvals.Application.DTOs.Workflows;
 using Notifications.Application.Contracts;
+using Notifications.Domain.Enums;
 using Planning.Application.DTOs.Ppmps;
 
 namespace InventoryManagement.Api.Integrations;
@@ -124,6 +125,17 @@ public sealed class PpmpNotificationDispatcher
             ApprovalNotificationEntityKind.Ppmp,
             cancellationToken: cancellationToken);
     }
+
+    public Task NotifyMissingWorkflowAsync(
+        Guid departmentId,
+        CancellationToken cancellationToken = default) =>
+        _dispatcher.NotifyAdministratorsAsync(
+            departmentId,
+            NotificationType.PpmpApprovalWorkflowMissing,
+            "PPMP approval workflow is missing",
+            $"Department {departmentId} has no active PPMP approval workflow.",
+            $"ppmp:department:{departmentId:N}:workflow-missing",
+            cancellationToken);
 
     private static ApprovalNotificationSubject CreateSubject(PpmpResponse ppmp) =>
         new(

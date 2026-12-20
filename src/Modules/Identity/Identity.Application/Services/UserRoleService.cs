@@ -1,4 +1,5 @@
-﻿using Identity.Application.DTOs.Roles;
+﻿using BuildingBlocks.Application.Notifications;
+using Identity.Application.DTOs.Roles;
 using Identity.Application.DTOs.Users;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
@@ -7,7 +8,8 @@ namespace Identity.Application.Services.UserRoles;
 
 public sealed class UserRoleService(
     IUserRoleRepository repository,
-    ISessionInvalidator sessionInvalidator) : IUserRoleService
+    ISessionInvalidator sessionInvalidator,
+    ISystemNotificationSink? notificationSink = null) : IUserRoleService
 {
     public async Task<IReadOnlyCollection<RoleResponse>> AssignRoleAsync(
         Guid userId,
@@ -49,6 +51,10 @@ public sealed class UserRoleService(
             },
             cancellationToken);
 
+        await NotifyRoleChangedAsync(
+            userId, roleId, "A role was assigned to a user account.",
+            cancellationToken);
+
         return await GetRolesForUserAsync(userId, cancellationToken);
     }
 
@@ -88,6 +94,10 @@ public sealed class UserRoleService(
                 "This role is not assigned to the user.");
         }
 
+        await NotifyRoleChangedAsync(
+            userId, roleId, "A role was removed from a user account.",
+            cancellationToken);
+
         return await GetRolesForUserAsync(userId, cancellationToken);
     }
 
@@ -107,6 +117,8 @@ public sealed class UserRoleService(
             await EnsureRolesExistAsync(
                 normalizedIds, cancellationToken);
         }
+
+        var rolesChanged = false;
 
         await repository.ExecuteInTransactionAsync(
             async transactionToken =>
@@ -139,6 +151,8 @@ public sealed class UserRoleService(
                 if (roleIdsToRemove.Length > 0 ||
                     roleIdsToAdd.Length > 0)
                 {
+                    rolesChanged = true;
+
                     await repository.SaveChangesAsync(
                         transactionToken);
 
@@ -151,7 +165,46 @@ public sealed class UserRoleService(
             },
             cancellationToken);
 
+        if (rolesChanged)
+        {
+            await NotifyRoleChangedAsync(
+                userId, null, "User role assignments were updated.",
+                cancellationToken);
+        }
+
         return await GetRolesForUserAsync(userId, cancellationToken);
+    }
+
+    private async Task NotifyRoleChangedAsync(
+        Guid userId,
+        Guid? roleId,
+        string summary,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            await notificationSink.NotifyAsync(
+                new SystemNotification(
+                    SystemNotificationKind.RolePermissionChanged,
+                    Guid.NewGuid(),
+                    summary,
+                    "/organization/users",
+                    TargetUserId: userId,
+                    RoleId: roleId),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Notification delivery is best effort after the change commits.
+        }
     }
 
     public async Task<IReadOnlyCollection<RoleResponse>> GetRolesForUserAsync(

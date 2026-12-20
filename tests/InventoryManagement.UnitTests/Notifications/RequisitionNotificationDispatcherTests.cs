@@ -281,10 +281,52 @@ public class RequisitionNotificationDispatcherTests
         }
     }
 
-    private sealed class FixedProcessingDepartment(Guid departmentId) : IProcessingDepartmentDirectory
+    [Fact]
+    public async Task FullyApproved_WhenProcessingDepartmentMissing_NotifiesAdministratorsOnce()
+    {
+        await using var app = await RequisitionNotificationTestApp.CreateAsync();
+        await using var identity = new IdentityDbContext(new DbContextOptionsBuilder<IdentityDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await using var organization = new OrganizationDbContext(new DbContextOptionsBuilder<OrganizationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+
+        var dispatcher = new RequisitionNotificationDispatcher(
+            app.Service,
+            roleRecipientDirectory: app.RoleDirectory,
+            processingDepartments: new FixedProcessingDepartment(null),
+            recipientDirectory: new NotificationRecipientDirectory(identity, organization));
+        var approval = app.Approval(
+            ApprovalStepStatus.Approved,
+            ApprovalStepStatus.Approved,
+            isCompleted: true);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await dispatcher.NotifyFullyApprovedAsync(
+                app.Requisition, approval, app.SecondApproverEmployeeId);
+        }
+
+        var sent = app.Publisher.Published;
+        var admin = Assert.Single(
+            sent,
+            item => item.RecipientEmployeeId == app.AdministratorEmployeeId);
+        Assert.Equal(app.AdministratorUserId, admin.RecipientUserId);
+        Assert.Equal(
+            NotificationType.ProcessingDepartmentConfigurationMissing,
+            admin.Type);
+        Assert.Equal(NotificationSeverity.Critical, admin.Severity);
+        Assert.Equal("Processing department is not configured", admin.Title);
+        Assert.Equal("/organization/departments", admin.Route);
+        Assert.Equal(2, sent.Count);
+        Assert.DoesNotContain(
+            sent,
+            item => item.Type == NotificationType.RequisitionReadyForProcessing);
+    }
+
+    private sealed class FixedProcessingDepartment(Guid? departmentId) : IProcessingDepartmentDirectory
     {
         public Task<Guid?> GetProcessingDepartmentIdAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<Guid?>(departmentId);
+            Task.FromResult(departmentId);
     }
 
     private sealed class RequisitionNotificationTestApp : IAsyncDisposable
@@ -318,7 +360,7 @@ public class RequisitionNotificationDispatcherTests
 
         private FakeDirectory Directory { get; }
 
-        private FakeRoleDirectory RoleDirectory { get; }
+        public FakeRoleDirectory RoleDirectory { get; }
 
         public string? LastRequestedRole => RoleDirectory.LastRequestedRole;
 
@@ -508,7 +550,7 @@ public class RequisitionNotificationDispatcherTests
             }
         }
 
-        private sealed class FakeRoleDirectory
+        public sealed class FakeRoleDirectory
             : INotificationRoleRecipientDirectory
         {
             private readonly Dictionary<string, IReadOnlyList<Guid>> _roles = [];

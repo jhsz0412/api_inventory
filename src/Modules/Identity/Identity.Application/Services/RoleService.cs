@@ -1,4 +1,5 @@
-﻿using Identity.Application.DTOs.Roles;
+﻿using BuildingBlocks.Application.Notifications;
+using Identity.Application.DTOs.Roles;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
 
@@ -6,7 +7,8 @@ namespace Identity.Application.Services;
 
 public sealed class RoleService(
     IRoleRepository roleRepository,
-    ISessionInvalidator sessionInvalidator) : IRoleService
+    ISessionInvalidator sessionInvalidator,
+    ISystemNotificationSink? notificationSink = null) : IRoleService
 {
     public async Task<RoleResponse> CreateAsync(
         CreateRoleRequest request,
@@ -91,6 +93,7 @@ public sealed class RoleService(
             role.Name,
             name,
             StringComparison.Ordinal);
+        var previousName = role.Name;
 
         await roleRepository.ExecuteInTransactionAsync(
             async transactionToken =>
@@ -110,6 +113,14 @@ public sealed class RoleService(
                 return true;
             },
             cancellationToken);
+
+        if (nameChanged)
+        {
+            await NotifyRoleChangedAsync(
+                $"Role '{previousName}' was renamed to '{role.Name}'.",
+                role.Id,
+                cancellationToken);
+        }
 
         return MapToResponse(role);
     }
@@ -139,6 +150,36 @@ public sealed class RoleService(
         await roleRepository.SaveChangesAsync(cancellationToken);
 
         return true;
+    }
+
+    private async Task NotifyRoleChangedAsync(
+        string summary,
+        Guid roleId,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            await notificationSink.NotifyAsync(
+                new SystemNotification(
+                    SystemNotificationKind.RolePermissionChanged,
+                    Guid.NewGuid(),
+                    summary,
+                    "/organization/roles",
+                    RoleId: roleId),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Notification delivery is best effort after the change commits.
+        }
     }
 
     private static string ValidateName(string name)

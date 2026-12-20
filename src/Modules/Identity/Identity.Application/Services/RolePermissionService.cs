@@ -1,4 +1,5 @@
-﻿using Identity.Application.DTOs.Permissions;
+﻿using BuildingBlocks.Application.Notifications;
+using Identity.Application.DTOs.Permissions;
 using Identity.Application.DTOs.Roles;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
@@ -7,7 +8,8 @@ namespace Identity.Application.Services;
 
 public sealed class RolePermissionService(
     IRolePermissionRepository rolePermissionRepository,
-    ISessionInvalidator sessionInvalidator)
+    ISessionInvalidator sessionInvalidator,
+    ISystemNotificationSink? notificationSink = null)
     : IRolePermissionService
 {
     public async Task<IReadOnlyCollection<PermissionResponse>>
@@ -30,6 +32,8 @@ public sealed class RolePermissionService(
         await EnsurePermissionsExistAsync(
             normalizedIds, cancellationToken);
 
+        var permissionsChanged = false;
+
         await rolePermissionRepository.ExecuteInTransactionAsync(
             async transactionToken =>
             {
@@ -44,6 +48,8 @@ public sealed class RolePermissionService(
 
                 if (newIds.Length > 0)
                 {
+                    permissionsChanged = true;
+
                     await rolePermissionRepository.AddRangeAsync(
                         CreateAssignments(roleId, newIds),
                         transactionToken);
@@ -59,6 +65,13 @@ public sealed class RolePermissionService(
                 return true;
             },
             cancellationToken);
+
+        if (permissionsChanged)
+        {
+            await NotifyRoleChangedAsync(
+                roleId, "Permissions were added to a role.",
+                cancellationToken);
+        }
 
         return await GetPermissionsAsync(roleId, cancellationToken);
     }
@@ -80,6 +93,8 @@ public sealed class RolePermissionService(
             await EnsurePermissionsExistAsync(
                 normalizedIds, cancellationToken);
         }
+
+                var permissionsChanged = false;
 
         await rolePermissionRepository.ExecuteInTransactionAsync(
             async transactionToken =>
@@ -115,6 +130,8 @@ public sealed class RolePermissionService(
                 if (permissionIdsToRemove.Length > 0 ||
                     permissionIdsToAdd.Length > 0)
                 {
+                    permissionsChanged = true;
+
                     await rolePermissionRepository.SaveChangesAsync(
                         transactionToken);
 
@@ -126,6 +143,12 @@ public sealed class RolePermissionService(
                 return true;
             },
             cancellationToken);
+
+        if (permissionsChanged)
+        {
+            await NotifyRoleChangedAsync(
+                roleId, "Role permissions were updated.", cancellationToken);
+        }
 
         return await GetPermissionsAsync(roleId, cancellationToken);
     }
@@ -179,6 +202,10 @@ public sealed class RolePermissionService(
                 "This permission is not assigned to the role.");
         }
 
+        await NotifyRoleChangedAsync(
+            roleId, "A permission was removed from a role.",
+            cancellationToken);
+
         return await GetPermissionsAsync(roleId, cancellationToken);
     }
 
@@ -191,9 +218,18 @@ public sealed class RolePermissionService(
 
         await EnsureRoleExistsAsync(roleId, cancellationToken);
 
+        var permissionsRemoved = false;
+
         await rolePermissionRepository.ExecuteInTransactionAsync(
             async transactionToken =>
             {
+                var assignedIds =
+                    await rolePermissionRepository
+                        .GetAssignedPermissionIdsAsync(
+                            roleId, transactionToken);
+
+                permissionsRemoved = assignedIds.Count > 0;
+
                 await rolePermissionRepository.RemoveAllForRoleAsync(
                     roleId, transactionToken);
 
@@ -207,6 +243,13 @@ public sealed class RolePermissionService(
                 return true;
             },
             cancellationToken);
+
+        if (permissionsRemoved)
+        {
+            await NotifyRoleChangedAsync(
+                roleId, "All permissions were removed from a role.",
+                cancellationToken);
+        }
 
         return await GetPermissionsAsync(roleId, cancellationToken);
     }
@@ -250,6 +293,36 @@ public sealed class RolePermissionService(
                 permissionId, cancellationToken);
 
         return roles.Select(MapToResponse).ToArray();
+    }
+
+    private async Task NotifyRoleChangedAsync(
+        Guid roleId,
+        string summary,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            await notificationSink.NotifyAsync(
+                new SystemNotification(
+                    SystemNotificationKind.RolePermissionChanged,
+                    Guid.NewGuid(),
+                    summary,
+                    "/organization/roles",
+                    RoleId: roleId),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Notification delivery is best effort after the change commits.
+        }
     }
 
     private static RolePermission[] CreateAssignments(

@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Notifications;
 using BuildingBlocks.Application.Security;
 using Organization.Application.Contracts;
 using Organization.Application.DTOs.Employees;
@@ -11,7 +12,8 @@ public sealed class EmployeeService(
     IDepartmentRepository departmentRepository,
     IPositionRepository positionRepository,
     IEmployeeUserAccountSynchronizer userAccountSynchronizer,
-    IAccessContextProvider accessContextProvider)
+    IAccessContextProvider accessContextProvider,
+    ISystemNotificationSink? notificationSink = null)
     : IEmployeeService
 {
     public async Task<EmployeeResponse?> GetCurrentAsync(
@@ -305,7 +307,46 @@ public sealed class EmployeeService(
         await userAccountSynchronizer.InvalidateSessionsAsync(
             id, cancellationToken);
 
+        if (!isActive)
+        {
+            await NotifyDeactivatedAsync(employee, cancellationToken);
+        }
+
         return true;
+    }
+
+    private async Task NotifyDeactivatedAsync(
+        Employee employee,
+        CancellationToken cancellationToken)
+    {
+        if (notificationSink is null)
+            return;
+
+        try
+        {
+            var displayName =
+                $"{employee.FirstName} {employee.LastName}".Trim();
+
+            await notificationSink.NotifyAsync(
+                new SystemNotification(
+                    SystemNotificationKind.EmployeeDeactivated,
+                    Guid.NewGuid(),
+                    $"Employee {employee.EmployeeNumber} ({displayName}) was deactivated.",
+                    "/organization/employees",
+                    DepartmentId: employee.DepartmentId,
+                    TargetEmployeeId: employee.Id),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // The status change is already committed. Notification delivery
+            // must never turn a successful deactivation into an error.
+        }
     }
 
     private async Task ValidateOrganizationReferencesAsync(

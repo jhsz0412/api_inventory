@@ -34,5 +34,13 @@ public enum NotificationType
     DeliveryDispatched = 26,
     RequisitionFulfilledByDelivery = 27,
     DeliveryCancelled = 28,
-    DeliveryFulfillmentRecovered = 29
+    DeliveryFulfillmentRecovered = 29,
+    InventoryLowStock = 30,
+    InventoryOutOfStock = 31,
+    InventoryStockTransferCompleted = 32,
+    InventoryStockAdjustmentCompleted = 33,
+    EmployeeDeactivated = 34,
+    RolePermissionChanged = 35,
+    ProcessingDepartmentConfigurationMissing = 36,
+    PpmpApprovalWorkflowMissing = 37
 }

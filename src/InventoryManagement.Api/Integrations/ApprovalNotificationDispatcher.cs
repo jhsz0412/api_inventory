@@ -285,7 +285,8 @@ public sealed class ApprovalNotificationDispatcher
 
     public async Task NotifyAdministratorsAsync(
         Guid departmentId, NotificationType type, string title, string message,
-        string deduplicationKey, CancellationToken cancellationToken)
+        string deduplicationKey, CancellationToken cancellationToken,
+        string? route = null)
     {
         if (_roleRecipientDirectory is null)
             return;
@@ -295,7 +296,8 @@ public sealed class ApprovalNotificationDispatcher
         foreach (var employeeId in administratorEmployeeIds)
         {
             await NotifyCoreAsync(departmentId, employeeId, Guid.Empty, type,
-                NotificationSeverity.Critical, title, message, ApprovalWorkflowsRoute,
+                NotificationSeverity.Critical, title, message,
+                route ?? ApprovalWorkflowsRoute,
                 deduplicationKey, cancellationToken);
         }
     }

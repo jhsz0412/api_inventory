@@ -93,9 +93,23 @@ public sealed class RequisitionNotificationDispatcher
         await _dispatcher.NotifyFullyApprovedAsync(
             CreateSubject(requisition), approval.Id, actorEmployeeId, cancellationToken);
 
-        if (_processingDepartments is null || _recipientDirectory is null ||
-            await _processingDepartments.GetProcessingDepartmentIdAsync(cancellationToken) is not Guid department)
+        if (_processingDepartments is null || _recipientDirectory is null)
             return;
+
+        if (await _processingDepartments.GetProcessingDepartmentIdAsync(cancellationToken)
+            is not Guid department)
+        {
+            await _dispatcher.NotifyAdministratorsAsync(
+                requisition.DepartmentId,
+                NotificationType.ProcessingDepartmentConfigurationMissing,
+                "Processing department is not configured",
+                "No active processing department is configured to accept " +
+                "requisitions for fulfillment.",
+                $"requisition:{requisition.Id:N}:approval:{approval.Id:N}:processing-department-missing",
+                cancellationToken,
+                "/organization/departments");
+            return;
+        }
 
         var processors = await _recipientDirectory.GetFulfillmentAcceptorsAsync(
             department, cancellationToken);
