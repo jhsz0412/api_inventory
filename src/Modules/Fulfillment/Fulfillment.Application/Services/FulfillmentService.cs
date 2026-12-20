@@ -32,6 +32,7 @@ public sealed class FulfillmentService : IFulfillmentService
     private readonly IReceivingRepository _receivingRepository;
     private readonly IReceivingDeliverySource _receivingDeliverySource;
     private readonly IAccessContextProvider _accessContextProvider;
+    private readonly IFulfillmentNotificationSink? _notificationSink;
 
     public FulfillmentService(
         IFulfillmentRepository repository,
@@ -46,7 +47,8 @@ public sealed class FulfillmentService : IFulfillmentService
         IFulfillmentDashboardInventorySource dashboardInventorySource,
         IReceivingRepository receivingRepository,
         IReceivingDeliverySource receivingDeliverySource,
-        IAccessContextProvider accessContextProvider)
+        IAccessContextProvider accessContextProvider,
+        IFulfillmentNotificationSink? notificationSink = null)
     {
         _repository = repository;
         _processingDepartmentDirectory = processingDepartmentDirectory;
@@ -61,6 +63,7 @@ public sealed class FulfillmentService : IFulfillmentService
         _receivingRepository = receivingRepository;
         _receivingDeliverySource = receivingDeliverySource;
         _accessContextProvider = accessContextProvider;
+        _notificationSink = notificationSink;
     }
 
     public async Task<IReadOnlyCollection<FulfillmentQueueItemResponse>>
@@ -1297,11 +1300,15 @@ public sealed class FulfillmentService : IFulfillmentService
         var previousPrepared = item.PreparedQuantity;
         var wasVerified = record.VerifiedAtUtc.HasValue;
 
-        if (!record.Events.Any(evt =>
-                evt.EventType is FulfillmentEventType.PreparationStarted
-                    or FulfillmentEventType.ItemPicked
-                    or FulfillmentEventType.ItemPrepared
-                    or FulfillmentEventType.PreparationQuantityUpdated))
+        // The first preparation step is the only point where the requester is
+        // told that processing has begun.
+        var preparationStarted = !record.Events.Any(evt =>
+            evt.EventType is FulfillmentEventType.PreparationStarted
+                or FulfillmentEventType.ItemPicked
+                or FulfillmentEventType.ItemPrepared
+                or FulfillmentEventType.PreparationQuantityUpdated);
+
+        if (preparationStarted)
         {
             record.AddEvent(new FulfillmentEvent(
                 record.Id,
@@ -1343,8 +1350,10 @@ public sealed class FulfillmentService : IFulfillmentService
             0m,
             locationAvailable - item.PreparedNotIssuedQuantity);
 
-        if (remainingAllocated > 0 &&
-            remainingAvailableAtLocation < remainingAllocated)
+        var shortageIdentified = remainingAllocated > 0 &&
+            remainingAvailableAtLocation < remainingAllocated;
+
+        if (shortageIdentified)
         {
             record.AddEvent(new FulfillmentEvent(
                 record.Id,
@@ -1376,6 +1385,32 @@ public sealed class FulfillmentService : IFulfillmentService
         }
 
         await _repository.SaveChangesAsync(cancellationToken);
+
+        // Notifications are raised only after the preparation state is saved.
+        if (preparationStarted)
+        {
+            await NotifyAsync(
+                record,
+                employeeId,
+                FulfillmentNotificationKind.PreparationStarted,
+                requisitionItemId,
+                detail: null,
+                cancellationToken);
+        }
+
+        if (shortageIdentified)
+        {
+            await NotifyAsync(
+                record,
+                employeeId,
+                FulfillmentNotificationKind.StockShortage,
+                requisitionItemId,
+                $"Allocated quantity {remainingAllocated} remains unprepared for " +
+                $"requisition {record.RequisitionNumber}, but only " +
+                $"{remainingAvailableAtLocation} is available at storage " +
+                $"location '{location.Code}'.",
+                cancellationToken);
+        }
 
         return await BuildDetailsAsync(record, cancellationToken);
     }
@@ -1613,7 +1648,7 @@ public sealed class FulfillmentService : IFulfillmentService
             ?? throw new KeyNotFoundException(
                 $"Fulfillment '{fulfillmentId}' was not found.");
 
-        var record = await _issuanceUnitOfWork.ExecuteAsync(
+        var (record, issuance) = await _issuanceUnitOfWork.ExecuteAsync(
             requisitionId,
             token => IssueWithinTransactionAsync(
                 fulfillmentId,
@@ -1623,10 +1658,29 @@ public sealed class FulfillmentService : IFulfillmentService
                 token),
             cancellationToken);
 
-        return await BuildDetailsAsync(record, cancellationToken);
+        var detail = await BuildDetailsAsync(record, cancellationToken);
+
+        // The shared transaction across Fulfillment, Requisitions and Inventory
+        // has committed. The requester and recipient are told that stock was
+        // issued. A replay carries no new issuance and stays silent.
+        if (issuance is not null)
+        {
+            await NotifyAsync(
+                record,
+                employeeId,
+                FulfillmentNotificationKind.IssuancePosted,
+                requisitionItemId: null,
+                detail: null,
+                cancellationToken,
+                issuanceId: issuance.IssuanceId,
+                issuanceNumber: issuance.IssuanceNumber);
+        }
+
+        return detail;
     }
 
-    private async Task<FulfillmentRecord> IssueWithinTransactionAsync(
+    private async Task<(FulfillmentRecord Record, FulfillmentIssuanceResult? Issuance)>
+        IssueWithinTransactionAsync(
         Guid fulfillmentId,
         IssueFulfillmentRequest request,
         Guid employeeId,
@@ -1645,7 +1699,7 @@ public sealed class FulfillmentService : IFulfillmentService
                     requestReference,
                     StringComparison.OrdinalIgnoreCase)))
         {
-            return record;
+            return (record, null);
         }
 
         record.EnsureCanIssue();
@@ -1711,7 +1765,7 @@ public sealed class FulfillmentService : IFulfillmentService
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return record;
+        return (record, issuance);
     }
 
     public async Task<FulfillmentDetailsResponse> PlaceOnHoldAsync(
@@ -1791,6 +1845,16 @@ public sealed class FulfillmentService : IFulfillmentService
                 : request.Reason));
 
         await _repository.SaveChangesAsync(cancellationToken);
+
+        // Only the requester and the processing department hear about a
+        // cancellation, and only after it is saved.
+        await NotifyAsync(
+            record,
+            employeeId,
+            FulfillmentNotificationKind.Cancelled,
+            requisitionItemId: null,
+            string.IsNullOrWhiteSpace(request?.Reason) ? null : request.Reason,
+            cancellationToken);
 
         return await BuildDetailsAsync(record, cancellationToken);
     }
@@ -1905,6 +1969,53 @@ public sealed class FulfillmentService : IFulfillmentService
                     location.StorageLocationId,
                     location.QuantityOnHand))
                 .ToArray());
+    }
+
+    /// <summary>
+    /// Publishes a fulfillment notification through the API host adapter. The
+    /// business state is already saved, so a notification failure is never
+    /// allowed to fail the operation.
+    /// </summary>
+    private async Task NotifyAsync(
+        FulfillmentRecord record,
+        Guid actorEmployeeId,
+        FulfillmentNotificationKind kind,
+        Guid? requisitionItemId,
+        string? detail,
+        CancellationToken cancellationToken,
+        Guid? issuanceId = null,
+        string? issuanceNumber = null)
+    {
+        if (_notificationSink is null)
+            return;
+
+        try
+        {
+            await _notificationSink.NotifyAsync(
+                new FulfillmentNotification(
+                    kind,
+                    record.Id,
+                    record.RequisitionId,
+                    record.RequisitionNumber,
+                    record.RequestingDepartmentId,
+                    record.ProcessingDepartmentId,
+                    record.RequestedByEmployeeId,
+                    actorEmployeeId,
+                    requisitionItemId,
+                    detail,
+                    issuanceId,
+                    issuanceNumber),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Intentionally ignored: the fulfillment transition is committed.
+        }
     }
 
     private async Task<Guid> RequireProcessingEmployeeAsync(

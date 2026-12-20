@@ -20,5 +20,12 @@ public enum NotificationType
     RequisitionReturned = 12,
     RequisitionCancelled = 13,
     RequisitionReadyForProcessing = 14,
-    RequisitionApprovalWorkflowMissing = 15
+    RequisitionApprovalWorkflowMissing = 15,
+    FulfillmentPreparationStarted = 16,
+    FulfillmentStockShortage = 17,
+    FulfillmentCancelled = 18,
+    RequisitionPartiallyIssued = 19,
+    RequisitionFullyIssued = 20,
+    RequisitionIssuanceReturned = 21,
+    RequisitionIssuanceCorrected = 22
 }

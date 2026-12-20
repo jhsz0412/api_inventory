@@ -22,6 +22,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
     private readonly IRequisitionApprovalSummaryProvider _approvalSummaryProvider;
     private readonly IAccessContextProvider _accessContextProvider;
     private readonly IProcessingDepartmentDirectory _processingDepartmentDirectory;
+    private readonly IRequisitionFulfillmentNotificationSink? _notificationSink;
 
     public RequisitionIssuanceService(
         IRequisitionRepository requisitionRepository,
@@ -31,7 +32,8 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         IRequisitionOrganizationDirectory organizationDirectory,
         IRequisitionApprovalSummaryProvider approvalSummaryProvider,
         IAccessContextProvider accessContextProvider,
-        IProcessingDepartmentDirectory processingDepartmentDirectory)
+        IProcessingDepartmentDirectory processingDepartmentDirectory,
+        IRequisitionFulfillmentNotificationSink? notificationSink = null)
     {
         _requisitionRepository = requisitionRepository;
         _issuanceRepository = issuanceRepository;
@@ -41,6 +43,7 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         _approvalSummaryProvider = approvalSummaryProvider;
         _accessContextProvider = accessContextProvider;
         _processingDepartmentDirectory = processingDepartmentDirectory;
+        _notificationSink = notificationSink;
     }
 
     public async Task<RequisitionIssuanceDetailResponse> CreateAsync(
@@ -106,7 +109,21 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
                 token),
             cancellationToken);
 
-        return await MapDetailAsync(issuance, cancellationToken);
+        var detail = await MapDetailAsync(issuance, cancellationToken);
+
+        // The issuance, its stock deduction and the requisition status are
+        // committed unless this save is nested inside a larger workflow
+        // transaction. In that case the outer owner commits later and raises
+        // the notification itself.
+        if (!_unitOfWork.IsInsideOuterTransaction)
+        {
+            await NotifyIssuedAsync(
+                issuance,
+                issuedByEmployeeId,
+                cancellationToken);
+        }
+
+        return detail;
     }
 
     public async Task<IReadOnlyCollection<RequisitionIssuanceResponse>>
@@ -582,6 +599,49 @@ public sealed class RequisitionIssuanceService : IRequisitionIssuanceService
         }
 
         return lines;
+    }
+
+    private async Task NotifyIssuedAsync(
+        RequisitionIssuance issuance,
+        Guid actorEmployeeId,
+        CancellationToken cancellationToken)
+    {
+        if (_notificationSink is null)
+            return;
+
+        try
+        {
+            var requisition = await _requisitionRepository.GetByIdAsync(
+                issuance.RequisitionId,
+                cancellationToken);
+
+            if (requisition is null)
+                return;
+
+            var isFullyFulfilled = requisition.Status == RequisitionStatus.Fulfilled;
+
+            await _notificationSink.NotifyAsync(
+                new RequisitionFulfillmentNotification(
+                    isFullyFulfilled
+                        ? RequisitionFulfillmentNotificationKind.FullyIssued
+                        : RequisitionFulfillmentNotificationKind.PartiallyIssued,
+                    requisition.Id,
+                    issuance.Id,
+                    issuance.IssuanceNumber,
+                    actorEmployeeId,
+                    IsFullyFulfilled: isFullyFulfilled,
+                    IssuedByEmployeeId: issuance.IssuedByEmployeeId),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Intentionally ignored: the issuance is already committed.
+        }
     }
 
     private async Task<RequisitionIssuanceDetailResponse> MapDetailAsync(

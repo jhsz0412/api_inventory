@@ -11,4 +11,12 @@ public interface IRequisitionIssuanceUnitOfWork
     Task<T> ExecuteAsync<T>(
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see langword="true"/> when the operation ran inside a transaction owned
+    /// by a larger cross-module workflow (for example fulfillment issuance).
+    /// That owner commits later, so post-commit notifications must be raised by
+    /// the owner instead of this module.
+    /// </summary>
+    bool IsInsideOuterTransaction => false;
 }

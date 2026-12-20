@@ -165,6 +165,21 @@ builder.Services.AddScoped<RequisitionNotificationDispatcher>(provider =>
         provider.GetRequiredService<IApprovalOrganizationDirectory>(),
         provider.GetRequiredService<Requisitions.Application.Contracts.IProcessingDepartmentDirectory>(),
         provider.GetRequiredService<NotificationRecipientDirectory>()));
+builder.Services.AddScoped<FulfillmentNotificationDispatcher>(provider =>
+    new FulfillmentNotificationDispatcher(
+        provider.GetRequiredService<INotificationService>(),
+        provider.GetRequiredService<NotificationRecipientDirectory>(),
+        provider.GetRequiredService<ILogger<FulfillmentNotificationDispatcher>>(),
+        provider.GetRequiredService<Requisitions.Application.Contracts.IRequisitionFulfillmentNotificationSink>()));
+builder.Services.AddScoped<Fulfillment.Application.Contracts.IFulfillmentNotificationSink>(provider =>
+    provider.GetRequiredService<FulfillmentNotificationDispatcher>());
+builder.Services.AddScoped<RequisitionFulfillmentNotificationDispatcher>(provider =>
+    new RequisitionFulfillmentNotificationDispatcher(
+        provider.GetRequiredService<INotificationService>(),
+        provider.GetRequiredService<Requisitions.Application.Interfaces.IRequisitionRepository>(),
+        provider.GetRequiredService<ILogger<RequisitionFulfillmentNotificationDispatcher>>()));
+builder.Services.AddScoped<Requisitions.Application.Contracts.IRequisitionFulfillmentNotificationSink>(provider =>
+    provider.GetRequiredService<RequisitionFulfillmentNotificationDispatcher>());
 builder.Services.AddHostedService<NotificationCleanupBackgroundService>();
 builder.Services.AddScoped<ReceivingDeliverySource>();
 builder.Services.AddScoped<Fulfillment.Application.Contracts.IReceivingDeliverySource>(

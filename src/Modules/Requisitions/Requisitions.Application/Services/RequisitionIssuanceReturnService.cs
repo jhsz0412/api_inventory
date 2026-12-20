@@ -22,6 +22,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
     private readonly IProcessingDepartmentDirectory _processingDepartmentDirectory;
     private readonly IDeliveryReturnScope _deliveryReturnScope;
     private readonly IAccessContextProvider _accessContextProvider;
+    private readonly IRequisitionFulfillmentNotificationSink? _notificationSink;
 
     public RequisitionIssuanceReturnService(
         IRequisitionIssuanceRepository issuanceRepository,
@@ -32,7 +33,8 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         IRequisitionIssuanceUnitOfWork unitOfWork,
         IProcessingDepartmentDirectory processingDepartmentDirectory,
         IDeliveryReturnScope deliveryReturnScope,
-        IAccessContextProvider accessContextProvider)
+        IAccessContextProvider accessContextProvider,
+        IRequisitionFulfillmentNotificationSink? notificationSink = null)
     {
         _issuanceRepository = issuanceRepository;
         _returnRepository = returnRepository;
@@ -43,6 +45,7 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
         _processingDepartmentDirectory = processingDepartmentDirectory;
         _deliveryReturnScope = deliveryReturnScope;
         _accessContextProvider = accessContextProvider;
+        _notificationSink = notificationSink;
     }
 
     public Task<RequisitionIssuanceReturnResponse> CreateAsync(
@@ -121,6 +124,14 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
                 referenceNumber,
                 fromDelivery,
                 token),
+            cancellationToken);
+
+        // The return and its stock receipts are committed. The requester and
+        // the employee responsible for the original issuance are told.
+        await NotifyReturnedAsync(
+            returnDocument,
+            issuance,
+            access.EmployeeId,
             cancellationToken);
 
         return MapResponse(returnDocument);
@@ -482,6 +493,39 @@ public sealed class RequisitionIssuanceReturnService : IRequisitionIssuanceRetur
             throw new InvalidOperationException(
                 $"Issuance '{issuance.IssuanceNumber}' is not issued " +
                 "and cannot be returned against.");
+        }
+    }
+
+    private async Task NotifyReturnedAsync(
+        RequisitionIssuanceReturn returnDocument,
+        RequisitionIssuance issuance,
+        Guid actorEmployeeId,
+        CancellationToken cancellationToken)
+    {
+        if (_notificationSink is null)
+            return;
+
+        try
+        {
+            await _notificationSink.NotifyAsync(
+                new RequisitionFulfillmentNotification(
+                    RequisitionFulfillmentNotificationKind.IssuanceReturned,
+                    returnDocument.RequisitionId,
+                    returnDocument.Id,
+                    returnDocument.ReferenceNumber,
+                    actorEmployeeId,
+                    IssuedByEmployeeId: issuance.IssuedByEmployeeId,
+                    SourceDocumentNumber: issuance.IssuanceNumber),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Intentionally ignored: the return is already committed.
         }
     }
 

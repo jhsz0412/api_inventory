@@ -22,6 +22,7 @@ public sealed class RequisitionIssuanceCorrectionService
     private readonly IRequisitionIssuanceUnitOfWork _unitOfWork;
     private readonly IRequisitionRepository _requisitionRepository;
     private readonly IAccessContextProvider _accessContextProvider;
+    private readonly IRequisitionFulfillmentNotificationSink? _notificationSink;
 
     public RequisitionIssuanceCorrectionService(
         IRequisitionIssuanceRepository issuanceRepository,
@@ -31,7 +32,8 @@ public sealed class RequisitionIssuanceCorrectionService
         IRequisitionIssuanceInventoryService inventoryService,
         IRequisitionIssuanceUnitOfWork unitOfWork,
         IRequisitionRepository requisitionRepository,
-        IAccessContextProvider accessContextProvider)
+        IAccessContextProvider accessContextProvider,
+        IRequisitionFulfillmentNotificationSink? notificationSink = null)
     {
         _issuanceRepository = issuanceRepository;
         _correctionRepository = correctionRepository;
@@ -41,6 +43,7 @@ public sealed class RequisitionIssuanceCorrectionService
         _unitOfWork = unitOfWork;
         _requisitionRepository = requisitionRepository;
         _accessContextProvider = accessContextProvider;
+        _notificationSink = notificationSink;
     }
 
     public async Task<RequisitionIssuanceCorrectionResponse> CreateAsync(
@@ -118,6 +121,15 @@ public sealed class RequisitionIssuanceCorrectionService
                 correctedByEmployeeId,
                 referenceNumber,
                 token),
+            cancellationToken);
+
+        // The correction and its compensating stock movements are committed.
+        // The requester and the employee responsible for the original issuance
+        // are told.
+        await NotifyCorrectedAsync(
+            correction,
+            issuance,
+            correctedByEmployeeId,
             cancellationToken);
 
         return MapResponse(correction);
@@ -533,6 +545,39 @@ public sealed class RequisitionIssuanceCorrectionService
             throw new InvalidOperationException(
                 $"Issuance '{issuance.IssuanceNumber}' is not issued " +
                 "and cannot be corrected against.");
+        }
+    }
+
+    private async Task NotifyCorrectedAsync(
+        RequisitionIssuanceCorrection correction,
+        RequisitionIssuance issuance,
+        Guid actorEmployeeId,
+        CancellationToken cancellationToken)
+    {
+        if (_notificationSink is null)
+            return;
+
+        try
+        {
+            await _notificationSink.NotifyAsync(
+                new RequisitionFulfillmentNotification(
+                    RequisitionFulfillmentNotificationKind.IssuanceCorrected,
+                    correction.RequisitionId,
+                    correction.Id,
+                    correction.ReferenceNumber,
+                    actorEmployeeId,
+                    IssuedByEmployeeId: issuance.IssuedByEmployeeId,
+                    SourceDocumentNumber: issuance.IssuanceNumber),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Intentionally ignored: the correction is already committed.
         }
     }
 

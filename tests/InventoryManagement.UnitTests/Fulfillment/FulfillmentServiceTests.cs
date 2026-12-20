@@ -6,6 +6,7 @@ using Fulfillment.Application.Services;
 using Fulfillment.Domain.Enums;
 using Fulfillment.Infrastructure.Persistence;
 using Fulfillment.Infrastructure.Persistence.Repositories;
+using InventoryManagement.UnitTests.Notifications;
 using Microsoft.EntityFrameworkCore;
 
 namespace InventoryManagement.UnitTests.FulfillmentTests;
@@ -2081,6 +2082,200 @@ public class FulfillmentServiceTests
             },
             app.ProcessingEmployeeId);
     }
+
+    [Fact]
+    public async Task Prepare_FirstStep_RaisesPreparationStartedOnce()
+    {
+        var sink = new RecordingFulfillmentNotificationSink();
+        await using var app = await FulfillmentTestApp.CreateAsync(sink);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 5m },
+            app.ProcessingEmployeeId);
+
+        var prepare = new PrepareFulfillmentItemRequest
+        {
+            WarehouseId = app.WarehouseId,
+            StorageLocationId = app.LocationId,
+            Quantity = 2m
+        };
+        await service.PrepareAsync(
+            accepted.FulfillmentId, itemId, prepare, app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId, itemId, prepare, app.ProcessingEmployeeId);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(
+            FulfillmentNotificationKind.PreparationStarted,
+            notification.Kind);
+        Assert.Equal(accepted.FulfillmentId, notification.FulfillmentId);
+        Assert.Equal(requisition.RequisitionId, notification.RequisitionId);
+        Assert.Equal(requisition.RequisitionNumber, notification.RequisitionNumber);
+        Assert.Equal(app.ProcessingEmployeeId, notification.ActorEmployeeId);
+    }
+
+    [Fact]
+    public async Task Prepare_InsufficientStockAtLocation_RaisesShortage()
+    {
+        var sink = new RecordingFulfillmentNotificationSink();
+        await using var app = await FulfillmentTestApp.CreateAsync(sink);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 10m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+
+        Assert.Contains(
+            sink.Notifications,
+            item => item.Kind == FulfillmentNotificationKind.PreparationStarted);
+        var shortage = Assert.Single(
+            sink.Notifications,
+            item => item.Kind == FulfillmentNotificationKind.StockShortage);
+        Assert.Equal(itemId, shortage.RequisitionItemId);
+        Assert.Equal(app.ProcessingEmployeeId, shortage.ActorEmployeeId);
+        Assert.Contains("only 0", shortage.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Cancel_RaisesCancelledNotification_WithReason()
+    {
+        var sink = new RecordingFulfillmentNotificationSink();
+        await using var app = await FulfillmentTestApp.CreateAsync(sink);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+
+        await service.CancelAsync(
+            accepted.FulfillmentId,
+            new HoldFulfillmentRequest { Reason = "Requestor withdrew request." },
+            app.ProcessingEmployeeId);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(FulfillmentNotificationKind.Cancelled, notification.Kind);
+        Assert.Equal(accepted.FulfillmentId, notification.FulfillmentId);
+        Assert.Equal(app.ProcessingEmployeeId, notification.ActorEmployeeId);
+        Assert.Equal("Requestor withdrew request.", notification.Detail);
+    }
+
+    [Fact]
+    public async Task Issue_PostsIssuanceNotificationOnce_AndReplayIsSilent()
+    {
+        var sink = new RecordingFulfillmentNotificationSink();
+        await using var app = await FulfillmentTestApp.CreateAsync(sink);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+        var itemId = requisition.Items.Single().RequisitionItemId;
+
+        await service.AllocateAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new AllocateFulfillmentItemRequest { Quantity = 6m },
+            app.ProcessingEmployeeId);
+        await service.PrepareAsync(
+            accepted.FulfillmentId,
+            itemId,
+            new PrepareFulfillmentItemRequest
+            {
+                WarehouseId = app.WarehouseId,
+                StorageLocationId = app.LocationId,
+                Quantity = 6m
+            },
+            app.ProcessingEmployeeId);
+        await service.CreatePackageAsync(
+            accepted.FulfillmentId,
+            new CreateFulfillmentPackageRequest
+            {
+                RequestId = Guid.NewGuid(),
+                Items = [new CreateFulfillmentPackageItemRequest
+                {
+                    RequisitionItemId = itemId,
+                    QuantityPacked = 6m
+                }]
+            },
+            app.ProcessingEmployeeId);
+        await service.VerifyAsync(
+            accepted.FulfillmentId,
+            new VerifyFulfillmentRequest(),
+            app.ProcessingEmployeeId);
+
+        var request = new IssueFulfillmentRequest
+        {
+            RequestId = Guid.NewGuid(),
+            Items = [new IssueFulfillmentItemRequest
+            {
+                RequisitionItemId = itemId,
+                QuantityIssued = 6m
+            }]
+        };
+
+        var issued = await service.IssueAsync(
+            accepted.FulfillmentId, request, app.ProcessingEmployeeId);
+        await service.IssueAsync(
+            accepted.FulfillmentId, request, app.ProcessingEmployeeId);
+
+        var gatewayResult = Assert.Single(app.IssuanceGateway.Results.Values);
+        var posted = Assert.Single(
+            sink.Notifications,
+            item => item.Kind == FulfillmentNotificationKind.IssuancePosted);
+        Assert.Equal(gatewayResult.IssuanceId, posted.IssuanceId);
+        Assert.Equal(gatewayResult.IssuanceNumber, posted.IssuanceNumber);
+        Assert.Equal(app.ProcessingEmployeeId, posted.ActorEmployeeId);
+        Assert.Equal(accepted.FulfillmentId, posted.FulfillmentId);
+        Assert.Single(issued.Issuances);
+    }
+
+    [Fact]
+    public async Task Cancel_WhenNotificationFails_StillCommitsCancellation()
+    {
+        var sink = new RecordingFulfillmentNotificationSink
+        {
+            Failure = new InvalidOperationException("Notification down.")
+        };
+        await using var app = await FulfillmentTestApp.CreateAsync(sink);
+        var requisition = app.AddRequisition(
+            "CS-26-12-001", app.RequestingDepartmentId, app.RequesterId);
+        var service = app.CreateService(app.ProcessingAccessContext);
+        var accepted = await service.AcceptAsync(
+            requisition.RequisitionId, app.ProcessingEmployeeId);
+
+        var cancelled = await service.CancelAsync(
+            accepted.FulfillmentId,
+            new HoldFulfillmentRequest { Reason = "No longer needed." },
+            app.ProcessingEmployeeId);
+
+        Assert.Equal(1, sink.AttemptCount);
+        Assert.Equal("Cancelled", cancelled.FulfillmentStatus);
+    }
 }
 
 internal sealed class FakeReceivingSource(ReceivingDelivery delivery, ReceivingIssuance issuance)
@@ -2112,6 +2307,7 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
 {
     private readonly FulfillmentDbContext _db;
     private readonly FakeFulfillmentRepository _repository;
+    private readonly IFulfillmentNotificationSink? _notificationSink;
 
     private FulfillmentTestApp(
         FulfillmentDbContext db,
@@ -2131,10 +2327,12 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
         Guid processingEmployeeId,
         Guid warehouseId,
         Guid locationId,
-        Guid otherLocationId)
+        Guid otherLocationId,
+        IFulfillmentNotificationSink? notificationSink)
     {
         _db = db;
         _repository = repository;
+        _notificationSink = notificationSink;
         Requisitions = requisitions;
         Approvals = approvals;
         Organization = organization;
@@ -2215,7 +2413,8 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             RequestingDepartmentId,
             [AccessPermissions.DataGlobalRead]);
 
-    public static Task<FulfillmentTestApp> CreateAsync()
+    public static Task<FulfillmentTestApp> CreateAsync(
+        IFulfillmentNotificationSink? notificationSink = null)
     {
         var db = new FulfillmentDbContext(
             new DbContextOptionsBuilder<FulfillmentDbContext>()
@@ -2264,7 +2463,8 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             processingEmployeeId,
             warehouseId,
             locationId,
-            otherLocationId);
+            otherLocationId,
+            notificationSink);
 
         return Task.FromResult(app);
     }
@@ -2392,7 +2592,8 @@ internal sealed class FulfillmentTestApp : IAsyncDisposable
             DashboardInventory,
             new ReceivingRepository(_db),
             ReceivingDeliverySource,
-            new SingleAccessContextProvider(accessContext));
+            new SingleAccessContextProvider(accessContext),
+            _notificationSink);
     }
 
     public ValueTask DisposeAsync()

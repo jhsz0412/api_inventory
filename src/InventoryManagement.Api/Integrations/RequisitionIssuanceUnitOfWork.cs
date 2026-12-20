@@ -27,6 +27,10 @@ public sealed class RequisitionIssuanceUnitOfWork
         _inventoryDb = inventoryDb;
     }
 
+    public bool IsInsideOuterTransaction =>
+        _requisitionsDb.Database.IsRelational() &&
+        _requisitionsDb.Database.CurrentTransaction is not null;
+
     public async Task<T> ExecuteAsync<T>(
         Func<CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default)

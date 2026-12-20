@@ -11,6 +11,7 @@ using Inventory.Domain.Entities;
 using Inventory.Infrastructure.Persistence;
 using Inventory.Infrastructure.Persistence.Repositories;
 using InventoryManagement.UnitTests.Inventory;
+using InventoryManagement.UnitTests.Notifications;
 using InventoryManagement.Api.Integrations;
 using Microsoft.EntityFrameworkCore;
 using Requisitions.Application.Contracts;
@@ -856,6 +857,111 @@ public class RequisitionIssuanceTests
         Assert.False(deliveryService.DispatchCalled);
     }
 
+    [Fact]
+    public async Task CreateAsync_PartialIssuance_RaisesPartiallyIssuedNotification()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            notificationSink: sink);
+
+        var issuance = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(
+            RequisitionFulfillmentNotificationKind.PartiallyIssued,
+            notification.Kind);
+        Assert.Equal(app.Requisition.Id, notification.RequisitionId);
+        Assert.Equal(issuance.Id, notification.DocumentId);
+        Assert.Equal(issuance.IssuanceNumber, notification.DocumentNumber);
+        Assert.Equal(app.IssuerId, notification.ActorEmployeeId);
+        Assert.Equal(app.IssuerId, notification.IssuedByEmployeeId);
+        Assert.False(notification.IsFullyFulfilled);
+    }
+
+    [Fact]
+    public async Task CreateAsync_FullIssuance_RaisesFullyIssuedNotification()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            notificationSink: sink);
+
+        var issuance = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 5m),
+            app.IssuerId);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(
+            RequisitionFulfillmentNotificationKind.FullyIssued,
+            notification.Kind);
+        Assert.True(notification.IsFullyFulfilled);
+        Assert.Equal(issuance.Id, notification.DocumentId);
+        Assert.Equal(issuance.IssuanceNumber, notification.DocumentNumber);
+        Assert.Equal(app.IssuerId, notification.IssuedByEmployeeId);
+    }
+
+    [Fact]
+    public async Task CreateAsync_Replay_RaisesNotificationOnlyOnce()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            notificationSink: sink);
+        var request = app.CreateRequest(quantity: 3m);
+
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            request,
+            app.IssuerId);
+        await app.Service.CreateAsync(
+            app.Requisition.Id,
+            request,
+            app.IssuerId);
+
+        Assert.Single(sink.Notifications);
+    }
+
+    [Fact]
+    public async Task CreateAsync_RejectedIssuance_DoesNotRaiseNotification()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            requestedQuantity: 5m,
+            stockQuantity: 2m,
+            notificationSink: sink);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.Service.CreateAsync(
+                app.Requisition.Id,
+                app.CreateRequest(quantity: 5m),
+                app.IssuerId));
+
+        Assert.Empty(sink.Notifications);
+    }
+
+    [Fact]
+    public async Task CreateAsync_NotificationFailure_DoesNotFailCommittedIssuance()
+    {
+        var sink = new RecordingRequisitionNotificationSink
+        {
+            Failure = new InvalidOperationException("Notification down.")
+        };
+        await using var app = await RequisitionIssuanceTestApp.CreateAsync(
+            notificationSink: sink);
+
+        var issuance = await app.Service.CreateAsync(
+            app.Requisition.Id,
+            app.CreateRequest(quantity: 3m),
+            app.IssuerId);
+
+        Assert.Equal("Issued", issuance.Status);
+        Assert.Equal(
+            1,
+            await app.RequisitionsDb.RequisitionIssuances.CountAsync());
+    }
+
     private sealed class RequisitionIssuanceTestApp : IAsyncDisposable
     {
         private RequisitionIssuanceTestApp(
@@ -871,7 +977,8 @@ public class RequisitionIssuanceTests
             InventoryItem? item2,
             StorageLocation locationA,
             StorageLocation locationB,
-            Guid issuerId)
+            Guid issuerId,
+            RecordingRequisitionNotificationSink notificationSink)
         {
             RequisitionsDb = requisitionsDb;
             InventoryDb = inventoryDb;
@@ -886,6 +993,7 @@ public class RequisitionIssuanceTests
             LocationA = locationA;
             LocationB = locationB;
             IssuerId = issuerId;
+            NotificationSink = notificationSink;
         }
 
         public RequisitionsDbContext RequisitionsDb { get; }
@@ -914,6 +1022,8 @@ public class RequisitionIssuanceTests
 
         public Guid IssuerId { get; }
 
+        public RecordingRequisitionNotificationSink NotificationSink { get; }
+
         public static async Task<RequisitionIssuanceTestApp> CreateAsync(
             RequisitionStatus status = RequisitionStatus.Approved,
             decimal requestedQuantity = 5m,
@@ -921,8 +1031,10 @@ public class RequisitionIssuanceTests
             DeliveryStatus? deliveryStatus = null,
             bool withSecondItem = false,
             decimal secondRequestedQuantity = 5m,
-            decimal secondStockQuantity = 10m)
+            decimal secondStockQuantity = 10m,
+            RecordingRequisitionNotificationSink? notificationSink = null)
         {
+            notificationSink ??= new RecordingRequisitionNotificationSink();
             var requisitionsDb = new RequisitionsDbContext(
                 new DbContextOptionsBuilder<RequisitionsDbContext>()
                     .UseInMemoryDatabase(
@@ -1113,7 +1225,8 @@ public class RequisitionIssuanceTests
                         issuerId,
                         departmentId,
                         [])),
-                new FakeProcessingDepartmentDirectory(departmentId));
+                new FakeProcessingDepartmentDirectory(departmentId),
+                notificationSink);
 
             return new RequisitionIssuanceTestApp(
                 requisitionsDb,
@@ -1128,7 +1241,8 @@ public class RequisitionIssuanceTests
                 item2,
                 locationA,
                 locationB,
-                issuerId);
+                issuerId,
+                notificationSink);
         }
 
         public CreateRequisitionIssuanceRequest CreateRequest(

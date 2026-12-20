@@ -8,6 +8,7 @@ using Inventory.Domain.Entities;
 using Inventory.Infrastructure.Persistence;
 using Inventory.Infrastructure.Persistence.Repositories;
 using InventoryManagement.UnitTests.Inventory;
+using InventoryManagement.UnitTests.Notifications;
 using InventoryManagement.Api.Integrations;
 using Microsoft.EntityFrameworkCore;
 using Requisitions.Application.Contracts;
@@ -250,6 +251,81 @@ public class RequisitionReturnAndCorrectionTests
         Assert.Contains("would exceed", exception.Message);
     }
 
+    [Fact]
+    public async Task Return_RaisesIssuanceReturnedNotificationOnce()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await ReturnCorrectionTestApp.CreateAsync(sink);
+        var request = app.CreateReturnRequest(2m);
+
+        var response = await app.ReturnService.CreateAsync(
+            app.Issuance.Id,
+            request);
+        await app.ReturnService.CreateAsync(app.Issuance.Id, request);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(
+            RequisitionFulfillmentNotificationKind.IssuanceReturned,
+            notification.Kind);
+        Assert.Equal(app.Issuance.RequisitionId, notification.RequisitionId);
+        Assert.Equal(response.Id, notification.DocumentId);
+        Assert.Equal(response.ReferenceNumber, notification.DocumentNumber);
+        Assert.Equal(app.EmployeeId, notification.ActorEmployeeId);
+        Assert.Equal(
+            app.Issuance.IssuedByEmployeeId,
+            notification.IssuedByEmployeeId);
+        Assert.Equal(
+            app.Issuance.IssuanceNumber,
+            notification.SourceDocumentNumber);
+    }
+
+    [Fact]
+    public async Task Correction_RaisesIssuanceCorrectedNotificationOnce()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await ReturnCorrectionTestApp.CreateAsync(sink);
+        var request = app.CreateCorrectionRequest(3m);
+
+        var response = await app.CorrectionService.CreateAsync(
+            app.Issuance.Id,
+            request,
+            app.EmployeeId);
+        await app.CorrectionService.CreateAsync(
+            app.Issuance.Id,
+            request,
+            app.EmployeeId);
+
+        var notification = Assert.Single(sink.Notifications);
+        Assert.Equal(
+            RequisitionFulfillmentNotificationKind.IssuanceCorrected,
+            notification.Kind);
+        Assert.Equal(app.Issuance.RequisitionId, notification.RequisitionId);
+        Assert.Equal(response.Id, notification.DocumentId);
+        Assert.Equal(response.ReferenceNumber, notification.DocumentNumber);
+        Assert.Equal(app.EmployeeId, notification.ActorEmployeeId);
+        Assert.Equal(
+            app.Issuance.IssuedByEmployeeId,
+            notification.IssuedByEmployeeId);
+        Assert.Equal(
+            app.Issuance.IssuanceNumber,
+            notification.SourceDocumentNumber);
+    }
+
+    [Fact]
+    public async Task RejectedCorrection_DoesNotRaiseNotification()
+    {
+        var sink = new RecordingRequisitionNotificationSink();
+        await using var app = await ReturnCorrectionTestApp.CreateAsync(sink);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.CorrectionService.CreateAsync(
+                app.Issuance.Id,
+                app.CreateCorrectionRequest(5m),
+                app.EmployeeId));
+
+        Assert.Empty(sink.Notifications);
+    }
+
     private sealed class ReturnProcessingDepartment(Guid departmentId) : IProcessingDepartmentDirectory
     {
         public Task<Guid?> GetProcessingDepartmentIdAsync(CancellationToken cancellationToken = default) =>
@@ -278,7 +354,8 @@ public class RequisitionReturnAndCorrectionTests
             RequisitionIssuance issuance,
             InventoryItem item,
             StorageLocation location,
-            Guid employeeId)
+            Guid employeeId,
+            RecordingRequisitionNotificationSink notificationSink)
         {
             _requisitionsDb = requisitionsDb;
             _inventoryDb = inventoryDb;
@@ -290,6 +367,7 @@ public class RequisitionReturnAndCorrectionTests
             Item = item;
             Location = location;
             EmployeeId = employeeId;
+            NotificationSink = notificationSink;
         }
 
         public InventoryService InventoryService { get; }
@@ -306,8 +384,12 @@ public class RequisitionReturnAndCorrectionTests
 
         public Guid EmployeeId { get; }
 
-        public static async Task<ReturnCorrectionTestApp> CreateAsync()
+        public RecordingRequisitionNotificationSink NotificationSink { get; }
+
+        public static async Task<ReturnCorrectionTestApp> CreateAsync(
+            RecordingRequisitionNotificationSink? notificationSink = null)
         {
+            notificationSink ??= new RecordingRequisitionNotificationSink();
             var requisitionsDb = new RequisitionsDbContext(
                 new DbContextOptionsBuilder<RequisitionsDbContext>()
                     .UseInMemoryDatabase(
@@ -448,7 +530,8 @@ public class RequisitionReturnAndCorrectionTests
                 unitOfWork,
                 new ReturnProcessingDepartment(departmentId),
                 new StandaloneReturnScope(),
-                accessContextProvider);
+                accessContextProvider,
+                notificationSink);
 
             var correctionService =
                 new RequisitionIssuanceCorrectionService(
@@ -461,7 +544,8 @@ public class RequisitionReturnAndCorrectionTests
                     inventoryAdapter,
                     unitOfWork,
                     requisitionRepository,
-                    accessContextProvider);
+                    accessContextProvider,
+                    notificationSink);
 
             return new ReturnCorrectionTestApp(
                 requisitionsDb,
@@ -473,7 +557,8 @@ public class RequisitionReturnAndCorrectionTests
                 issuance,
                 item,
                 location,
-                employeeId);
+                employeeId,
+                notificationSink);
         }
 
         public CreateRequisitionIssuanceReturnRequest CreateReturnRequest(
