@@ -400,6 +400,10 @@ builder.Services.AddScoped<
     PlanningInventoryLookup>();
 
 builder.Services.AddScoped<
+    Planning.Application.Contracts.IPlanningInventoryCodeLookup,
+    PlanningInventoryLookup>();
+
+builder.Services.AddScoped<
     Planning.Application.Contracts.IPlanningEmployeeLookup,
     PlanningEmployeeLookup>();
 

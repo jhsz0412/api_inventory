@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.Ppmps;
+using Planning.Application.Services.Spreadsheets;
 
 namespace Planning.Presentation.Controllers;
 
@@ -12,6 +13,53 @@ public sealed class PpmpsController(
     IPpmpService ppmpService,
     IPpmpApprovalCoordinator approvalCoordinator) : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:planning.ppmp.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] PpmpSpreadsheetService spreadsheet,
+        [FromQuery] Guid? fiscalYearId,
+        [FromQuery] Guid? departmentId,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        PlanningSpreadsheetActions.ExportAsync(this, async () =>
+            await spreadsheet.ExportAsync(new(fiscalYearId, departmentId, status), cancellationToken));
+
+    [HttpGet("{id:guid}/export")]
+    [Authorize(Policy = "permission:planning.ppmp.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<IActionResult> ExportOne(
+        Guid id,
+        [FromServices] PpmpSpreadsheetService spreadsheet,
+        CancellationToken cancellationToken) =>
+        PlanningSpreadsheetActions.ExportAsync(this, () => spreadsheet.ExportOneAsync(id, cancellationToken));
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:planning.ppmp.read")]
+    [Authorize(Policy = "permission:planning.ppmp.create")]
+    [Authorize(Policy = "permission:planning.ppmp.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] PpmpSpreadsheetService spreadsheet) =>
+        PlanningSpreadsheetActions.Download(this, spreadsheet.CreateTemplate());
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:planning.ppmp.read")]
+    [Authorize(Policy = "permission:planning.ppmp.create")]
+    [Authorize(Policy = "permission:planning.ppmp.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(PlanningImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] PpmpSpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        PlanningSpreadsheetActions.ImportAsync(this, file, stream => spreadsheet.ImportAsync(stream, cancellationToken));
+
     [HttpGet]
     [Authorize(Policy = "permission:planning.ppmp.read")]
     public async Task<ActionResult<IReadOnlyList<PpmpResponse>>> GetAll(

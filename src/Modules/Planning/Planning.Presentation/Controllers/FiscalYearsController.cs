@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using Planning.Application.Contracts;
 using Planning.Application.DTOs.FiscalYears;
+using Planning.Application.Services.Spreadsheets;
 
 namespace Planning.Presentation.Controllers;
 
@@ -10,6 +12,42 @@ namespace Planning.Presentation.Controllers;
 public sealed class FiscalYearsController(
     IFiscalYearService fiscalYearService) : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:planning.fiscal-years.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] FiscalYearSpreadsheetService spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        PlanningSpreadsheetActions.ExportAsync(this, async () =>
+            await spreadsheet.ExportAsync(search, status, cancellationToken));
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:planning.fiscal-years.read")]
+    [Authorize(Policy = "permission:planning.fiscal-years.create")]
+    [Authorize(Policy = "permission:planning.fiscal-years.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] FiscalYearSpreadsheetService spreadsheet) =>
+        PlanningSpreadsheetActions.Download(this, spreadsheet.CreateTemplate());
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:planning.fiscal-years.read")]
+    [Authorize(Policy = "permission:planning.fiscal-years.create")]
+    [Authorize(Policy = "permission:planning.fiscal-years.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(PlanningImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] FiscalYearSpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        PlanningSpreadsheetActions.ImportAsync(this, file, stream => spreadsheet.ImportAsync(stream, cancellationToken));
+
     [HttpGet]
     [Authorize(Policy = "permission:planning.fiscal-years.read")]
     public async Task<ActionResult<IReadOnlyList<FiscalYearResponse>>> GetAll(
