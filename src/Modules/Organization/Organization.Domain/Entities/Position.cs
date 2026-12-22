@@ -1,7 +1,7 @@
 ﻿
 namespace Organization.Domain.Entities;
 
-public sealed class Position
+public sealed class Position : IOrganizationDirectoryEntry
 {
     public Guid Id { get; private set; }
     public string Code { get; private set; } = string.Empty;

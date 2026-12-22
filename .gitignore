@@ -16,6 +16,7 @@ artifacts/
 src/InventoryManagement.Api/appsettings.json
 src/InventoryManagement.Api/appsettings.Development.json
 **/Properties/launchSettings.json
+/src/InventoryManagement.Api/Properties/PublishProfiles/
 .env
 .env.*
 !.env.example

@@ -244,7 +244,7 @@ public sealed class EmployeesController(
             return File(
                 fileContent,
                 SpreadsheetContentType,
-                $"employees-{DateTime.UtcNow:yyyyMMdd}.xlsx");
+                OrganizationExportFileName.Create("employees", status));
         }
         catch (ArgumentException exception)
         {
@@ -277,7 +277,7 @@ public sealed class EmployeesController(
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Import(
-        [FromForm] IFormFile? file,
+        IFormFile? file,
         CancellationToken cancellationToken)
     {
         if (file is null || file.Length == 0)

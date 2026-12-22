@@ -1,5 +1,8 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Organization.Application.DTOs.Directory;
+using Organization.Application.Services.Directory;
+using Organization.Domain.Entities;
 using Organization.Application.DTOs.Departments;
 using Organization.Application.Services.Departments;
 using Microsoft.AspNetCore.Authorization;
@@ -12,6 +15,38 @@ namespace Organization.Presentation.Controllers;
 public sealed class DepartmentsController(
     IDepartmentService departmentService) : ControllerBase
 {
+    [HttpGet("export")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] DirectorySpreadsheetService<Department> spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        DirectorySpreadsheetActions.ExportAsync(this, spreadsheet, search, status, cancellationToken);
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:departments.create")]
+    [Authorize(Policy = "permission:departments.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate(
+        [FromServices] DirectorySpreadsheetService<Department> spreadsheet) =>
+        DirectorySpreadsheetActions.Template(this, spreadsheet);
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:departments.create")]
+    [Authorize(Policy = "permission:departments.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(DirectoryImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] DirectorySpreadsheetService<Department> spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        DirectorySpreadsheetActions.ImportAsync(this, spreadsheet, file, cancellationToken);
+
     [HttpGet]
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)

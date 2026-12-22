@@ -1,5 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
+using Organization.Application.DTOs.Directory;
+using Organization.Application.Services.Directory;
+using Organization.Domain.Entities;
 using Organization.Application.DTOs.Groups;
 using Organization.Application.Services.Groups;
 
@@ -11,6 +15,37 @@ namespace Organization.Presentation.Controllers;
 public sealed class GroupsController(
     IGroupService groupService) : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:groups.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] DirectorySpreadsheetService<Group> spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        DirectorySpreadsheetActions.ExportAsync(this, spreadsheet, search, status, cancellationToken);
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:groups.manage")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate(
+        [FromServices] DirectorySpreadsheetService<Group> spreadsheet) =>
+        DirectorySpreadsheetActions.Template(this, spreadsheet);
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:groups.manage")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(DirectoryImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] DirectorySpreadsheetService<Group> spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        DirectorySpreadsheetActions.ImportAsync(this, spreadsheet, file, cancellationToken);
+
     [HttpGet]
     [Authorize(Policy = "permission:groups.read")]
     public async Task<IActionResult> GetAll(

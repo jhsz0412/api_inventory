@@ -19,9 +19,11 @@ public class OrganizationControllerAuthorizationTests
     {
         { typeof(GroupsController), nameof(GroupsController.GetAll), "permission:groups.read" },
         { typeof(GroupsController), nameof(GroupsController.GetById), "permission:groups.read" },
+        { typeof(GroupsController), nameof(GroupsController.Export), "permission:groups.read" },
         { typeof(GroupMembersController), nameof(GroupMembersController.GetMembers), "permission:groups.read" },
         { typeof(PositionsController), nameof(PositionsController.GetAll), "permission:positions.read" },
-        { typeof(PositionsController), nameof(PositionsController.GetById), "permission:positions.read" }
+        { typeof(PositionsController), nameof(PositionsController.GetById), "permission:positions.read" },
+        { typeof(PositionsController), nameof(PositionsController.Export), "permission:positions.read" }
     };
 
     public static TheoryData<Type, string, string> ManageActions => new()
@@ -29,12 +31,16 @@ public class OrganizationControllerAuthorizationTests
         { typeof(GroupsController), nameof(GroupsController.Create), "permission:groups.manage" },
         { typeof(GroupsController), nameof(GroupsController.Update), "permission:groups.manage" },
         { typeof(GroupsController), nameof(GroupsController.UpdateStatus), "permission:groups.manage" },
+        { typeof(GroupsController), nameof(GroupsController.DownloadImportTemplate), "permission:groups.manage" },
+        { typeof(GroupsController), nameof(GroupsController.Import), "permission:groups.manage" },
         { typeof(GroupMembersController), nameof(GroupMembersController.AddMembers), "permission:groups.manage" },
         { typeof(GroupMembersController), nameof(GroupMembersController.CopyMembers), "permission:groups.manage" },
         { typeof(GroupMembersController), nameof(GroupMembersController.RemoveMember), "permission:groups.manage" },
         { typeof(PositionsController), nameof(PositionsController.Create), "permission:positions.manage" },
         { typeof(PositionsController), nameof(PositionsController.Update), "permission:positions.manage" },
-        { typeof(PositionsController), nameof(PositionsController.UpdateStatus), "permission:positions.manage" }
+        { typeof(PositionsController), nameof(PositionsController.UpdateStatus), "permission:positions.manage" },
+        { typeof(PositionsController), nameof(PositionsController.DownloadImportTemplate), "permission:positions.manage" },
+        { typeof(PositionsController), nameof(PositionsController.Import), "permission:positions.manage" }
     };
 
     [Theory]
@@ -68,6 +74,28 @@ public class OrganizationControllerAuthorizationTests
 
         Assert.NotNull(authorize);
         Assert.Null(authorize.Policy);
+    }
+
+    [Theory]
+    [InlineData(nameof(DepartmentsController.Export), false)]
+    [InlineData(nameof(DepartmentsController.Import), true)]
+    [InlineData(nameof(DepartmentsController.DownloadImportTemplate), true)]
+    public void DepartmentSpreadsheetActions_RequireTheExpectedPermissions(
+        string actionName,
+        bool requiresWritePermissions)
+    {
+        var controller = typeof(DepartmentsController);
+        var action = controller.GetMethod(actionName)!;
+        var policies = controller.GetCustomAttributes<AuthorizeAttribute>()
+            .Concat(action.GetCustomAttributes<AuthorizeAttribute>())
+            .Select(attribute => attribute.Policy)
+            .Order()
+            .ToArray();
+
+        string[] expected = requiresWritePermissions
+            ? ["permission:departments.create", "permission:departments.read", "permission:departments.update"]
+            : ["permission:departments.read"];
+        Assert.Equal(expected, policies);
     }
 
     [Theory]
