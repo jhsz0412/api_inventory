@@ -11,6 +11,43 @@ namespace Inventory.Presentation.Controllers;
 [Route("api/inventory/categories")]
 public sealed class InventoryCategoriesController : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:inventory.categories.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public Task<IActionResult> Export(
+        [FromServices] InventorySpreadsheetService spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        InventorySpreadsheetActions.ExportAsync(
+            this, spreadsheet, InventoryWorksheet.Categories, new(search, status, null), cancellationToken);
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:inventory.categories.read")]
+    [Authorize(Policy = "permission:inventory.categories.create")]
+    [Authorize(Policy = "permission:inventory.categories.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] InventorySpreadsheetService spreadsheet) =>
+        InventorySpreadsheetActions.Template(this, spreadsheet, InventoryWorksheet.Categories);
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:inventory.categories.read")]
+    [Authorize(Policy = "permission:inventory.categories.create")]
+    [Authorize(Policy = "permission:inventory.categories.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(InventorySpreadsheetImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] InventorySpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        InventorySpreadsheetActions.ImportAsync(this, spreadsheet, InventoryWorksheet.Categories, file, cancellationToken);
+
     private readonly IInventoryService _inventoryService;
 
     public InventoryCategoriesController(IInventoryService inventoryService)
