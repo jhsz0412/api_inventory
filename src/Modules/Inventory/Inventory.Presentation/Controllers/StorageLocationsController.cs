@@ -10,6 +10,44 @@ namespace Inventory.Presentation.Controllers;
 [Route("api/inventory/storage-locations")]
 public sealed class StorageLocationsController : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:inventory.storage-locations.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public Task<IActionResult> Export(
+        [FromServices] InventorySpreadsheetService spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        [FromQuery] string? warehouseCode,
+        CancellationToken cancellationToken) =>
+        InventorySpreadsheetActions.ExportAsync(
+            this, spreadsheet, InventoryWorksheet.StorageLocations, new(search, status, warehouseCode), cancellationToken);
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:inventory.storage-locations.read")]
+    [Authorize(Policy = "permission:inventory.storage-locations.create")]
+    [Authorize(Policy = "permission:inventory.storage-locations.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] InventorySpreadsheetService spreadsheet) =>
+        InventorySpreadsheetActions.Template(this, spreadsheet, InventoryWorksheet.StorageLocations);
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:inventory.storage-locations.read")]
+    [Authorize(Policy = "permission:inventory.storage-locations.create")]
+    [Authorize(Policy = "permission:inventory.storage-locations.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(InventorySpreadsheetImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] InventorySpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        InventorySpreadsheetActions.ImportAsync(this, spreadsheet, InventoryWorksheet.StorageLocations, file, cancellationToken);
+
     private readonly IInventoryService _inventoryService;
 
     public StorageLocationsController(

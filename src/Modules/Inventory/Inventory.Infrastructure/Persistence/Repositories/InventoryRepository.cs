@@ -186,10 +186,11 @@ public sealed class InventoryRepository : IInventoryRepository
             return await GetNextStockNumberInMemoryAsync(cancellationToken);
         }
 
-        await using var transaction =
-            await _context.Database.BeginTransactionAsync(
+        await using var transaction = _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable,
-                cancellationToken);
+                cancellationToken)
+            : null;
 
         // MERGE with HOLDLOCK (inside a serializable transaction) serializes
         // concurrent reservations on the single counter row, so two callers can
@@ -223,7 +224,8 @@ public sealed class InventoryRepository : IInventoryRepository
                 "can be assigned.");
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
 
         return InventoryItemNumberSequence.FormatStockNumber(nextNumber);
     }

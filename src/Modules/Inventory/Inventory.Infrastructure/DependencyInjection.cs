@@ -2,6 +2,7 @@
 using Inventory.Application.Services;
 using Inventory.Infrastructure.Persistence;
 using Inventory.Infrastructure.Persistence.Repositories;
+using Inventory.Infrastructure.Spreadsheets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +25,9 @@ public static class DependencyInjection
 
         services.AddScoped<IInventoryRepository, InventoryRepository>();
         services.AddScoped<IInventoryService, InventoryService>();
+        services.AddScoped<InventorySpreadsheetService>();
+        services.AddScoped<IInventorySpreadsheetData, InventorySpreadsheetData>();
+        services.AddScoped<IInventorySpreadsheetCodec, ClosedXmlInventorySpreadsheetCodec>();
         services.AddScoped<
             Inventory.Application.Search.IInventoryItemSearchQuery,
             InventoryItemSearchQuery>();
