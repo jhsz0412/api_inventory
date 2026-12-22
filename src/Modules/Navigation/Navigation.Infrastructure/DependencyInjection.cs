@@ -25,6 +25,7 @@ public static class DependencyInjection
 
         services.AddScoped<IMenuItemRepository, MenuItemRepository>();
         services.AddScoped<IMenuItemService, MenuItemService>();
+        services.AddScoped<MenuSpreadsheetService>();
         return services;
     }
 }

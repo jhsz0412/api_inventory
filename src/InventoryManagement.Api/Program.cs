@@ -32,9 +32,14 @@ using Approvals.Application.Contracts;
 using Approvals.Infrastructure;
 using Approvals.Presentation.Controllers;
 using BuildingBlocks.Application.Security;
+using BuildingBlocks.Application.Spreadsheets;
+using Identity.Infrastructure.Persistence;
 using InventoryManagement.Api.BackgroundServices;
+using InventoryManagement.Api.Integrations.SettingsSpreadsheets;
 using Microsoft.AspNetCore.SignalR;
 using Navigation.Infrastructure;
+using Navigation.Infrastructure.Persistence;
+using Navigation.Application.Services;
 using Navigation.Presentation.Controllers;
 using Notifications.Application.Contracts;
 using Notifications.Infrastructure;
@@ -430,6 +435,16 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     IEmployeeAccountLookup,
     EmployeeAccountLookup>();
+
+builder.Services.AddScoped<IUserSpreadsheetEmployeeLookup, EmployeeAccountLookup>();
+builder.Services.AddScoped<
+    Navigation.Application.Interfaces.IMenuSpreadsheetGroupLookup,
+    GroupMenuAssignmentService>();
+builder.Services.AddScoped<ISettingsWorkbook, ClosedXmlSettingsWorkbook>();
+builder.Services.AddScoped<ISettingsImportTransaction<IdentitySpreadsheetService>,
+    SettingsImportTransaction<IdentitySpreadsheetService, IdentityDbContext>>();
+builder.Services.AddScoped<ISettingsImportTransaction<MenuSpreadsheetService>,
+    SettingsImportTransaction<MenuSpreadsheetService, NavigationDbContext>>();
 
 builder.Services.AddScoped<
     Organization.Application.Contracts.IEmployeeUserAccountSynchronizer,

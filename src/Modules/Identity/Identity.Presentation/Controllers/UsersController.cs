@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using BuildingBlocks.Application.Spreadsheets;
 using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 
@@ -18,6 +19,37 @@ public sealed class UsersController(
     UserSessionService sessions,
     IConfiguration configuration) : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] IdentitySpreadsheetService spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        SpreadsheetActions.ExportAsync(this, () =>
+            spreadsheet.ExportAsync(IdentityWorkbook.Users, search, status, cancellationToken));
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] IdentitySpreadsheetService spreadsheet) =>
+        SpreadsheetActions.Download(this, spreadsheet.CreateTemplate(IdentityWorkbook.Users));
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:identity.users.manage")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(SettingsImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] IdentitySpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        SpreadsheetActions.ImportAsync(this, file, stream => spreadsheet.ImportAsync(IdentityWorkbook.Users, stream, cancellationToken));
+
     public const string SessionCorsPolicy = "FrontendSession";
     private const string RefreshCookie = "__Secure-InventoryRefresh";
     private const string BrowserSessionHeader = "X-Inventory-Session";

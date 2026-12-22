@@ -30,6 +30,7 @@ public static class DependencyInjection
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IdentitySpreadsheetService>();
         services.AddScoped<IUserSessionRepository, UserSessionRepository>();
         services.AddScoped<UserSessionService>();
         services.TryAddSingleton(TimeProvider.System);
