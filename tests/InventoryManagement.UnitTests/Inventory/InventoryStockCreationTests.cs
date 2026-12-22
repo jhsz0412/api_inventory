@@ -28,6 +28,7 @@ public class InventoryStockCreationTests
         // Assert
         Assert.Equal(app.Item.Id, summary.InventoryItemId);
         Assert.Equal("ITEM-001", summary.ItemCode);
+        Assert.Equal(app.Item.StockNumber, summary.StockNumber);
         Assert.Equal("Item", summary.ItemName);
         Assert.Equal(50m, summary.QuantityOnHand);
         Assert.Equal(20m, summary.ReorderLevel);

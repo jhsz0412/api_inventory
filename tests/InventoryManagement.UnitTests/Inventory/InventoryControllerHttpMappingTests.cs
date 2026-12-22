@@ -76,6 +76,54 @@ public class InventoryControllerHttpMappingTests
     }
 
     [Fact]
+    public async Task MissingAccessContext_OnBarcodeLookup_MapsToForbidden()
+    {
+        // Arrange
+        var service = CreateService(
+            InventoryAccessTestData.MissingContextProvider());
+
+        // Act
+        var result = await new InventoryStockController(service)
+            .GetStockByBarcode("000001", default);
+
+        // Assert
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(403, objectResult.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvalidBarcode_MapsToBadRequest()
+    {
+        // Arrange
+        var service = CreateService(
+            InventoryAccessTestData.Provider("inventory.stock.read"));
+
+        // Act
+        var result = await new InventoryStockController(service)
+            .GetStockByBarcode("not-a-barcode", default);
+
+        // Assert
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(400, badRequest.StatusCode);
+    }
+
+    [Fact]
+    public async Task UnknownBarcode_MapsToNotFound()
+    {
+        // Arrange
+        var service = CreateService(
+            InventoryAccessTestData.Provider("inventory.stock.read"));
+
+        // Act
+        var result = await new InventoryStockController(service)
+            .GetStockByBarcode("999999", default);
+
+        // Assert
+        var notFound = Assert.IsType<NotFoundObjectResult>(result);
+        Assert.Equal(404, notFound.StatusCode);
+    }
+
+    [Fact]
     public async Task MissingAccessContext_OnTransfer_MapsToForbidden()
     {
         // Arrange

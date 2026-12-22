@@ -3,6 +3,7 @@ namespace Inventory.Application.DTOs;
 public sealed record InventoryStockBalanceSummaryResponse(
     Guid InventoryItemId,
     string ItemCode,
+    string StockNumber,
     string ItemName,
     decimal QuantityOnHand,
     decimal ReorderLevel,

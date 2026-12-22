@@ -85,6 +85,42 @@ public sealed class InventoryStockController : ControllerBase
         }
     }
 
+    [Authorize(Policy = "permission:inventory.stock.read")]
+    [HttpGet("by-barcode/{barcode}")]
+    [ProducesResponseType(
+        typeof(InventoryStockBalanceSummaryResponse),
+        StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetStockByBarcode(
+        [FromRoute] string barcode,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var summary = await _inventoryService.GetStockByBarcodeAsync(
+                barcode,
+                cancellationToken);
+
+            return Ok(summary);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+    }
+
     [Authorize(Policy = "permission:inventory.stock.receive")]
     [HttpPost]
     [ProducesResponseType(

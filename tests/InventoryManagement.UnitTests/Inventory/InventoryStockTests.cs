@@ -204,6 +204,7 @@ public class InventoryStockTests
 
         Assert.Equal(5m, item.QuantityOnHand);
         Assert.Equal(10m, item.ReorderLevel);
+        Assert.Equal(app.Item.StockNumber, item.StockNumber);
         Assert.Equal(InventoryStockStatuses.LowStock, item.Status);
         Assert.True(item.IsActive);
 
@@ -334,6 +335,74 @@ public class InventoryStockTests
         var summary = Assert.Single(summaries);
         Assert.False(summary.IsActive);
         Assert.Equal(InventoryStockStatuses.OutOfStock, summary.Status);
+    }
+
+    [Fact]
+    public async Task GetStockByBarcodeAsync_TrimsBarcodeAndReturnsStockSummary()
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+        await app.ReceiveAsync(5m);
+
+        // Act
+        var summary = await app.Service.GetStockByBarcodeAsync(
+            $"  {app.Item.StockNumber}  ");
+
+        // Assert
+        Assert.Equal(app.Item.Id, summary.InventoryItemId);
+        Assert.Equal(app.Item.ItemCode, summary.ItemCode);
+        Assert.Equal(app.Item.StockNumber, summary.StockNumber);
+        Assert.Equal(5m, summary.QuantityOnHand);
+        Assert.Equal(InventoryStockStatuses.LowStock, summary.Status);
+    }
+
+    [Fact]
+    public async Task GetStockByBarcodeAsync_InactiveItem_IsReturnedWithBarcode()
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+        app.OtherItem.Deactivate();
+        await app.Db.SaveChangesAsync();
+
+        // Act
+        var summary = await app.Service.GetStockByBarcodeAsync(
+            app.OtherItem.StockNumber);
+
+        // Assert
+        Assert.Equal(app.OtherItem.Id, summary.InventoryItemId);
+        Assert.Equal(app.OtherItem.StockNumber, summary.StockNumber);
+        Assert.False(summary.IsActive);
+        Assert.Equal(InventoryStockStatuses.OutOfStock, summary.Status);
+    }
+
+    [Fact]
+    public async Task GetStockByBarcodeAsync_UnknownBarcode_ThrowsKeyNotFoundException()
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+
+        // Act and assert
+        var exception = await Assert.ThrowsAsync<KeyNotFoundException>(
+            () => app.Service.GetStockByBarcodeAsync("999999"));
+
+        Assert.Contains("999999", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("12345")]
+    [InlineData("1234567")]
+    [InlineData("ABCDEF")]
+    public async Task GetStockByBarcodeAsync_InvalidBarcode_ThrowsArgumentException(
+        string barcode)
+    {
+        // Arrange
+        await using var app = await StockTestApp.CreateAsync();
+
+        // Act and assert
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => app.Service.GetStockByBarcodeAsync(barcode));
     }
 
     [Fact]

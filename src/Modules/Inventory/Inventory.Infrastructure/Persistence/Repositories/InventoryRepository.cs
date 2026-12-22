@@ -344,6 +344,7 @@ public sealed class InventoryRepository : IInventoryRepository
             select new InventoryStockBalanceSummaryResponse(
                 item.Id,
                 item.ItemCode,
+                item.StockNumber,
                 item.Name,
                 balance == null ? 0m : balance.QuantityOnHand,
                 item.ReorderLevel,
