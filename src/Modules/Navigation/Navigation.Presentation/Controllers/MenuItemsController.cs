@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using BuildingBlocks.Application.Spreadsheets;
 using Navigation.Application.DTOs;
 using Navigation.Application.Interfaces;
 using Navigation.Application.Services;
@@ -17,6 +18,41 @@ public sealed class MenuItemsController(
     IGroupMenuVisibilityService groupMenuVisibilityService,
     IGroupMenuAssignmentService groupMenuAssignmentService) : ControllerBase
 {
+    [HttpGet("export")]
+    [Authorize(Policy = "permission:navigation.menus.read")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> Export(
+        [FromServices] MenuSpreadsheetService spreadsheet,
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken) =>
+        SpreadsheetActions.ExportAsync(this, () =>
+            spreadsheet.ExportAsync(search, status, cancellationToken));
+
+    [HttpGet("import-template")]
+    [Authorize(Policy = "permission:navigation.menus.read")]
+    [Authorize(Policy = "permission:navigation.menus.create")]
+    [Authorize(Policy = "permission:navigation.menus.update")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult DownloadImportTemplate([FromServices] MenuSpreadsheetService spreadsheet) =>
+        SpreadsheetActions.Download(this, spreadsheet.CreateTemplate());
+
+    [HttpPost("import")]
+    [Authorize(Policy = "permission:navigation.menus.read")]
+    [Authorize(Policy = "permission:navigation.menus.create")]
+    [Authorize(Policy = "permission:navigation.menus.update")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(SettingsImportResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Import(
+        [FromServices] MenuSpreadsheetService spreadsheet,
+        IFormFile? file,
+        CancellationToken cancellationToken) =>
+        SpreadsheetActions.ImportAsync(this, file, stream => spreadsheet.ImportAsync(stream, cancellationToken));
+
     [HttpGet]
     [Authorize(Policy = "permission:navigation.menus.read")]
     public async Task<ActionResult<IReadOnlyList<MenuItemResponse>>> GetAll(

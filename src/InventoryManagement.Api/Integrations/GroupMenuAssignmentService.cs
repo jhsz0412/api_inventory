@@ -11,8 +11,20 @@ namespace InventoryManagement.Api.Integrations;
 public sealed class GroupMenuAssignmentService(
     OrganizationDbContext organizationDbContext,
     NavigationDbContext navigationDbContext)
-    : IGroupMenuAssignmentService
+    : IGroupMenuAssignmentService, IMenuSpreadsheetGroupLookup
 {
+    public async Task<IReadOnlyDictionary<string, Guid>> GetActiveGroupsByCodeAsync(
+        IReadOnlyCollection<string> codes, CancellationToken cancellationToken)
+    {
+        if (codes.Count == 0)
+            return new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+
+        return await organizationDbContext.Groups.AsNoTracking()
+            .Where(group => group.IsActive && codes.Contains(group.Code))
+            .ToDictionaryAsync(group => group.Code, group => group.Id,
+                StringComparer.OrdinalIgnoreCase, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<MenuItemResponse>> GetAssignedMenuItemsAsync(
         Guid groupId,
         CancellationToken cancellationToken = default)
