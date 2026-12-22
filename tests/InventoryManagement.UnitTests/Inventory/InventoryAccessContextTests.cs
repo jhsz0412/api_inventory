@@ -33,6 +33,8 @@ public class InventoryAccessContextTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => denied.GetStockBalanceSummariesAsync(null, null));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => denied.GetStockByBarcodeAsync(app.Item.StockNumber));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => denied.GetStockCardAsync(app.Item.Id, null));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => denied.GetWarehousesAsync());

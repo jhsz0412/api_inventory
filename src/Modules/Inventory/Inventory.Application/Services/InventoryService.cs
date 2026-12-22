@@ -484,6 +484,47 @@ public sealed class InventoryService : IInventoryService
             .ToArray();
     }
 
+    public async Task<InventoryStockBalanceSummaryResponse> GetStockByBarcodeAsync(
+        string barcode,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureAccessContextAsync(cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(barcode))
+        {
+            throw new ArgumentException(
+                "Barcode is required.",
+                nameof(barcode));
+        }
+
+        var normalizedBarcode = barcode.Trim();
+
+        if (normalizedBarcode.Length != 6 ||
+            !normalizedBarcode.All(char.IsAsciiDigit))
+        {
+            throw new ArgumentException(
+                "Barcode must be the six-digit stock number.",
+                nameof(barcode));
+        }
+
+        var item = await _repository.GetItemByStockNumberAsync(
+            normalizedBarcode,
+            cancellationToken);
+
+        if (item is null)
+        {
+            throw new KeyNotFoundException(
+                $"No inventory stock was found for barcode " +
+                $"'{normalizedBarcode}'.");
+        }
+
+        var summaries = await _repository.GetStockBalanceSummariesAsync(
+            item.Id,
+            cancellationToken);
+
+        return summaries.Single();
+    }
+
     public async Task<InventoryStockCardResponse> GetStockCardAsync(
         Guid? inventoryItemId,
         string? stockNumber,
@@ -1437,6 +1478,7 @@ public sealed class InventoryService : IInventoryService
         return new InventoryStockBalanceSummaryResponse(
             item.Id,
             item.ItemCode,
+            item.StockNumber,
             item.Name,
             aggregateBalance.QuantityOnHand,
             item.ReorderLevel,

@@ -75,6 +75,10 @@ public interface IInventoryService
             string? status,
             CancellationToken cancellationToken = default);
 
+    Task<InventoryStockBalanceSummaryResponse> GetStockByBarcodeAsync(
+        string barcode,
+        CancellationToken cancellationToken = default);
+
     Task<InventoryStockCardResponse> GetStockCardAsync(
         Guid? inventoryItemId,
         string? stockNumber,
