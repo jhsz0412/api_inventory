@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Organization.Application.Contracts;
 using Organization.Application.Services.Departments;
+using Organization.Application.Services.Directory;
 using Organization.Application.Services.Employees;
 using Organization.Application.Services.GroupMembers;
 using Organization.Application.Services.Groups;
@@ -35,6 +36,9 @@ public static class DependencyInjection
 
         services.AddScoped<IPositionRepository, PositionRepository>();
         services.AddScoped<IPositionService, PositionService>();
+        services.AddScoped(typeof(IDirectorySpreadsheetRepository<>), typeof(DirectorySpreadsheetRepository<>));
+        services.AddScoped(typeof(DirectorySpreadsheetService<>));
+        services.AddScoped<IDirectorySpreadsheetCodec, ClosedXmlDirectorySpreadsheetCodec>();
         services.AddScoped<IEmployeeRepository, EmployeeRepository>();
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<

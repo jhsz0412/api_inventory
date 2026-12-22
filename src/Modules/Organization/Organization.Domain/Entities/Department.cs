@@ -1,7 +1,7 @@
 ﻿
 namespace Organization.Domain.Entities;
 
-public sealed class Department
+public sealed class Department : IOrganizationDirectoryEntry
 {
     public Guid Id { get; private set; }
 
