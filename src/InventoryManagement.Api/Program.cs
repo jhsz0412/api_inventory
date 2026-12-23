@@ -12,10 +12,17 @@ using Identity.Presentation.Controllers;
 using Inventory.Infrastructure;
 using Inventory.Presentation.Controllers;
 using InventoryManagement.Api.Authorization;
+using InventoryManagement.Api.Errors;
 using InventoryManagement.Api.Integrations;
+using InventoryManagement.Api.Middleware;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
+using System.Globalization;
+using System.Net;
+using System.Threading.RateLimiting;
 using Microsoft.OpenApi;
 using Organization.Infrastructure;
 using Planning.Infrastructure;
@@ -52,6 +59,95 @@ using System.Text.Json;
 
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+    // Loopback proxies are trusted by default. Additional reverse proxies are
+    // configured through ReverseProxy:KnownProxies.
+    var knownProxies = builder.Configuration
+        .GetSection("ReverseProxy:KnownProxies")
+        .Get<string[]>() ?? [];
+
+    foreach (var proxy in knownProxies)
+    {
+        if (IPAddress.TryParse(proxy, out var address))
+        {
+            options.KnownProxies.Add(address);
+        }
+    }
+});
+
+builder.Services.AddProblemDetails();
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
+        httpContext =>
+        {
+            if (httpContext.Request.Path.StartsWithSegments("/health"))
+            {
+                return RateLimitPartition.GetNoLimiter("health");
+            }
+
+            var partitionKey = httpContext.User.Identity?.IsAuthenticated == true
+                ? $"user:{httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? httpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub)
+                    ?? GetClientIp(httpContext)}"
+                : $"ip:{GetClientIp(httpContext)}";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 120,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
+        });
+
+    options.AddPolicy("auth", httpContext =>
+    {
+        var partitionKey = $"auth-ip:{GetClientIp(httpContext)}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+            new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Ceiling(retryAfter.TotalSeconds)
+                    .ToString(CultureInfo.InvariantCulture);
+        }
+
+        await Results.Problem(
+                statusCode: StatusCodes.Status429TooManyRequests,
+                title: "Too many requests.",
+                detail: "Too many requests. Please try again later.",
+                extensions: new Dictionary<string, object?>
+                {
+                    ["traceId"] = context.HttpContext.TraceIdentifier
+                })
+            .ExecuteAsync(context.HttpContext);
+    };
+});
 
 builder.Services.AddCors(options =>
 {
@@ -543,18 +639,28 @@ builder.Services.AddScoped<
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+
+app.UseExceptionHandler();
+
+app.UseMiddleware<SecurityHeadersMiddleware>();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
-
+else
+{
+    app.UseHsts();
+}
 
 app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 
@@ -572,3 +678,6 @@ app.MapHub<NotificationsHub>("/hubs/notifications", options =>
     options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
+
+static string GetClientIp(HttpContext httpContext) =>
+    httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";

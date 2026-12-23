@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using BuildingBlocks.Application.Spreadsheets;
 using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
@@ -184,6 +185,7 @@ public sealed class UsersController(
 
     [AllowAnonymous]
     [EnableCors(SessionCorsPolicy)]
+    [EnableRateLimiting("auth")]
     [HttpPost("/api/identity/login")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
@@ -218,6 +220,7 @@ public sealed class UsersController(
 
     [AllowAnonymous]
     [EnableCors(SessionCorsPolicy)]
+    [EnableRateLimiting("auth")]
     [HttpPost("/api/identity/refresh")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
