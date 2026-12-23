@@ -15,10 +15,13 @@ using BuildingBlocks.Application.Caching;
 using InventoryManagement.Api.Authorization;
 using InventoryManagement.Api.Caching;
 using InventoryManagement.Api.Errors;
+using InventoryManagement.Api.HealthChecks;
 using InventoryManagement.Api.Integrations;
 using InventoryManagement.Api.Middleware;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -47,6 +50,7 @@ using Identity.Infrastructure.Persistence;
 using InventoryManagement.Api.BackgroundServices;
 using InventoryManagement.Api.Integrations.SettingsSpreadsheets;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Navigation.Infrastructure;
 using Navigation.Infrastructure.Persistence;
 using Navigation.Application.Services;
@@ -71,7 +75,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
 
     // Loopback proxies are trusted by default. Additional reverse proxies are
-    // configured through ReverseProxy:KnownProxies.
+    // configured through ReverseProxy:KnownProxies (IP addresses) and
+    // ReverseProxy:KnownNetworks (CIDR ranges, for example 172.28.0.0/16).
     var knownProxies = builder.Configuration
         .GetSection("ReverseProxy:KnownProxies")
         .Get<string[]>() ?? [];
@@ -83,13 +88,26 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
             options.KnownProxies.Add(address);
         }
     }
+
+    var knownNetworks = builder.Configuration
+        .GetSection("ReverseProxy:KnownNetworks")
+        .Get<string[]>() ?? [];
+
+    foreach (var network in knownNetworks)
+    {
+        if (System.Net.IPNetwork.TryParse(network, out var parsedNetwork))
+        {
+            options.KnownIPNetworks.Add(parsedNetwork);
+        }
+    }
 });
 
 var redisConnectionString = builder.Configuration["Redis:ConnectionString"];
+var redisConfigured = !string.IsNullOrWhiteSpace(redisConnectionString);
 
-if (!string.IsNullOrWhiteSpace(redisConnectionString))
+if (redisConfigured)
 {
-    var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
+    var redisOptions = ConfigurationOptions.Parse(redisConnectionString!);
     redisOptions.AbortOnConnectFail = false;
 
     builder.Services.AddStackExchangeRedisCache(options =>
@@ -104,6 +122,34 @@ else
 }
 
 builder.Services.AddSingleton<ICacheService, DistributedCacheService>();
+
+// Shared key ring so tokens protected by one instance (for example SignalR
+// connection tokens) can be validated by another instance behind a load
+// balancer. Only persisted to disk when DataProtection:KeysPath is configured.
+var dataProtectionBuilder = builder.Services
+    .AddDataProtection()
+    .SetApplicationName("InventoryManagement");
+
+var dataProtectionKeysPath =
+    builder.Configuration["DataProtection:KeysPath"];
+
+if (!string.IsNullOrWhiteSpace(dataProtectionKeysPath))
+{
+    var keysDirectory = new DirectoryInfo(dataProtectionKeysPath);
+    Directory.CreateDirectory(keysDirectory.FullName);
+    dataProtectionBuilder.PersistKeysToFileSystem(keysDirectory);
+}
+
+var healthChecksBuilder = builder.Services
+    .AddHealthChecks()
+    .AddCheck<SqlServerHealthCheck>("sqlserver", tags: ["ready"]);
+
+if (redisConfigured)
+{
+    healthChecksBuilder.AddCheck<RedisCacheHealthCheck>(
+        "redis",
+        tags: ["ready"]);
+}
 
 builder.Services.AddProblemDetails();
 
@@ -231,13 +277,23 @@ builder.Services
     .AddApplicationPart(
         typeof(NotificationsController).Assembly);
 
-builder.Services
+var signalRBuilder = builder.Services
     .AddSignalR()
     .AddJsonProtocol(options =>
     {
         options.PayloadSerializerOptions.PropertyNamingPolicy =
             JsonNamingPolicy.CamelCase;
     });
+
+if (redisConfigured)
+{
+    signalRBuilder.AddStackExchangeRedis(redisConnectionString!, options =>
+    {
+        options.Configuration.AbortOnConnectFail = false;
+        options.Configuration.ChannelPrefix =
+            RedisChannel.Literal("InventoryManagement");
+    });
+}
 
 // SignalR userId must match the GUID string used by targeted server pushes.
 builder.Services.AddSingleton<IUserIdProvider, SubClaimUserIdProvider>();
@@ -664,7 +720,11 @@ var app = builder.Build();
 
 app.Logger.LogInformation(
     "Cache provider: {CacheProvider}",
-    string.IsNullOrWhiteSpace(redisConnectionString) ? "InMemory" : "Redis");
+    redisConfigured ? "Redis" : "InMemory");
+
+app.Logger.LogInformation(
+    "SignalR backplane: {SignalRBackplane}",
+    redisConfigured ? "Redis" : "None");
 
 app.UseForwardedHeaders();
 
@@ -699,6 +759,20 @@ app.MapGet("/health", () => Results.Ok(new
 }))
 .AllowAnonymous();
 
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = WriteHealthResponseAsync
+})
+.AllowAnonymous();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = registration => registration.Tags.Contains("ready"),
+    ResponseWriter = WriteHealthResponseAsync
+})
+.AllowAnonymous();
+
 app.MapControllers();
 
 app.MapHub<NotificationsHub>("/hubs/notifications", options =>
@@ -708,3 +782,24 @@ app.Run();
 
 static string GetClientIp(HttpContext httpContext) =>
     httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+static Task WriteHealthResponseAsync(HttpContext context, HealthReport report)
+{
+    var payload = new
+    {
+        status = report.Status.ToString(),
+        checks = report.Entries.Select(entry => new
+        {
+            name = entry.Key,
+            status = entry.Value.Status.ToString(),
+            description = entry.Value.Description,
+            durationMs = Math.Round(entry.Value.Duration.TotalMilliseconds, 1)
+        }),
+        durationMs = Math.Round(report.TotalDuration.TotalMilliseconds, 1),
+        timestampUtc = DateTime.UtcNow
+    };
+
+    return context.Response.WriteAsJsonAsync(
+        payload,
+        cancellationToken: context.RequestAborted);
+}
