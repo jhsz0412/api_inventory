@@ -2,6 +2,7 @@ using Identity.Application.DTOs.Permissions;
 using Identity.Application.Interfaces;
 using Identity.Application.Services;
 using Identity.Domain.Entities;
+using InventoryManagement.UnitTests.Caching;
 
 namespace InventoryManagement.UnitTests.Identity;
 
@@ -436,6 +437,50 @@ public class PermissionServiceTests
         Assert.Equal(1, repository.TransactionCount);
         Assert.Equal(0, repository.CommitCount);
         Assert.Equal(1, repository.RollbackCount);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_CachesResult_AndCreateInvalidatesCache()
+    {
+        // Arrange
+        var repository = new FakePermissionRepository();
+        repository.Permissions.Add(new Permission
+        {
+            Code = "inventory.items.read",
+            Name = "Read Inventory Items"
+        });
+
+        var cache = new FakeCacheService();
+        var service = new PermissionService(
+            repository,
+            new FakeSessionInvalidator(),
+            null,
+            cache);
+
+        var first = await service.GetAllAsync();
+        Assert.Single(first);
+
+        // Add a permission directly through the repository; the cache is still served.
+        repository.Permissions.Add(new Permission
+        {
+            Code = "inventory.items.update",
+            Name = "Update Inventory Items"
+        });
+
+        var second = await service.GetAllAsync();
+        Assert.Single(second);
+
+        // Act: creating through the service invalidates the cache.
+        await service.CreateAsync(new CreatePermissionRequest
+        {
+            Code = "inventory.items.delete",
+            Name = "Delete Inventory Items"
+        });
+
+        var third = await service.GetAllAsync();
+
+        // Assert
+        Assert.Equal(3, third.Count);
     }
 
     private static PermissionService CreateService(

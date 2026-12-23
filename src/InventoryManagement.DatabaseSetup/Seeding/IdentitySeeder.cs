@@ -129,6 +129,9 @@ public static class IdentitySeeder
         // Reporting
         "reports.rsmi.read",
 
+        // System
+        "system.dashboard.read",
+
         // Requisitions
         "requisitions.approve",
         "requisitions.cancel",

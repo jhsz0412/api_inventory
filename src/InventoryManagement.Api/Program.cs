@@ -11,11 +11,25 @@ using Identity.Infrastructure;
 using Identity.Presentation.Controllers;
 using Inventory.Infrastructure;
 using Inventory.Presentation.Controllers;
+using BuildingBlocks.Application.Caching;
 using InventoryManagement.Api.Authorization;
+using InventoryManagement.Api.Caching;
+using InventoryManagement.Api.Errors;
+using InventoryManagement.Api.HealthChecks;
 using InventoryManagement.Api.Integrations;
+using InventoryManagement.Api.Middleware;
+using InventoryManagement.Api.SystemDashboard;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
+using StackExchange.Redis;
+using System.Globalization;
+using System.Net;
+using System.Threading.RateLimiting;
 using Microsoft.OpenApi;
 using Organization.Infrastructure;
 using Planning.Infrastructure;
@@ -37,6 +51,7 @@ using Identity.Infrastructure.Persistence;
 using InventoryManagement.Api.BackgroundServices;
 using InventoryManagement.Api.Integrations.SettingsSpreadsheets;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Navigation.Infrastructure;
 using Navigation.Infrastructure.Persistence;
 using Navigation.Application.Services;
@@ -52,6 +67,158 @@ using System.Text.Json;
 
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+    // Loopback proxies are trusted by default. Additional reverse proxies are
+    // configured through ReverseProxy:KnownProxies (IP addresses) and
+    // ReverseProxy:KnownNetworks (CIDR ranges, for example 172.28.0.0/16).
+    var knownProxies = builder.Configuration
+        .GetSection("ReverseProxy:KnownProxies")
+        .Get<string[]>() ?? [];
+
+    foreach (var proxy in knownProxies)
+    {
+        if (IPAddress.TryParse(proxy, out var address))
+        {
+            options.KnownProxies.Add(address);
+        }
+    }
+
+    var knownNetworks = builder.Configuration
+        .GetSection("ReverseProxy:KnownNetworks")
+        .Get<string[]>() ?? [];
+
+    foreach (var network in knownNetworks)
+    {
+        if (System.Net.IPNetwork.TryParse(network, out var parsedNetwork))
+        {
+            options.KnownIPNetworks.Add(parsedNetwork);
+        }
+    }
+});
+
+var redisConnectionString = builder.Configuration["Redis:ConnectionString"];
+var redisConfigured = !string.IsNullOrWhiteSpace(redisConnectionString);
+
+if (redisConfigured)
+{
+    var redisOptions = ConfigurationOptions.Parse(redisConnectionString!);
+    redisOptions.AbortOnConnectFail = false;
+
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        options.ConfigurationOptions = redisOptions;
+        options.InstanceName = "InventoryManagement:";
+    });
+}
+else
+{
+    builder.Services.AddDistributedMemoryCache();
+}
+
+builder.Services.AddSingleton<ICacheService, DistributedCacheService>();
+builder.Services.AddScoped<SystemDashboardService>();
+
+// Shared key ring so tokens protected by one instance (for example SignalR
+// connection tokens) can be validated by another instance behind a load
+// balancer. Only persisted to disk when DataProtection:KeysPath is configured.
+var dataProtectionBuilder = builder.Services
+    .AddDataProtection()
+    .SetApplicationName("InventoryManagement");
+
+var dataProtectionKeysPath =
+    builder.Configuration["DataProtection:KeysPath"];
+
+if (!string.IsNullOrWhiteSpace(dataProtectionKeysPath))
+{
+    var keysDirectory = new DirectoryInfo(dataProtectionKeysPath);
+    Directory.CreateDirectory(keysDirectory.FullName);
+    dataProtectionBuilder.PersistKeysToFileSystem(keysDirectory);
+}
+
+var healthChecksBuilder = builder.Services
+    .AddHealthChecks()
+    .AddCheck<SqlServerHealthCheck>("sqlserver", tags: ["ready"]);
+
+if (redisConfigured)
+{
+    healthChecksBuilder.AddCheck<RedisCacheHealthCheck>(
+        "redis",
+        tags: ["ready"]);
+}
+
+builder.Services.AddProblemDetails();
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
+        httpContext =>
+        {
+            if (httpContext.Request.Path.StartsWithSegments("/health"))
+            {
+                return RateLimitPartition.GetNoLimiter("health");
+            }
+
+            var partitionKey = httpContext.User.Identity?.IsAuthenticated == true
+                ? $"user:{httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? httpContext.User.FindFirstValue(JwtRegisteredClaimNames.Sub)
+                    ?? GetClientIp(httpContext)}"
+                : $"ip:{GetClientIp(httpContext)}";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 120,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                });
+        });
+
+    options.AddPolicy("auth", httpContext =>
+    {
+        var partitionKey = $"auth-ip:{GetClientIp(httpContext)}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+            new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Ceiling(retryAfter.TotalSeconds)
+                    .ToString(CultureInfo.InvariantCulture);
+        }
+
+        await Results.Problem(
+                statusCode: StatusCodes.Status429TooManyRequests,
+                title: "Too many requests.",
+                detail: "Too many requests. Please try again later.",
+                extensions: new Dictionary<string, object?>
+                {
+                    ["traceId"] = context.HttpContext.TraceIdentifier
+                })
+            .ExecuteAsync(context.HttpContext);
+    };
+});
 
 builder.Services.AddCors(options =>
 {
@@ -112,13 +279,23 @@ builder.Services
     .AddApplicationPart(
         typeof(NotificationsController).Assembly);
 
-builder.Services
+var signalRBuilder = builder.Services
     .AddSignalR()
     .AddJsonProtocol(options =>
     {
         options.PayloadSerializerOptions.PropertyNamingPolicy =
             JsonNamingPolicy.CamelCase;
     });
+
+if (redisConfigured)
+{
+    signalRBuilder.AddStackExchangeRedis(redisConnectionString!, options =>
+    {
+        options.Configuration.AbortOnConnectFail = false;
+        options.Configuration.ChannelPrefix =
+            RedisChannel.Literal("InventoryManagement");
+    });
+}
 
 // SignalR userId must match the GUID string used by targeted server pushes.
 builder.Services.AddSingleton<IUserIdProvider, SubClaimUserIdProvider>();
@@ -543,18 +720,36 @@ builder.Services.AddScoped<
 
 var app = builder.Build();
 
+app.Logger.LogInformation(
+    "Cache provider: {CacheProvider}",
+    redisConfigured ? "Redis" : "InMemory");
+
+app.Logger.LogInformation(
+    "SignalR backplane: {SignalRBackplane}",
+    redisConfigured ? "Redis" : "None");
+
+app.UseForwardedHeaders();
+
+app.UseExceptionHandler();
+
+app.UseMiddleware<SecurityHeadersMiddleware>();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
-
+else
+{
+    app.UseHsts();
+}
 
 app.UseHttpsRedirection();
 
 app.UseCors("Frontend");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 
@@ -566,9 +761,47 @@ app.MapGet("/health", () => Results.Ok(new
 }))
 .AllowAnonymous();
 
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = WriteHealthResponseAsync
+})
+.AllowAnonymous();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = registration => registration.Tags.Contains("ready"),
+    ResponseWriter = WriteHealthResponseAsync
+})
+.AllowAnonymous();
+
 app.MapControllers();
 
 app.MapHub<NotificationsHub>("/hubs/notifications", options =>
     options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
+
+static string GetClientIp(HttpContext httpContext) =>
+    httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+static Task WriteHealthResponseAsync(HttpContext context, HealthReport report)
+{
+    var payload = new
+    {
+        status = report.Status.ToString(),
+        checks = report.Entries.Select(entry => new
+        {
+            name = entry.Key,
+            status = entry.Value.Status.ToString(),
+            description = entry.Value.Description,
+            durationMs = Math.Round(entry.Value.Duration.TotalMilliseconds, 1)
+        }),
+        durationMs = Math.Round(report.TotalDuration.TotalMilliseconds, 1),
+        timestampUtc = DateTime.UtcNow
+    };
+
+    return context.Response.WriteAsJsonAsync(
+        payload,
+        cancellationToken: context.RequestAborted);
+}

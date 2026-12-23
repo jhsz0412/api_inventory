@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Caching;
 using Navigation.Application.DTOs;
 using Navigation.Application.Interfaces;
 using Navigation.Domain.Entities;
@@ -6,8 +7,12 @@ using Navigation.Domain.Entities;
 namespace Navigation.Application.Services;
 
 public sealed class MenuItemService(
-    IMenuItemRepository repository) : IMenuItemService
+    IMenuItemRepository repository,
+    ICacheService? cache = null) : IMenuItemService
 {
+    private const string CatalogCacheKey = "navigation:menu-catalog";
+    private static readonly TimeSpan CatalogCacheDuration = TimeSpan.FromSeconds(60);
+
     public async Task<MenuItemResponse> CreateAsync(
         CreateMenuItemRequest request,
         CancellationToken cancellationToken = default)
@@ -47,6 +52,7 @@ public sealed class MenuItemService(
 
         await repository.AddAsync(menuItem, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
+        await InvalidateCatalogAsync(cancellationToken);
 
         return MapToResponse(menuItem);
     }
@@ -65,11 +71,27 @@ public sealed class MenuItemService(
     public async Task<IReadOnlyList<MenuItemResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var menuItems = await repository.GetAllAsync(cancellationToken);
+        if (cache is null)
+        {
+            var menuItems = await repository.GetAllAsync(cancellationToken);
 
-        return menuItems
-            .Select(MapToResponse)
-            .ToList();
+            return menuItems
+                .Select(MapToResponse)
+                .ToList();
+        }
+
+        return await cache.GetOrCreateAsync(
+            CatalogCacheKey,
+            async token =>
+            {
+                var menuItems = await repository.GetAllAsync(token);
+
+                return menuItems
+                    .Select(MapToResponse)
+                    .ToList();
+            },
+            CatalogCacheDuration,
+            cancellationToken);
     }
 
     public async Task<MenuItemResponse?> UpdateAsync(
@@ -148,6 +170,7 @@ public sealed class MenuItemService(
         repository.Update(menuItem);
 
         await repository.SaveChangesAsync(cancellationToken);
+        await InvalidateCatalogAsync(cancellationToken);
 
         return MapToResponse(menuItem);
     }
@@ -169,9 +192,14 @@ public sealed class MenuItemService(
 
         repository.Update(menuItem);
         await repository.SaveChangesAsync(cancellationToken);
+        await InvalidateCatalogAsync(cancellationToken);
 
         return true;
     }
+
+    private Task InvalidateCatalogAsync(CancellationToken cancellationToken) =>
+        cache?.RemoveAsync(CatalogCacheKey, cancellationToken)
+        ?? Task.CompletedTask;
 
     private async Task EnsureNoCircularRelationshipAsync(
         Guid menuItemId,

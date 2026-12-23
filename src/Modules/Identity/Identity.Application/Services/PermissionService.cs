@@ -1,4 +1,5 @@
-﻿using BuildingBlocks.Application.Notifications;
+﻿using BuildingBlocks.Application.Caching;
+using BuildingBlocks.Application.Notifications;
 using Identity.Application.DTOs.Permissions;
 using Identity.Application.Interfaces;
 using Identity.Domain.Entities;
@@ -8,8 +9,12 @@ namespace Identity.Application.Services;
 public sealed class PermissionService(
     IPermissionRepository permissionRepository,
     ISessionInvalidator sessionInvalidator,
-    ISystemNotificationSink? notificationSink = null) : IPermissionService
+    ISystemNotificationSink? notificationSink = null,
+    ICacheService? cache = null) : IPermissionService
 {
+    private const string PermissionsCacheKey = "identity:permissions";
+    private static readonly TimeSpan PermissionsCacheDuration = TimeSpan.FromSeconds(60);
+
     public async Task<PermissionResponse> CreateAsync(
         CreatePermissionRequest request,
         CancellationToken cancellationToken = default)
@@ -39,6 +44,7 @@ public sealed class PermissionService(
             permission, cancellationToken);
 
         await permissionRepository.SaveChangesAsync(cancellationToken);
+        await InvalidatePermissionsCacheAsync(cancellationToken);
 
         return MapToResponse(permission);
     }
@@ -46,10 +52,24 @@ public sealed class PermissionService(
     public async Task<IReadOnlyCollection<PermissionResponse>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var permissions = await permissionRepository.GetAllAsync(
-            cancellationToken);
+        if (cache is null)
+        {
+            var permissions = await permissionRepository.GetAllAsync(
+                cancellationToken);
 
-        return permissions.Select(MapToResponse).ToArray();
+            return permissions.Select(MapToResponse).ToArray();
+        }
+
+        return await cache.GetOrCreateAsync(
+            PermissionsCacheKey,
+            async token =>
+            {
+                var permissions = await permissionRepository.GetAllAsync(token);
+
+                return permissions.Select(MapToResponse).ToArray();
+            },
+            PermissionsCacheDuration,
+            cancellationToken);
     }
 
     public async Task<PermissionResponse?> GetByIdAsync(
@@ -121,6 +141,8 @@ public sealed class PermissionService(
             },
             cancellationToken);
 
+        await InvalidatePermissionsCacheAsync(cancellationToken);
+
         await NotifyPermissionChangedAsync(
             $"Permission '{permission.Code}' was updated.", cancellationToken);
 
@@ -152,12 +174,17 @@ public sealed class PermissionService(
             permission, cancellationToken);
 
         await permissionRepository.SaveChangesAsync(cancellationToken);
+        await InvalidatePermissionsCacheAsync(cancellationToken);
 
         await NotifyPermissionChangedAsync(
             $"Permission '{permission.Code}' was deleted.", cancellationToken);
 
         return true;
     }
+
+    private Task InvalidatePermissionsCacheAsync(CancellationToken cancellationToken) =>
+        cache?.RemoveAsync(PermissionsCacheKey, cancellationToken)
+        ?? Task.CompletedTask;
 
     private async Task NotifyPermissionChangedAsync(
         string summary,

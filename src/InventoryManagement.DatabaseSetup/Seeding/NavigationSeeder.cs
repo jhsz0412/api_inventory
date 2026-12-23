@@ -123,6 +123,10 @@ public static class NavigationSeeder
             "/dashboard", "gauge", null, 0);
 
         EnsureMenu(
+            "SystemDashboard", "System Dashboard",
+            "/system-dashboard", "activity", null, 1);
+
+        EnsureMenu(
             "GeneralSettings", "General Settings",
             null, "settings", null, 2);
 

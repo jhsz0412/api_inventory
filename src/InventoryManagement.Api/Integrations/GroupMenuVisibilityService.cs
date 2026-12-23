@@ -1,4 +1,5 @@
 ﻿
+using BuildingBlocks.Application.Caching;
 using BuildingBlocks.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Navigation.Application.DTOs;
@@ -12,9 +13,13 @@ namespace InventoryManagement.Api.Integrations;
 public sealed class GroupMenuVisibilityService(
     OrganizationDbContext organizationDbContext,
     NavigationDbContext navigationDbContext,
-    IAccessContextProvider accessContextProvider)
+    IAccessContextProvider accessContextProvider,
+    ICacheService? cache = null)
     : IGroupMenuVisibilityService
 {
+    private const string CacheKeyPrefix = "navigation:menu-visibility:";
+    private static readonly TimeSpan CacheDuration = TimeSpan.FromSeconds(30);
+
     private static readonly HashSet<string> OperationalDeliveryMenuNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
@@ -34,6 +39,22 @@ public sealed class GroupMenuVisibilityService(
             return [];
         }
 
+        if (cache is null)
+        {
+            return await LoadVisibleMenuItemsAsync(employeeId, cancellationToken);
+        }
+
+        return await cache.GetOrCreateAsync(
+            $"{CacheKeyPrefix}{employeeId:N}",
+            token => LoadVisibleMenuItemsAsync(employeeId, token),
+            CacheDuration,
+            cancellationToken);
+    }
+
+    private async Task<List<MenuItemResponse>> LoadVisibleMenuItemsAsync(
+        Guid employeeId,
+        CancellationToken cancellationToken)
+    {
         // Find the employee's active groups.
         var groupIds = await (
             from member in organizationDbContext.GroupMembers
