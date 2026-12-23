@@ -100,6 +100,25 @@ All health endpoints are anonymous and excluded from rate limiting:
 - Both endpoints return JSON with `status`, per-check `name`/`status`/
   `description`/`durationMs`, and `timestampUtc`.
 
+### System dashboard
+
+- `GET /api/system/dashboard` returns a sanitized runtime snapshot for the new
+  **System Dashboard** page in the frontend (`/system-dashboard`).
+- The endpoint requires an authenticated user with the
+  `system.dashboard.read` permission.
+- It runs the same readiness checks as `/health/ready` and reports the API host
+  and runtime, overall health, SQL Server connection details (provider, server,
+  database, authentication mode, latency), cache provider/endpoint/status,
+  SignalR backplane and scale-out configuration, security/rate-limit/CORS/proxy
+  settings, Data Protection key storage, and registered runtime services.
+- Secrets are never returned: connection strings, passwords, JWT signing keys,
+  and raw Redis credentials are excluded.
+- The `system.dashboard.read` permission and the **System Dashboard** menu item
+  are part of the default seed. For an existing database, re-run
+  `DatabaseSetup` (or grant the permission and menu assignment through the
+  administration UI) so the Administrator role and SYSADMIN group receive them,
+  then sign in again to refresh the JWT permission claims.
+
 ### SignalR backplane
 
 - When `Redis:ConnectionString` is set, the notifications hub

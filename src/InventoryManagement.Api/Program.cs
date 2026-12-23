@@ -18,6 +18,7 @@ using InventoryManagement.Api.Errors;
 using InventoryManagement.Api.HealthChecks;
 using InventoryManagement.Api.Integrations;
 using InventoryManagement.Api.Middleware;
+using InventoryManagement.Api.SystemDashboard;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -122,6 +123,7 @@ else
 }
 
 builder.Services.AddSingleton<ICacheService, DistributedCacheService>();
+builder.Services.AddScoped<SystemDashboardService>();
 
 // Shared key ring so tokens protected by one instance (for example SignalR
 // connection tokens) can be validated by another instance behind a load
