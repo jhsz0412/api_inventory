@@ -11,7 +11,9 @@ using Identity.Infrastructure;
 using Identity.Presentation.Controllers;
 using Inventory.Infrastructure;
 using Inventory.Presentation.Controllers;
+using BuildingBlocks.Application.Caching;
 using InventoryManagement.Api.Authorization;
+using InventoryManagement.Api.Caching;
 using InventoryManagement.Api.Errors;
 using InventoryManagement.Api.Integrations;
 using InventoryManagement.Api.Middleware;
@@ -20,6 +22,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
+using StackExchange.Redis;
 using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
@@ -81,6 +84,26 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
         }
     }
 });
+
+var redisConnectionString = builder.Configuration["Redis:ConnectionString"];
+
+if (!string.IsNullOrWhiteSpace(redisConnectionString))
+{
+    var redisOptions = ConfigurationOptions.Parse(redisConnectionString);
+    redisOptions.AbortOnConnectFail = false;
+
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        options.ConfigurationOptions = redisOptions;
+        options.InstanceName = "InventoryManagement:";
+    });
+}
+else
+{
+    builder.Services.AddDistributedMemoryCache();
+}
+
+builder.Services.AddSingleton<ICacheService, DistributedCacheService>();
 
 builder.Services.AddProblemDetails();
 
@@ -638,6 +661,10 @@ builder.Services.AddScoped<
     DeliveryIssuanceLookup>();
 
 var app = builder.Build();
+
+app.Logger.LogInformation(
+    "Cache provider: {CacheProvider}",
+    string.IsNullOrWhiteSpace(redisConnectionString) ? "InMemory" : "Redis");
 
 app.UseForwardedHeaders();
 

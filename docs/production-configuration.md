@@ -22,6 +22,7 @@ ASP.NET Core maps `Section__Key` environment variables onto configuration keys.
 | Access token minutes | `Jwt__AccessTokenMinutes` | Optional; 1-60, default 15. |
 | Frontend origins | `Cors__AllowedOrigins__0`, `Cors__AllowedOrigins__1`, ... | Browser origins allowed to call the API. Only set in `appsettings.Development.json` today. If omitted in production, browser calls are blocked. |
 | Trusted reverse proxies | `ReverseProxy__KnownProxies__0`, `ReverseProxy__KnownProxies__1`, ... | IP addresses of load balancers or reverse proxies allowed to send `X-Forwarded-For` / `X-Forwarded-Proto`. Loopback is trusted by default. |
+| Redis connection | `Redis__ConnectionString` | Optional. When set (for example `localhost:6379`), distributed caching uses Redis. When empty, an in-memory distributed cache is used instead. |
 
 Example (Windows cmd, adjust values):
 
@@ -54,8 +55,30 @@ set ReverseProxy__KnownProxies__0=10.0.0.10
   `ReverseProxy__KnownProxies`.
 - **Kestrel**: the `Server` response header is disabled.
 
+## Caching (Phase 2)
+
+- **Provider selection**: if `Redis:ConnectionString` is configured, the API uses
+  Redis via `Microsoft.Extensions.Caching.StackExchangeRedis` with key prefix
+  `InventoryManagement:`. Otherwise it uses `AddDistributedMemoryCache()`, so
+  local development needs no Redis server.
+- **What is cached**:
+  - Visible menu tree per employee: 30 second TTL.
+  - Menu item catalog: 60 second TTL, invalidated immediately on menu
+    create/update/deactivate.
+  - Permissions catalog: 60 second TTL, invalidated immediately on permission
+    create/update/delete.
+- **Not cached by design**: session/token validation, access context, stock
+  balances, requisitions, deliveries, and notifications. Revocation and
+  operational data remain fresh on every request.
+- **Failure behavior**: cache read, write, and invalidation errors are logged as
+  warnings and treated as a cache miss, so the API keeps working from SQL Server
+  if Redis is unavailable.
+- **Startup log**: the API logs `Cache provider: Redis` or
+  `Cache provider: InMemory`.
+
 ## Notes before scaling out
 
 The general rate limiter uses in-memory counters. When the API runs on more than
 one instance, each instance counts separately; a shared limiter (for example
 backed by Redis) can be added in a later phase along with the load balancer.
+The cache itself is already shared when Redis is configured.
