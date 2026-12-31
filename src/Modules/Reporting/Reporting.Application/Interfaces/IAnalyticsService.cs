@@ -1,0 +1,10 @@
+using Reporting.Application.DTOs.Analytics;
+
+namespace Reporting.Application.Interfaces;
+
+public interface IAnalyticsService
+{
+    Task<AnalyticsSummaryResponse> GetSummaryAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
+}

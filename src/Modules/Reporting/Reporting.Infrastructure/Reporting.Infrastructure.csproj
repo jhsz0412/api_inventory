@@ -8,6 +8,9 @@
     <ProjectReference Include="..\..\Requisitions\Requisitions.Infrastructure\Requisitions.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Delivery\Delivery.Infrastructure\Delivery.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Organization\Organization.Infrastructure\Organization.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Fulfillment\Fulfillment.Infrastructure\Fulfillment.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Planning\Planning.Infrastructure\Planning.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\Approvals\Approvals.Infrastructure\Approvals.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

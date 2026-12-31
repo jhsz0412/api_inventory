@@ -1,0 +1,19 @@
+using Reporting.Application.DTOs.Analytics;
+
+namespace Reporting.Application.Interfaces;
+
+public interface IAnalyticsRepository
+{
+    Task<(DateTime? FromUtc, DateTime? ToUtc)> GetActiveFiscalYearRangeAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<Guid?> GetProcessingDepartmentIdAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<AnalyticsSummaryResponse> GetSummaryAsync(
+        AnalyticsQueryScope scope,
+        bool includeInventory,
+        bool includeRequisitions,
+        bool includeFulfillment,
+        CancellationToken cancellationToken = default);
+}
