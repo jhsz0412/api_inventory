@@ -718,6 +718,8 @@ builder.Services.AddScoped<
     Delivery.Application.Contracts.IDeliveryIssuanceLookup,
     DeliveryIssuanceLookup>();
 
+builder.Services.AddSingleton<InventoryManagement.Api.Database.DatabaseMigrationService>();
+
 var app = builder.Build();
 
 app.Logger.LogInformation(
@@ -779,6 +781,13 @@ app.MapControllers();
 
 app.MapHub<NotificationsHub>("/hubs/notifications", options =>
     options.CloseOnAuthenticationExpiration = true);
+
+var databaseMigrationService =
+    app.Services.GetRequiredService<
+        InventoryManagement.Api.Database.DatabaseMigrationService>();
+
+await databaseMigrationService.MigrateAsync(
+    app.Lifetime.ApplicationStopping);
 
 app.Run();
 
