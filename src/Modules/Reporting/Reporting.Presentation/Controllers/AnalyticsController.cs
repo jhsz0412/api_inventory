@@ -96,4 +96,85 @@ public sealed class AnalyticsController(IAnalyticsService analyticsService)
                 new { message = exception.Message });
         }
     }
+
+    [HttpGet("fulfillment")]
+    [Authorize(Policy = "permission:fulfillment.read")]
+    [ProducesResponseType(typeof(FulfillmentAnalyticsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<FulfillmentAnalyticsResponse>> GetFulfillment(
+        [FromQuery] AnalyticsFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await analyticsService.GetFulfillmentAsync(
+                request,
+                cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("delivery")]
+    [Authorize(Policy = "permission:deliveries.read")]
+    [ProducesResponseType(typeof(DeliveryAnalyticsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<DeliveryAnalyticsResponse>> GetDelivery(
+        [FromQuery] AnalyticsFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await analyticsService.GetDeliveryAsync(
+                request,
+                cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
+
+    [HttpGet("ppmp")]
+    [Authorize(Policy = "permission:planning.ppmp.read")]
+    [ProducesResponseType(typeof(PpmpAnalyticsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<PpmpAnalyticsResponse>> GetPpmp(
+        [FromQuery] AnalyticsFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await analyticsService.GetPpmpAsync(
+                request,
+                cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
 }

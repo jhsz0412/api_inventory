@@ -24,4 +24,16 @@ public interface IAnalyticsRepository
     Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
         AnalyticsQueryScope scope,
         CancellationToken cancellationToken = default);
+
+    Task<FulfillmentAnalyticsResponse> GetFulfillmentAsync(
+        AnalyticsQueryScope scope,
+        CancellationToken cancellationToken = default);
+
+    Task<DeliveryAnalyticsResponse> GetDeliveryAsync(
+        AnalyticsQueryScope scope,
+        CancellationToken cancellationToken = default);
+
+    Task<PpmpAnalyticsResponse> GetPpmpAsync(
+        AnalyticsQueryScope scope,
+        CancellationToken cancellationToken = default);
 }

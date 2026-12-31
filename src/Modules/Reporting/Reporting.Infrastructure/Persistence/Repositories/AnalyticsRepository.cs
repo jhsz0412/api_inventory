@@ -220,9 +220,11 @@ public partial class AnalyticsRepository(
     {
         var query = fulfillment.FulfillmentRecords.AsNoTracking();
 
-        var departmentId = scope.IncludeAllForOperations
-            ? null
-            : scope.DepartmentId;
+        var departmentId = scope.IsGlobal
+            ? scope.DepartmentId
+            : scope.IncludeAllForOperations
+                ? null
+                : scope.DepartmentId;
 
         if (departmentId.HasValue)
         {
@@ -239,9 +241,11 @@ public partial class AnalyticsRepository(
     {
         var query = requisitions.Requisitions.AsNoTracking();
 
-        var departmentId = scope.IncludeAllForOperations
-            ? null
-            : scope.DepartmentId;
+        var departmentId = scope.IsGlobal
+            ? scope.DepartmentId
+            : scope.IncludeAllForOperations
+                ? null
+                : scope.DepartmentId;
 
         if (departmentId.HasValue)
         {

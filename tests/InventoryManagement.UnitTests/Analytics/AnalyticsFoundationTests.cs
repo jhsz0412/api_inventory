@@ -344,5 +344,65 @@ public class AnalyticsFoundationTests
                 [],
                 []));
         }
+
+        public Task<FulfillmentAnalyticsResponse> GetFulfillmentAsync(
+            AnalyticsQueryScope scope,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new FulfillmentAnalyticsResponse(
+                scope.AccessScope,
+                scope.FromUtc,
+                scope.ToUtc,
+                scope.Grouping,
+                0,
+                0,
+                null,
+                null,
+                0,
+                [],
+                [],
+                []));
+        }
+
+                public Task<DeliveryAnalyticsResponse> GetDeliveryAsync(
+            AnalyticsQueryScope scope,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new DeliveryAnalyticsResponse(
+                scope.AccessScope,
+                scope.FromUtc,
+                scope.ToUtc,
+                scope.Grouping,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                [],
+                []));
+        }
+
+        public Task<PpmpAnalyticsResponse> GetPpmpAsync(
+            AnalyticsQueryScope scope,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new PpmpAnalyticsResponse(
+                scope.AccessScope,
+                scope.FromUtc,
+                scope.ToUtc,
+                0,
+                0m,
+                0m,
+                0m,
+                null,
+                false,
+                [],
+                [],
+                [],
+                []));
+        }
     }
 }

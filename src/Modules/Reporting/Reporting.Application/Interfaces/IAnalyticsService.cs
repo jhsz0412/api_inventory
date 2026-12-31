@@ -15,4 +15,16 @@ public interface IAnalyticsService
     Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
         AnalyticsFilterRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<FulfillmentAnalyticsResponse> GetFulfillmentAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<DeliveryAnalyticsResponse> GetDeliveryAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<PpmpAnalyticsResponse> GetPpmpAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
 }

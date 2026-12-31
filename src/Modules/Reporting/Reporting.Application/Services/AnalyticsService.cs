@@ -86,6 +86,51 @@ public sealed class AnalyticsService : IAnalyticsService
         return await _repository.GetRequisitionsAsync(scope, cancellationToken);
     }
 
+    public async Task<FulfillmentAnalyticsResponse> GetFulfillmentAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken)
+            ?? throw new UnauthorizedAccessException(
+                "You do not have access to analytics.");
+
+        var scope = await ResolveScopeAsync(request, access, cancellationToken);
+
+        return await _repository.GetFulfillmentAsync(scope, cancellationToken);
+    }
+
+    public async Task<DeliveryAnalyticsResponse> GetDeliveryAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken)
+            ?? throw new UnauthorizedAccessException(
+                "You do not have access to analytics.");
+
+        var scope = await ResolveScopeAsync(request, access, cancellationToken);
+
+        return await _repository.GetDeliveryAsync(scope, cancellationToken);
+    }
+
+    public async Task<PpmpAnalyticsResponse> GetPpmpAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken)
+            ?? throw new UnauthorizedAccessException(
+                "You do not have access to analytics.");
+
+        var scope = await ResolveScopeAsync(request, access, cancellationToken);
+
+        return await _repository.GetPpmpAsync(scope, cancellationToken);
+    }
+
     public async Task<AnalyticsQueryScope> ResolveScopeAsync(
         AnalyticsFilterRequest request,
         AccessContext access,
