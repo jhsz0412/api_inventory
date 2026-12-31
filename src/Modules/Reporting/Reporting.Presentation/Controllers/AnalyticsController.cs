@@ -69,4 +69,31 @@ public sealed class AnalyticsController(IAnalyticsService analyticsService)
                 new { message = exception.Message });
         }
     }
+
+    [HttpGet("requisitions")]
+    [Authorize(Policy = "permission:requisitions.read")]
+    [ProducesResponseType(typeof(RequisitionAnalyticsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<RequisitionAnalyticsResponse>> GetRequisitions(
+        [FromQuery] AnalyticsFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await analyticsService.GetRequisitionsAsync(
+                request,
+                cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
 }

@@ -71,6 +71,21 @@ public sealed class AnalyticsService : IAnalyticsService
         return await _repository.GetInventoryAsync(scope, cancellationToken);
     }
 
+    public async Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var access = await _accessContextProvider.GetAsync(cancellationToken)
+            ?? throw new UnauthorizedAccessException(
+                "You do not have access to analytics.");
+
+        var scope = await ResolveScopeAsync(request, access, cancellationToken);
+
+        return await _repository.GetRequisitionsAsync(scope, cancellationToken);
+    }
+
     public async Task<AnalyticsQueryScope> ResolveScopeAsync(
         AnalyticsFilterRequest request,
         AccessContext access,

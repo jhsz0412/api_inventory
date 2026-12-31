@@ -11,4 +11,8 @@ public interface IAnalyticsService
     Task<InventoryAnalyticsResponse> GetInventoryAsync(
         AnalyticsFilterRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
 }

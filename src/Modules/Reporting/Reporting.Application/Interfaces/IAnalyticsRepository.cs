@@ -20,4 +20,8 @@ public interface IAnalyticsRepository
     Task<InventoryAnalyticsResponse> GetInventoryAsync(
         AnalyticsQueryScope scope,
         CancellationToken cancellationToken = default);
+
+    Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
+        AnalyticsQueryScope scope,
+        CancellationToken cancellationToken = default);
 }

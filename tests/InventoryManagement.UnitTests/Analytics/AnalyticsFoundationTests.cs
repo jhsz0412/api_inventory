@@ -320,5 +320,29 @@ public class AnalyticsFoundationTests
                 [],
                 []));
         }
+
+        public Task<RequisitionAnalyticsResponse> GetRequisitionsAsync(
+            AnalyticsQueryScope scope,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new RequisitionAnalyticsResponse(
+                scope.AccessScope,
+                scope.FromUtc,
+                scope.ToUtc,
+                scope.Grouping,
+                0,
+                0,
+                0,
+                0,
+                0,
+                null,
+                null,
+                0,
+                false,
+                [],
+                [],
+                [],
+                []));
+        }
     }
 }
