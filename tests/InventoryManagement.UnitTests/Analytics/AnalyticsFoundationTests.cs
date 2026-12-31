@@ -294,5 +294,31 @@ public class AnalyticsFoundationTests
                 null,
                 []));
         }
+
+        public Task<InventoryAnalyticsResponse> GetInventoryAsync(
+            AnalyticsQueryScope scope,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new InventoryAnalyticsResponse(
+                scope.AccessScope,
+                scope.FromUtc,
+                scope.ToUtc,
+                scope.Grouping,
+                0,
+                0m,
+                0,
+                0,
+                0m,
+                0m,
+                0m,
+                0m,
+                null,
+                [],
+                [],
+                [],
+                [],
+                [],
+                []));
+        }
     }
 }

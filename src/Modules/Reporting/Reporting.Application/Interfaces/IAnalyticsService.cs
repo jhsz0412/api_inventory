@@ -7,4 +7,8 @@ public interface IAnalyticsService
     Task<AnalyticsSummaryResponse> GetSummaryAsync(
         AnalyticsFilterRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<InventoryAnalyticsResponse> GetInventoryAsync(
+        AnalyticsFilterRequest request,
+        CancellationToken cancellationToken = default);
 }

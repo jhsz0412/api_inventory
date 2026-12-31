@@ -16,4 +16,8 @@ public interface IAnalyticsRepository
         bool includeRequisitions,
         bool includeFulfillment,
         CancellationToken cancellationToken = default);
+
+    Task<InventoryAnalyticsResponse> GetInventoryAsync(
+        AnalyticsQueryScope scope,
+        CancellationToken cancellationToken = default);
 }

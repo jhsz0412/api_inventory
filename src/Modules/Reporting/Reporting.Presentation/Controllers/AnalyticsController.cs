@@ -42,4 +42,31 @@ public sealed class AnalyticsController(IAnalyticsService analyticsService)
                 new { message = exception.Message });
         }
     }
+
+    [HttpGet("inventory")]
+    [Authorize(Policy = "permission:inventory.stock.read")]
+    [ProducesResponseType(typeof(InventoryAnalyticsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<InventoryAnalyticsResponse>> GetInventory(
+        [FromQuery] AnalyticsFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await analyticsService.GetInventoryAsync(
+                request,
+                cancellationToken));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { message = exception.Message });
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            return StatusCode(
+                StatusCodes.Status403Forbidden,
+                new { message = exception.Message });
+        }
+    }
 }

@@ -10,7 +10,6 @@ using Organization.Infrastructure.Persistence;
 using Planning.Infrastructure.Persistence;
 using Reporting.Application.DTOs.Analytics;
 using Reporting.Application.Interfaces;
-using Reporting.Application.Services;
 using Requisitions.Domain.Enums;
 using Requisitions.Infrastructure.Persistence;
 
@@ -28,8 +27,7 @@ public partial class AnalyticsRepository(
     OrganizationDbContext organization,
     FulfillmentDbContext fulfillment,
     PlanningDbContext planning,
-    ApprovalsDbContext approvals,
-    AnalyticsOptions options) : IAnalyticsRepository
+    ApprovalsDbContext approvals) : IAnalyticsRepository
 {
     public async Task<(DateTime? FromUtc, DateTime? ToUtc)>
         GetActiveFiscalYearRangeAsync(CancellationToken cancellationToken = default)
