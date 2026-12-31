@@ -196,10 +196,42 @@ navigation permission system is unchanged.
 ## 7. Implementation Phase Checklist
 
 - [x] Phase 0 — Existing system inspection and planning document
-- [ ] Phase 1 — Analytics backend foundation, filters, scope and contracts
-- [ ] Phase 2 — Inventory descriptive analytics
-- [ ] Phase 3 — Requisition and department analytics
-- [ ] Phase 4 — Fulfillment, delivery and receiving analytics
-- [ ] Phase 5 — PPMP and fiscal year utilization analytics
-- [ ] Phase 6 — Descriptive analytics dashboard replacement
-- [ ] Phase 7 — Integration, verification, documentation and final report
+- [x] Phase 1 — Analytics backend foundation, filters, scope and contracts
+- [x] Phase 2 — Inventory descriptive analytics
+- [x] Phase 3 — Requisition and department analytics
+- [x] Phase 4 — Fulfillment, delivery and receiving analytics
+- [x] Phase 5 — PPMP and fiscal year utilization analytics
+- [x] Phase 6 — Descriptive analytics dashboard replacement
+- [x] Phase 7 — Integration, verification, documentation and final report
+
+## 8. API Endpoints
+
+All endpoints are read-only, prefixed with `/api/analytics`, and require authentication.
+
+| Endpoint | Permission | Description |
+| --- | --- | --- |
+| `GET /api/analytics/summary` | authenticated | Summary cards and deterministic insights |
+| `GET /api/analytics/inventory` | `inventory.stock.read` | Inventory analytics |
+| `GET /api/analytics/requisitions` | `requisitions.read` | Requisition and department analytics |
+| `GET /api/analytics/fulfillment` | `fulfillment.read` | Fulfillment analytics |
+| `GET /api/analytics/delivery` | `deliveries.read` | Delivery and receiving analytics |
+| `GET /api/analytics/ppmp` | `planning.ppmp.read` | PPMP utilization analytics |
+
+Common query parameters: `fromUtc`, `toUtc`, `fiscalYearId`, `departmentId`, `categoryId`, `warehouseId`.
+
+## 9. Frontend Dashboard
+
+- Route: existing `/dashboard`, title "Inventory Analytics".
+- Global filters: date range, fiscal year, department (global users), category and warehouse (inventory readers).
+- Sections: executive summary, inventory activity, requisition analysis, inventory consumption, operational performance, PPMP utilization, key observations.
+- Uses TanStack Query with filter-derived query keys and 60-second stale time.
+- Reuses `AnalyticsCharts.tsx` primitives and `format.ts` helpers.
+- Preserves the separate System Dashboard for infrastructure health.
+
+## 10. Verification Results
+
+- Backend build: succeeded (0 warnings, 0 errors).
+- Backend unit tests: 1232 passed, 0 failed.
+- Frontend lint: passed (0 errors).
+- Frontend production build: succeeded.
+- Frontend tests: 541 passed; 6 pre-existing route-protection failures unrelated to this change.
