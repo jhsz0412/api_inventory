@@ -16,6 +16,7 @@ ASP.NET Core maps `Section__Key` environment variables onto configuration keys.
 | --- | --- | --- |
 | Allowed hosts | `AllowedHosts` | `appsettings.json` allows only `localhost;127.0.0.1`. In production set the public host name(s), separated by `;`. |
 | Database connection | `ConnectionStrings__InventoryManagement` | Provide through the hosting platform or secret store. |
+| Automatic migrations | `Database__AutoMigrate` | `true` in Development by default. `false` in production by default. Set to `true` only after a database backup and during a controlled deployment.
 | JWT signing key | `Jwt__SecretKey` | At least 32 bytes. Store outside source control. |
 | JWT issuer | `Jwt__Issuer` | Must match the configured issuer. |
 | JWT audience | `Jwt__Audience` | Must match the configured audience. |
@@ -201,3 +202,73 @@ one instance, each instance counts separately; a shared limiter (for example
 backed by Redis) can be added in a later phase along with the load balancer.
 The cache and SignalR messages are shared when Redis is configured, and the
 Data Protection key ring is shared when `DataProtection__KeysPath` is set.
+
+## Automatic database migrations on startup
+
+The API can apply pending EF Core migrations automatically before it starts
+accepting requests.
+
+### Configuration
+
+```json
+{
+  "Database": {
+    "AutoMigrate": false
+  }
+}
+```
+
+Environment variable:
+
+```cmd
+set Database__AutoMigrate=true
+```
+
+Behavior:
+
+- `Database:AutoMigrate` defaults to `false` in `appsettings.json`.
+- `appsettings.Development.json` sets it to `true`.
+- Production keeps it `false` unless a deployment explicitly enables it.
+- When disabled, the API starts without touching the database schema.
+- When enabled, the API applies pending migrations for every module context in
+  dependency order: Organization, Identity, Planning, Inventory, Requisitions,
+  Delivery, Approvals, Navigation, Fulfillment, and Notifications.
+- A SQL Server application lock serializes migration work when several API
+  instances start at the same time.
+- Migration start, pending migration names, completion, and failures are
+  written to the application log. Connection strings and credentials are not
+  logged.
+- If a migration fails, startup stops and the API does not run against an
+  incompatible database.
+
+### Deployment workflow
+
+1. Back up the SQL Server database.
+2. Deploy the new API build.
+3. Set `Database__AutoMigrate=true` for the deployment.
+4. Start one API instance and watch the logs for
+   `Automatic database migration completed successfully.`
+5. Start the remaining instances after the first one finishes.
+6. Set `Database__AutoMigrate=false` again for normal steady-state operation,
+   or leave it enabled only if your deployment process requires it.
+
+Seeding is not performed by the API. Continue to use
+`InventoryManagement.DatabaseSetup` for organization, identity, fiscal year,
+inventory, opening stock, and navigation seed data. Its migration step remains
+the authoritative first-time setup path.
+
+### Backup requirements
+
+Always take a full SQL Server backup before enabling automatic migrations in
+production. Keep the backup until the new version is verified. Test restores
+in a non-production environment before relying on them.
+
+### Rollback limitations
+
+- EF Core migrations are forward-only in this application. There is no
+  automatic downgrade when an API version is rolled back.
+- Rolling back the API to an older build can leave the database schema newer
+  than that build expects.
+- If a rollback is required, restore the database from the pre-deployment
+  backup or apply a tested reverse migration manually.
+- `EnsureDeleted()` and `EnsureCreated()` are never used by this feature.
